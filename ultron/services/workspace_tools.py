@@ -7,7 +7,7 @@ import sqlite3
 from datetime import datetime, timedelta
 from pathlib import Path
 
-from ..constants import EVENT_CATEGORIES, MEMORY_CATEGORIES
+from ..constants import EVENT_CATEGORIES, MEMORY_CATEGORIES, NOTE_COLORS
 from ..helpers import now_str
 from . import web_search
 from .memory import relevant_memories, save_memory as save_memory_entry
@@ -327,6 +327,164 @@ def _save_memory(db, arguments):
     return result
 
 
+def _note_labels(value):
+    if value is None:
+        return []
+    if isinstance(value, str):
+        value = value.split(",")
+    if not isinstance(value, list):
+        raise ToolError("Note labels must be a list or comma-separated text.")
+    labels = []
+    for label in value:
+        if not isinstance(label, str):
+            raise ToolError("Each note label must be text.")
+        label = label.strip().lstrip("#")
+        if label and label.casefold() not in {item.casefold() for item in labels}:
+            if len(label) > 40:
+                raise ToolError("Note labels must be 40 characters or fewer.")
+            labels.append(label)
+    if len(labels) > 20:
+        raise ToolError("A note can have up to 20 labels.")
+    return labels
+
+
+def _note_dict(row):
+    note = _row_dict(row)
+    if note:
+        try:
+            note["labels"] = json.loads(note.get("labels") or "[]")
+        except (TypeError, json.JSONDecodeError):
+            note["labels"] = []
+    return note
+
+
+def _read_notes(db, arguments):
+    args = _arguments(arguments, {"query", "view", "limit"})
+    query = _text(args.get("query", ""), "Search query", 500)
+    view = args.get("view", "all")
+    if view not in ("all", "pinned", "archive", "trash"):
+        raise ToolError("Note view must be all, pinned, archive, or trash.")
+    try:
+        limit = min(max(int(args.get("limit", 10)), 1), 20)
+    except (TypeError, ValueError):
+        limit = 10
+    clauses, params = [], []
+    if view == "trash":
+        clauses.append("trashed_at IS NOT NULL")
+    else:
+        clauses.append("trashed_at IS NULL")
+        if view == "archive":
+            clauses.append("archived=1")
+        else:
+            clauses.append("archived=0")
+            if view == "pinned":
+                clauses.append("pinned=1")
+    if query:
+        clauses.append("(lower(title) LIKE ? OR lower(content) LIKE ? OR lower(labels) LIKE ?)")
+        needle = f"%{query.casefold()}%"
+        params.extend((needle, needle, needle))
+    rows = db.execute(
+        "SELECT * FROM notes WHERE " + " AND ".join(clauses)
+        + " ORDER BY pinned DESC, updated_at DESC, id DESC LIMIT ?",
+        (*params, limit),
+    ).fetchall()
+    return {"view": view, "query": query, "notes": [_note_dict(row) for row in rows]}
+
+
+def _read_note(db, arguments):
+    args = _arguments(arguments, {"id"}, {"id"})
+    note_id = args["id"]
+    if isinstance(note_id, bool) or not isinstance(note_id, int):
+        raise ToolError("Note id must be an integer.")
+    row = db.execute("SELECT * FROM notes WHERE id=? AND trashed_at IS NULL", (note_id,)).fetchone()
+    if row is None:
+        raise ToolError("Note not found. Search notes first to get its id.")
+    return {"note": _note_dict(row)}
+
+
+def _create_note(db, arguments):
+    args = _arguments(arguments, {"title", "content", "color", "labels", "pinned"}, {"content"})
+    title = _text(args.get("title", ""), "Note title", 200)
+    content = args["content"]
+    if not isinstance(content, str) or len(content) > 10000:
+        raise ToolError("Note content must be 10,000 characters or fewer.")
+    color = args.get("color", "default")
+    if color not in NOTE_COLORS:
+        raise ToolError("Choose a valid note color.")
+    pinned = args.get("pinned", False)
+    if not isinstance(pinned, bool):
+        raise ToolError("Pinned must be true or false.")
+    labels = _note_labels(args.get("labels"))
+    timestamp = now_str()
+    cursor = db.execute(
+        "INSERT INTO notes(title,content,color,labels,pinned,created_at,updated_at) VALUES(?,?,?,?,?,?,?)",
+        (title, content, color, json.dumps(labels, ensure_ascii=False), int(pinned), timestamp, timestamp),
+    )
+    return {"created": True, "note": _note_dict(db.execute("SELECT * FROM notes WHERE id=?", (cursor.lastrowid,)).fetchone())}
+
+
+def _update_note(db, arguments):
+    allowed = {"id", "title", "content", "color", "labels", "pinned", "archived"}
+    args = _arguments(arguments, allowed, {"id"})
+    note_id = args["id"]
+    if isinstance(note_id, bool) or not isinstance(note_id, int):
+        raise ToolError("Note id must be an integer.")
+    row = db.execute("SELECT * FROM notes WHERE id=? AND trashed_at IS NULL", (note_id,)).fetchone()
+    if row is None:
+        raise ToolError("Note not found.")
+    current = _note_dict(row)
+    title = _text(args.get("title", current["title"]), "Note title", 200)
+    content = args.get("content", current["content"])
+    if not isinstance(content, str) or len(content) > 10000:
+        raise ToolError("Note content must be 10,000 characters or fewer.")
+    color = args.get("color", current["color"])
+    if color not in NOTE_COLORS:
+        raise ToolError("Choose a valid note color.")
+    labels = _note_labels(args.get("labels", current["labels"]))
+    pinned = args.get("pinned", bool(current["pinned"]))
+    archived = args.get("archived", bool(current["archived"]))
+    if not isinstance(pinned, bool) or not isinstance(archived, bool):
+        raise ToolError("Pinned and archived must be true or false.")
+    db.execute(
+        "UPDATE notes SET title=?,content=?,color=?,labels=?,pinned=?,archived=?,updated_at=? WHERE id=?",
+        (title, content, color, json.dumps(labels, ensure_ascii=False), int(pinned), int(archived), now_str(), note_id),
+    )
+    return {"updated": True, "note": _note_dict(db.execute("SELECT * FROM notes WHERE id=?", (note_id,)).fetchone())}
+
+
+def _delete_note(db, arguments):
+    args = _arguments(arguments, {"id", "permanent"}, {"id"})
+    note_id = args["id"]
+    permanent = args.get("permanent", False)
+    if isinstance(note_id, bool) or not isinstance(note_id, int):
+        raise ToolError("Note id must be an integer.")
+    if not isinstance(permanent, bool):
+        raise ToolError("Permanent must be true or false.")
+    if permanent:
+        cursor = db.execute("DELETE FROM notes WHERE id=? AND trashed_at IS NOT NULL", (note_id,))
+        if not cursor.rowcount:
+            raise ToolError("Move the note to trash before permanently deleting it.")
+        return {"deleted_permanently": True, "id": note_id}
+    cursor = db.execute(
+        "UPDATE notes SET trashed_at=?,archived=0,pinned=0,updated_at=? WHERE id=? AND trashed_at IS NULL",
+        (now_str(), now_str(), note_id),
+    )
+    if not cursor.rowcount:
+        raise ToolError("Note not found.")
+    return {"moved_to_trash": True, "id": note_id, "recoverable": True}
+
+
+def _restore_note(db, arguments):
+    args = _arguments(arguments, {"id"}, {"id"})
+    note_id = args["id"]
+    if isinstance(note_id, bool) or not isinstance(note_id, int):
+        raise ToolError("Note id must be an integer.")
+    cursor = db.execute("UPDATE notes SET trashed_at=NULL,archived=0,updated_at=? WHERE id=? AND trashed_at IS NOT NULL", (now_str(), note_id))
+    if not cursor.rowcount:
+        raise ToolError("Trashed note not found.")
+    return {"restored": True, "note": _note_dict(db.execute("SELECT * FROM notes WHERE id=?", (note_id,)).fetchone())}
+
+
 def _create_task(db, arguments):
     args = _arguments(arguments, {"title", "notes", "priority", "category", "due_date", "due_time", "project_id"}, {"title"})
     title = _text(args["title"], "Title", 240, required=True)
@@ -469,6 +627,12 @@ _TOOL_HANDLERS = {
     "delete_calendar_event": _delete_calendar_event,
     "read_memory": _read_memory,
     "save_memory": _save_memory,
+    "read_notes": _read_notes,
+    "read_note": _read_note,
+    "create_note": _create_note,
+    "update_note": _update_note,
+    "delete_note": _delete_note,
+    "restore_note": _restore_note,
 }
 
 
@@ -476,17 +640,18 @@ def parse_tool_call(text, fallback_query=None):
     """Parse a structured tool call, including common small-model variants."""
     candidate = (text or "").strip()
     function_match = re.search(
-        r"<function\s+name\s*=\s*([\"'])([^\"']+)\1\s*>([\s\S]*?)</function>",
+        r"<function\s+name\s*=\s*([\"'])([^\"']+)\1\s*(?:>([\s\S]*?)</function\s*>|/\s*>)",
         candidate,
         re.IGNORECASE,
     )
     if function_match:
         raw_name = re.sub(r"[\s-]+", "_", function_match.group(2).strip().lower())
+        function_arguments = function_match.group(3) or ""
         arguments = {
             match.group(1): match.group(3)
-            for match in re.finditer(r"([A-Za-z_][A-Za-z0-9_]*)\s*=\s*([\"'])(.*?)\2", function_match.group(3), re.DOTALL)
+            for match in re.finditer(r"([A-Za-z_][A-Za-z0-9_]*)\s*=\s*([\"'])(.*?)\2", function_arguments, re.DOTALL)
         }
-        if raw_name in _TOOL_HANDLERS and arguments:
+        if raw_name in _TOOL_HANDLERS:
             return raw_name, arguments
     if candidate.startswith("```") and candidate.endswith("```"):
         lines = candidate.splitlines()
@@ -614,6 +779,15 @@ def parse_tool_call(text, fallback_query=None):
     normalized = re.sub(r"[\s-]+", "_", raw_name.strip().lower())
     name = {
         "search_web": "web_search",
+        "search_notes": "read_notes",
+        "find_notes": "read_notes",
+        "list_notes": "read_notes",
+        "get_note": "read_note",
+        "add_note": "create_note",
+        "edit_note": "update_note",
+        "trash_note": "delete_note",
+        "remove_note": "delete_note",
+        "untrash_note": "restore_note",
         "list_events": "read_calendar_events",
         "get_events": "read_calendar_events",
         "list_calendar_events": "read_calendar_events",

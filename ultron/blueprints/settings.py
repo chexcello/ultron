@@ -35,6 +35,7 @@ TABLES = (
     "conversations",
     "document_folders",
     "documents",
+    "notes",
     "document_versions",
     "projects",
     "messages",

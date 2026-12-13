@@ -4,7 +4,7 @@ A local-first AI workspace built for low-end computers. ultron is a lightweight 
 
 ```
 ┌─ ULTRON ───────────────────────────────────────────────────────────────────┐
-│  Home  Chat  Calendar  Memory  Evolution                                 │
+│  Home  Chat  Notes  Calendar  Memory  Evolution                          │
 │                                                                            │
 │  local SQLite  ──  Flask  ──  Ollama (your choice of local model) ── Search│
 └────────────────────────────────────────────────────────────────────────────┘
@@ -28,7 +28,8 @@ A local-first AI workspace built for low-end computers. ultron is a lightweight 
   - **Import**: Upload text, Markdown, JSON, CSV, or code files directly into your workspace.
   - **Export**: Export individual documents as `.md`/`.txt`, or export all documents in structured JSON.
   - **AI Writing Panel**: Streams suggestions for selected text or whole documents with one-click Accept/Reject.
-- **Workspace Search & Context** — FTS5 indexes workspace titles and text when SQLite supports it, with bounded LIKE fallback. Chat retrieves a small, relevance-ranked set of local excerpts and cites the source instead of sending the full database to Ollama.
+- **Notes** — quickly capture and search notes, add labels and colors, pin important items, archive old notes, and recover items from trash. Chat can search, read, create, edit, pin, archive, trash, and restore notes on request.
+- **Workspace Search & Context** — FTS5 indexes workspace titles and text, including Notes, when SQLite supports it, with bounded LIKE fallback. Chat retrieves a small, relevance-ranked set of local excerpts and cites the source instead of sending the full database to Ollama.
 - **Calendar** — monthly, weekly, and daily views with local event creation, editing, deletion, descriptions, times, categories, upcoming/today dashboard sections, and event reminders.
 - **Memory** — store facts/preferences, edit and delete them, and toggle their use. Clear durable statements from conversations are saved automatically as active notes; a bounded, importance-and-relevance-ranked profile is included in AI context for every conversation, so a preference stated earlier is available later even when the wording is different.
 - **Evolution** — browse, edit, archive, and delete reusable work experiences. Confirmed calendar changes are recorded and matched with bounded keyword retrieval; failed calendar tool calls are kept as cautions and identical failed calls are not executed repeatedly in one request.
@@ -132,6 +133,7 @@ ultron/
 | Chat | `POST /chat/new`, `GET/POST /api/conversations`, `PATCH/DELETE /api/conversations/<id>`, `POST /api/conversations/<id>/stream` (SSE) |
 | Documents | `GET/POST /api/documents`, `GET/PATCH/DELETE /api/documents/<id>`, `POST /api/documents/import`, `GET /api/documents/<id>/export`, `GET /api/documents/<id>/versions`, version restore, and `GET /api/documents/export-all` |
 | Search | `GET /search`, `GET /api/search?q=...&type=...` |
+| Notes | `GET /notes`, `GET/POST /api/notes`, `PATCH/DELETE /api/notes/<id>`, `POST /api/notes/<id>/restore` |
 | Calendar | `GET/POST /api/events`, `GET/PATCH/DELETE /api/events/<id>` |
 | Memory | `GET/POST /api/memories`, `PATCH/DELETE /api/memories/<id>` |
 | Engine | `GET /api/ollama/status?url=...` |

@@ -7,6 +7,7 @@ SEARCH_TYPES = {
     "tasks": ("task", "Task"),
     "projects": ("project", "Project"),
     "documents": ("document", "Document"),
+    "notes": ("note", "Note"),
     "folders": ("folder", "Folder"),
     "conversations": ("conversation", "Conversation"),
     "calendar": ("event", "Calendar"),
@@ -14,7 +15,7 @@ SEARCH_TYPES = {
 }
 
 
-_STOPWORDS = set("a an and are as at be been book by can current do for from have how i in is it me my of on or our please say the this to we what when where which who with you your find show tell summarize summary discuss discussed working about documents document calendar events event recent recently week tomorrow prioritize priority status textbook".split())
+_STOPWORDS = set("a an and are as at be been book by can current do for from have how i in is it me my of on or our please say the this to we what when where which who find show tell summarize summary discuss discussed working about documents document notes note calendar events event recent recently week tomorrow prioritize priority status textbook".split())
 
 
 def _terms(query):
@@ -72,6 +73,8 @@ def search_workspace(db, query, types=None, limit=40):
             sources.append(("project", "SELECT 'project',id,name,description || ' ' || notes,updated_at FROM projects"))
         if "documents" in requested:
             sources.append(("document", "SELECT 'document', id, title, substr(content,1,1200), updated_at FROM documents"))
+        if "notes" in requested:
+            sources.append(("note", "SELECT 'note',id,title,substr(content || ' ' || labels,1,1200),updated_at FROM notes WHERE trashed_at IS NULL"))
         if "folders" in requested:
             sources.append(("folder", "SELECT 'folder', id, name, name, created_at FROM document_folders"))
         if "conversations" in requested:
@@ -125,6 +128,12 @@ def _resolve(db, source, item_id, title, content):
         row = db.execute("SELECT updated_at FROM documents WHERE id=?", (item_id,)).fetchone()
         if not row: return None
         href, updated = f"/documents?doc={item_id}", row["updated_at"]
+    elif source == "note":
+        row = db.execute("SELECT updated_at,archived,trashed_at,color,labels FROM notes WHERE id=?", (item_id,)).fetchone()
+        if not row or row["trashed_at"]: return None
+        href = f"/notes?view=archive&note={item_id}" if row["archived"] else f"/notes?note={item_id}"
+        updated = row["updated_at"]
+        metadata = {"archived": bool(row["archived"]), "color": row["color"], "labels": row["labels"]}
     elif source == "folder":
         row = db.execute("SELECT created_at FROM document_folders WHERE id=?", (item_id,)).fetchone()
         if not row: return None

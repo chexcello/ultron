@@ -13,6 +13,27 @@ USER_AGENT = (
 MAX_PAGE_TEXT_CHARS = 4000
 
 
+def _search_result_url(value):
+    """Normalize provider URLs, including Google's root-relative result redirects."""
+    url = (value or "").strip()
+    if url.startswith("//"):
+        url = "https:" + url
+    elif url.startswith("/"):
+        parsed = urlparse.urlparse(url)
+        if parsed.path == "/url":
+            query = urlparse.parse_qs(parsed.query)
+            target = next(iter(query.get("q", []) or query.get("url", [])), "")
+            if target.startswith(("http://", "https://")):
+                url = target
+            else:
+                url = urlparse.urljoin("https://www.google.com", url)
+        elif parsed.path.startswith("/go/v1/"):
+            url = urlparse.urljoin("https://www.google.com", url)
+        else:
+            return ""
+    return url if url.startswith(("http://", "https://")) else ""
+
+
 def search(query, max_results=5, timeout=5):
     """Search across available engines using the DDGS metasearch package.
 
@@ -66,11 +87,13 @@ def search(query, max_results=5, timeout=5):
 
     results = []
     for item in matches or []:
+        if not isinstance(item, dict):
+            continue
         title = (item.get("title") or "").strip()
-        url = (item.get("href") or item.get("url") or "").strip()
-        if title and url.startswith(("http://", "https://")):
+        url = _search_result_url(item.get("href") or item.get("url") or item.get("link"))
+        if url:
             results.append({
-                "title": title,
+                "title": title or urlparse.urlparse(url).netloc or url,
                 "url": url,
                 "snippet": (item.get("body") or item.get("snippet") or "").strip(),
             })

@@ -57,6 +57,8 @@
   const emailRevision = (text) => /\b(?:make (?:it )?(?:shorter|longer|more professional|more natural|more polite|less formal|confident)|make it sound (?:more )?(?:natural|professional|confident|polite)|be (?:more )?(?:professional|natural|polite|confident)|decline (?:the )?invitation|accept (?:the )?offer|ask them for more information|revise (?:the )?(?:email|reply)|change the tone|add more detail)\b/i.test(text || "");
   const startsWritingRequest = (text) => /^\s*(?:(?:please|hey)\s+)*(?:(?:(?:can|could|would|will)\s+you(?:\s+(?:please|just))?|i\s+(?:need|want)\s+(?:you\s+to|to)|i(?:'d|\s+would)\s+like\s+(?:you\s+to|to)|help me(?:\s+to)?|let'?s)\s+)?(?:just\s+)?(?:write|draft|compose|author)\b/i.test(text || "");
   const explicitWriteRequest = (text) => /^\s*(?:(?:please|hey)\s+)*write\b/i.test(text || "");
+  const noteIntent = (text) => /\bnotes?\b/i.test(text || "")
+    && /\b(?:take|save|create|make|add|write|store|find|search|read|show|open|update|edit|rename|pin|unpin|archive|trash|delete|restore|label|color)\b/i.test(text || "");
   const documentIntent = (text) => {
     const value = text || "";
     const action = /\b(?:write|draft|create|make|compose|prepare|improve|rewrite|edit|format|turn|add|remove|delete|change|replace|update|revise|correct|adjust|insert|append|shorten|expand|fix|organize|build)\b/i.test(value);
@@ -565,10 +567,11 @@
       }
     }
 
-    const writeTrigger = /\bwrite\b/i.test(content);
+    const writingNote = noteIntent(content);
+    const writeTrigger = /\bwrite\b/i.test(content) && !writingNote;
     const incomingEmail = !writeTrigger && looksLikeEmail(content);
     const revisingEmail = !writeTrigger && emailDraftActive && emailRevision(content) && !incomingEmail;
-    const documentRequest = writeTrigger || (!incomingEmail && !revisingEmail && (pendingDocumentClarification || documentIntent(content) || (pendingAttachment && documentEdit(content)) || (workspace?.getDocumentId() && documentEdit(content))));
+    const documentRequest = !writingNote && (writeTrigger || (!incomingEmail && !revisingEmail && (pendingDocumentClarification || documentIntent(content) || (pendingAttachment && documentEdit(content)) || (workspace?.getDocumentId() && documentEdit(content)))));
     let documentId = incomingEmail ? null : (pendingAttachment?.id || null);
     let documentSelection = "";
 

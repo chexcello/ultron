@@ -11,7 +11,7 @@
   <link rel="stylesheet" href="{{ url_for('static', filename='css/tokens.css') }}">
   <link rel="stylesheet" href="{{ url_for('static', filename='css/layout.css') }}">
   <link rel="stylesheet" href="{{ url_for('static', filename='css/components.css') }}">
-  <link rel="stylesheet" href="{{ url_for('static', filename='css/pages.css', v=6) }}">
+  <link rel="stylesheet" href="{{ url_for('static', filename='css/pages.css', v=7) }}">
   {% block head %}{% endblock %}
 </head>
 <body data-page="{{ page }}"{% if conversation is defined and conversation %} data-conversation-id="{{ conversation.id }}"{% endif %}>

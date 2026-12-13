@@ -60,6 +60,7 @@ def nav_items():
         ("Home", "home.index", "home", "home"),
         ("Chat", "chat.index", "chat", "chat"),
         ("Search", "search.index", "search", "search"),
+        ("Notes", "notes.index", "notes", "notes"),
         ("Calendar", "calendar.index", "calendar", "calendar"),
         ("Memory", "memory.index", "memory", "memory"),
         ("Evolution", "evolution.index", "evolution", "evolution"),

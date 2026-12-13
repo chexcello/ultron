@@ -81,7 +81,7 @@ def _setup_workspace_fts(db):
     """Install an optional FTS5 index and triggers; LIKE search remains fallback."""
     fts_exists = bool(db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='workspace_fts'").fetchone())
     version_row = db.execute("SELECT value FROM settings WHERE key='workspace_fts_version'").fetchone()
-    rebuild = not fts_exists or not version_row or version_row["value"] != "3"
+    rebuild = not fts_exists or not version_row or version_row["value"] != "4"
     try:
         db.execute(
             "CREATE VIRTUAL TABLE IF NOT EXISTS workspace_fts USING fts5("
@@ -91,7 +91,7 @@ def _setup_workspace_fts(db):
         return
 
     trigger_names = [
-        *(f"fts_{table}_{action}" for table in ("document_folders", "documents", "tasks", "events", "memories", "projects") for action in ("insert", "delete", "update")),
+        *(f"fts_{table}_{action}" for table in ("document_folders", "documents", "tasks", "events", "memories", "notes", "projects") for action in ("insert", "delete", "update")),
         *(f"fts_knowledge_files_{action}" for action in ("insert", "delete", "update")),
         "fts_messages_insert", "fts_messages_delete", "fts_messages_update", "fts_conversations_title",
     ]
@@ -107,23 +107,35 @@ def _setup_workspace_fts(db):
         "tasks": ("task", "id", "title", "notes", 3_000_000_000),
         "events": ("event", "id", "title", "description", 4_000_000_000),
         "memories": ("memory", "id", "category", "content", 5_000_000_000),
+        "notes": ("note", "id", "title", "content || ' ' || labels", 6_000_000_000),
         "projects": ("project", "id", "name", "description || ' ' || notes", 7_000_000_000),
     }
     for table, (source, id_column, title_expr, content_expr, rowid_offset) in sources.items():
         new_title_expr = f"new.{title_expr}"
-        new_content_expr = "new.description || ' ' || new.notes" if table == "projects" else f"new.{content_expr}"
+        if table == "projects":
+            new_content_expr = "new.description || ' ' || new.notes"
+        elif table == "notes":
+            new_content_expr = "new.content || ' ' || new.labels"
+        else:
+            new_content_expr = f"new.{content_expr}"
+        insert_sql = (
+            f"INSERT INTO workspace_fts(rowid,source,item_id,title,content) "
+            f"SELECT {rowid_offset} + new.{id_column},'{source}',new.{id_column},{new_title_expr},{new_content_expr} "
+            "WHERE new.trashed_at IS NULL"
+            if table == "notes"
+            else f"INSERT INTO workspace_fts(rowid,source,item_id,title,content) VALUES ({rowid_offset} + new.{id_column},'{source}',new.{id_column},{new_title_expr},{new_content_expr})"
+        )
+        update_insert_sql = insert_sql
         db.executescript(f"""
             CREATE TRIGGER fts_{table}_insert AFTER INSERT ON {table} BEGIN
-              INSERT INTO workspace_fts(rowid,source,item_id,title,content)
-              VALUES ({rowid_offset} + new.{id_column},'{source}',new.{id_column},{new_title_expr},{new_content_expr});
+              {insert_sql};
             END;
             CREATE TRIGGER fts_{table}_delete AFTER DELETE ON {table} BEGIN
               DELETE FROM workspace_fts WHERE rowid={rowid_offset} + old.{id_column};
             END;
             CREATE TRIGGER fts_{table}_update AFTER UPDATE ON {table} BEGIN
               DELETE FROM workspace_fts WHERE rowid={rowid_offset} + old.{id_column};
-              INSERT INTO workspace_fts(rowid,source,item_id,title,content)
-              VALUES ({rowid_offset} + new.{id_column},'{source}',new.{id_column},{new_title_expr},{new_content_expr});
+              {update_insert_sql};
             END;
         """)
 
@@ -150,9 +162,10 @@ def _setup_workspace_fts(db):
     if rebuild:
         # One-time import for databases that predate the FTS index.
         for table, (source, id_column, title_expr, content_expr, rowid_offset) in sources.items():
+            where = " WHERE trashed_at IS NULL" if table == "notes" else ""
             db.execute(
                 "INSERT INTO workspace_fts(rowid,source,item_id,title,content) "
-                f"SELECT {rowid_offset} + {id_column}, ?,{id_column},{title_expr},{content_expr} FROM {table}",
+                f"SELECT {rowid_offset} + {id_column}, ?,{id_column},{title_expr},{content_expr} FROM {table}{where}",
                 (source,),
             )
         db.execute(
@@ -160,7 +173,7 @@ def _setup_workspace_fts(db):
             "SELECT 8000000000 + m.id,'conversation',m.conversation_id,c.title,m.content FROM messages m "
             "JOIN conversations c ON c.id=m.conversation_id"
         )
-    db.execute("INSERT INTO settings(key,value) VALUES ('workspace_fts_version','3') ON CONFLICT(key) DO UPDATE SET value=excluded.value")
+    db.execute("INSERT INTO settings(key,value) VALUES ('workspace_fts_version','4') ON CONFLICT(key) DO UPDATE SET value=excluded.value")
 
 
 def init_app(app):

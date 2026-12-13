@@ -1,0 +1,50 @@
+{% extends "base.html" %}
+{% from "components/icons.html" import icon %}
+{% block content %}
+<section class="page-head notes-head">
+  <div>
+    <span class="label label--muted">WORKSPACE / QUICK CAPTURE</span>
+    <h1 class="page-head__title">Notes<span class="accent">.</span></h1>
+    <p class="page-head__desc">Keep the small things that matter close at hand.</p>
+  </div>
+  <div class="page-head__actions"><button class="btn btn--primary" id="note-new" type="button"{% if view != 'all' %} hidden{% endif %}>{{ icon('plus', 14) }} New note</button></div>
+</section>
+
+<section class="panel notes-toolbar">
+  <label class="notes-search"><span>{{ icon('search', 16) }}</span><input id="notes-query" type="search" value="{{ query }}" placeholder="Search your notes…" autocomplete="off"><kbd>/</kbd></label>
+  <nav class="notes-views" aria-label="Note views">
+    {% for key, label in [('all','Notes'),('pinned','Pinned'),('archive','Archive'),('trash','Trash')] %}
+    <a href="{{ url_for('notes.index', view=key) }}" class="notes-view{% if view == key %} is-active{% endif %}"{% if view == key %} aria-current="page"{% endif %} data-view="{{ key }}">{{ label }}<span>{{ totals[key] }}</span></a>
+    {% endfor %}
+  </nav>
+</section>
+
+<div class="notes-section-head" id="notes-section-head"><span>{{ {'all':'YOUR NOTES','pinned':'PINNED','archive':'ARCHIVE','trash':'TRASH'}[view] }}</span><span id="notes-result-count">{{ notes|length }} NOTES</span></div>
+<section class="notes-grid" id="notes-grid" aria-live="polite"></section>
+<p class="notes-empty" id="notes-empty" hidden></p>
+
+<dialog class="modal notes-dialog" id="note-dialog" aria-labelledby="note-dialog-title">
+  <form id="note-form" novalidate>
+    <div class="modal__head">
+      <div><span class="label label--muted">NOTE <span id="note-dialog-id"></span></span><h2 id="note-dialog-title">New note</h2></div>
+      <button class="icon-btn" type="button" data-dialog-close aria-label="Close">{{ icon('close', 17) }}</button>
+    </div>
+    <div class="modal__body notes-editor">
+      <input type="hidden" id="note-id">
+      <div class="field"><label class="sr-only" for="note-title">Title</label><input id="note-title" maxlength="200" placeholder="Title"></div>
+      <div class="field"><label class="sr-only" for="note-content">Note</label><textarea id="note-content" rows="10" maxlength="10000" placeholder="Take a note…"></textarea><span class="field__hint" id="note-length">0 / 10,000</span></div>
+      <div class="field"><label for="note-labels">Labels</label><input id="note-labels" maxlength="500" placeholder="Add labels, separated by commas"></div>
+      <div class="field"><label for="note-color">Color</label><select id="note-color">
+        {% for color in ['default','red','orange','yellow','green','teal','blue','purple','pink','gray'] %}<option value="{{ color }}">{{ color|capitalize }}</option>{% endfor %}
+      </select></div>
+      <label class="notes-pin-control"><input id="note-pinned" type="checkbox"><span>Pin note</span></label>
+      <p class="form-error" id="note-error" role="alert" hidden></p>
+    </div>
+    <div class="modal__foot notes-dialog__foot">
+      <div class="notes-dialog__manage"><button class="btn btn--small" type="button" id="note-archive" hidden>Archive</button><button class="btn btn--small btn--danger" type="button" id="note-trash" hidden>Move to trash</button><button class="btn btn--small" type="button" id="note-restore" hidden>Restore</button><button class="btn btn--small btn--danger" type="button" id="note-permanent-delete" hidden>Delete forever</button></div>
+      <span class="modal__spacer"></span><button class="btn" type="button" data-dialog-close>Cancel</button><button class="btn btn--primary" type="submit" id="note-save">Save</button>
+    </div>
+  </form>
+</dialog>
+{% endblock %}
+{% block scripts %}<script src="{{ url_for('static', filename='js/notes.js', v=1) }}" defer></script>{% endblock %}
