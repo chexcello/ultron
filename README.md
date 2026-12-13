@@ -22,6 +22,7 @@ A local-first AI workspace built for low-end computers. ultron is a lightweight 
   - Calendar event read/create/update/delete, with direct user-requested changes.
   - Memory read/save with automatic capture of durable facts and preferences, plus bounded memory injection into every chat request.
   - Web search via `ddgs` (`web_search`) and webpage text reading (`fetch_webpage`).
+- **Terminal agent** — launch `python agent.py` for an interactive Ollama coding agent with local file listing, reading, writing, search, and shell command tools. It inherits the configured model and Ollama URL; override them with `--model` and `--url`. The agent runs shell commands and writes files with your account's permissions.
 - **Chat writing workspace** — document requests open a fixed chat/editor split pane. Edit directly, preview Markdown, and export `.docx` files. Existing document links open their document beside chat; the old library remains reachable from Home.
 - **Email reply drafts** — paste an incoming email into chat for a locally generated, editable reply. The original stays in the conversation, and drafts can be copied or revised; ultron never sends email.
 - **Documents & File Management** — create, search, rename, autosave, format as Markdown or plain text, preview, and organize into folders. Import `.docx`, `.txt`, `.md`, and common text/code files. Word import/export supports paragraphs, heading styles, lists, and basic tables; unsupported Word-specific features may not be preserved.
@@ -88,6 +89,15 @@ source .venv/bin/activate
 pip install -r requirements.txt
 python app.py
 ```
+
+To work in a project, first `cd` into that project, then run Ultron's launcher by its path. The agent stays in your project directory; the launcher creates Ultron's `.venv` and installs dependencies on first use:
+
+```bash
+cd ~/Projects/my-app
+~/ultron/run-agent.sh
+```
+
+Use `/model MODEL_NAME` to switch models, `/models` to list installed models, `/cwd PATH` to change directories, `/tools` to list tools, `/status` for the current configuration, `/clear` to start a fresh conversation, and `/quit` to exit. Press Ctrl+C to stop the active request. Reasoning-capable models stream their reasoning in dim text before the answer. Pass arguments through the launcher, for example `./run-agent.sh --model qwen3.5:2b`.
 
 For development with auto-reload:
 
