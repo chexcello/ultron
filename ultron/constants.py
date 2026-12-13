@@ -5,21 +5,6 @@ APP_VERSION = "0.1.0"
 
 DEFAULT_MODEL = "gemma3:1b"
 
-SUPPORTED_MODELS = (
-    {
-        "id": "gemma3:1b",
-        "label": "gemma3 1B",
-        "note": "Fast · low memory",
-    },
-    {
-        "id": "gemma3:4b",
-        "label": "gemma3 4B",
-        "note": "Smarter · more RAM",
-    },
-)
-
-SUPPORTED_MODEL_IDS = tuple(model["id"] for model in SUPPORTED_MODELS)
-
 THEMES = ("dark", "oled", "light", "nord")
 ACCENTS = ("violet", "emerald", "cyan", "amber", "rose", "monochrome")
 FONTS = ("jetbrains", "sans", "plex")

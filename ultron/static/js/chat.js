@@ -43,6 +43,7 @@
   let emailDraftSource = "";
   let pendingDocumentEdit = false;
   let pendingDocumentRange = null;
+  let pendingDocumentClarification = false;
 
   const looksLikeEmail = (text) => {
     const value = (text || "").trim();
@@ -244,6 +245,15 @@
     addMessageActions(message);
   };
 
+  const renderStreamingText = (target, text) => {
+    if (text.includes("```")) {
+      window.UltronMarkdown.render(target.textSpan, text);
+    } else {
+      target.textSpan.classList.remove("is-markdown");
+      target.textSpan.textContent = text;
+    }
+  };
+
   const applyTitle = (title) => {
     if (!title) return;
     titleEl.textContent = title;
@@ -299,9 +309,11 @@
     const textSpan = document.createElement("span");
     textSpan.className = "msg__text";
     textSpan.hidden = true;
-    const thinking = document.createElement("span");
+    const thinking = document.createElement("div");
     thinking.className = "msg__thinking";
-    thinking.setAttribute("role", "status");
+    const thinkingStatus = document.createElement("div");
+    thinkingStatus.className = "msg__thinking-status";
+    thinkingStatus.setAttribute("role", "status");
     const thinkingLabel = document.createElement("span");
     thinkingLabel.className = "msg__thinking-label";
     thinkingLabel.textContent = "Thinking";
@@ -311,7 +323,12 @@
     for (let index = 0; index < 3; index += 1) {
       visualizer.appendChild(document.createElement("i"));
     }
-    thinking.append(thinkingLabel, visualizer);
+    thinkingStatus.append(thinkingLabel, visualizer);
+    const thinkingContent = document.createElement("div");
+    thinkingContent.className = "msg__thinking-content";
+    thinkingContent.hidden = true;
+    thinkingContent.setAttribute("aria-live", "off");
+    thinking.append(thinkingStatus, thinkingContent);
     const cursor = document.createElement("span");
     cursor.className = "msg__cursor";
     cursor.hidden = true;
@@ -321,6 +338,7 @@
     message.textSpan = textSpan;
     message.thinking = thinking;
     message.thinkingLabel = thinkingLabel;
+    message.thinkingContent = thinkingContent;
     message.cursor = cursor;
     scrollBottom(true);
     return message;
@@ -379,12 +397,18 @@
             }
             if (!pendingDocumentEdit) {
               received += event.data.token || "";
-              target.textSpan.textContent = received;
+              renderStreamingText(target, received);
               scrollBottom();
             }
           } else if (event.event === "status") {
             if (target.thinkingLabel) {
               target.thinkingLabel.textContent = event.data.message || "Working with your workspace…";
+            }
+            scrollBottom();
+          } else if (event.event === "thinking") {
+            if (target.thinkingContent && event.data.text) {
+              target.thinkingContent.hidden = false;
+              target.thinkingContent.textContent += event.data.text;
             }
             scrollBottom();
           } else if (event.event === "meta") {
@@ -402,13 +426,24 @@
             target.thinking?.remove();
             target.thinking = null;
             target.wrap.classList.remove("is-streaming");
-            if (pendingDocumentEdit) {
+            if (pendingDocumentEdit && event.data.document_written) {
               received = received.replace(/^\s*(?:okay[,!]?\s*)?(?:here(?:'s| is)\s+(?:the|your)\s+(?:poem|essay|report|story|document|draft|letter|article|speech|piece)\s*[:.!\-]*\s*)/i, "");
               if (workspace) await workspace.setGeneratedContent(received, pendingDocumentRange);
               renderDocumentCard(target.wrap, event.data.document_title || "Document");
               pendingDocumentEdit = false;
               pendingDocumentRange = null;
-            } else renderAssistant(target.wrap, received);
+              pendingDocumentClarification = false;
+            } else {
+              if (pendingDocumentEdit) {
+                delete target.wrap.dataset.documentId;
+                pendingDocumentEdit = false;
+                pendingDocumentRange = null;
+                pendingDocumentClarification = Boolean(event.data.document_clarification);
+                target.textSpan.hidden = false;
+                target.textSpan.textContent = received;
+              }
+              renderAssistant(target.wrap, received);
+            }
             applyTitle(event.data.title);
             markThreadCurrent();
             if (pendingEmailDraft && emailDraftActive && workspace) {
@@ -533,7 +568,7 @@
     const writeTrigger = /\bwrite\b/i.test(content);
     const incomingEmail = !writeTrigger && looksLikeEmail(content);
     const revisingEmail = !writeTrigger && emailDraftActive && emailRevision(content) && !incomingEmail;
-    const documentRequest = writeTrigger || (!incomingEmail && !revisingEmail && (documentIntent(content) || (pendingAttachment && documentEdit(content)) || (workspace?.getDocumentId() && documentEdit(content))));
+    const documentRequest = writeTrigger || (!incomingEmail && !revisingEmail && (pendingDocumentClarification || documentIntent(content) || (pendingAttachment && documentEdit(content)) || (workspace?.getDocumentId() && documentEdit(content))));
     let documentId = incomingEmail ? null : (pendingAttachment?.id || null);
     let documentSelection = "";
 

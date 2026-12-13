@@ -4,9 +4,9 @@ A local-first AI workspace built for low-end computers. ultron is a lightweight 
 
 ```
 ┌─ ULTRON ───────────────────────────────────────────────────────────────────┐
-│  Home  Chat  Calendar  Memory  Automations  Evolution                     │
+│  Home  Chat  Calendar  Memory  Evolution                                 │
 │                                                                            │
-│  local SQLite  ──  Flask  ──  Ollama (gemma3:1b / 4b)  ──  Web Search     │
+│  local SQLite  ──  Flask  ──  Ollama (your choice of local model) ── Search│
 └────────────────────────────────────────────────────────────────────────────┘
 ```
 
@@ -31,25 +31,24 @@ A local-first AI workspace built for low-end computers. ultron is a lightweight 
 - **Workspace Search & Context** — FTS5 indexes workspace titles and text when SQLite supports it, with bounded LIKE fallback. Chat retrieves a small, relevance-ranked set of local excerpts and cites the source instead of sending the full database to Ollama.
 - **Calendar** — monthly, weekly, and daily views with local event creation, editing, deletion, descriptions, times, categories, upcoming/today dashboard sections, and event reminders.
 - **Memory** — store facts/preferences, edit and delete them, and toggle their use. Clear durable statements from conversations are saved automatically as active notes; a bounded, importance-and-relevance-ranked profile is included in AI context for every conversation, so a preference stated earlier is available later even when the wording is different.
-- **Automations** — save one-time, daily, weekly, monthly, or interval routines in SQLite. A single lightweight local scheduler recovers due routines after restart, uses IANA timezones, and records completed/failed runs. Current routines produce read-only local summaries for calendar events; unsupported instructions fail visibly. Each routine run also creates an in-app notification.
 - **Evolution** — browse, edit, archive, and delete reusable work experiences. Confirmed calendar changes are recorded and matched with bounded keyword retrieval; failed calendar tool calls are kept as cautions and identical failed calls are not executed repeatedly in one request.
 - **Memory capture** — explicit preferences, durable facts, ongoing-work statements, and reusable instructions are captured automatically from user messages; credential-like statements are rejected. Automatic memory capture can be switched off in Settings, and every saved note can be reviewed, edited, paused, or deleted.
 - **Customization & Themes** — choose between Dark Onyx, OLED Black, Light Paper, and Nord Dim themes, multiple accent colors (Violet, Emerald, Cyan, Amber, Rose, Monochrome), and typography (JetBrains Mono, Modern Sans, IBM Plex Mono).
 - **Settings, Backup & Restore** — customize operator name, default model, Ollama URL, temperature, system prompt, memory, web search, calendar reminder timing, and chat shortcuts. Export full workspace JSON backups or restore previous backups with atomic SQLite rollback protection.
 
-All data lives in `instance/ultron.db` and never leaves the machine. The app binds to `127.0.0.1` by default. Workspace file operations are strictly scoped to the workspace root (`ULTRON_WORKSPACE_ROOT` or project directory by default); hidden files, dependency/build directories, symlinks, and oversized files are skipped. The automation scheduler runs only while the Flask app is running.
+All data lives in `instance/ultron.db` and never leaves the machine. The app binds to `127.0.0.1` by default. Workspace file operations are strictly scoped to the workspace root (`ULTRON_WORKSPACE_ROOT` or project directory by default); hidden files, dependency/build directories, symlinks, and oversized files are skipped.
 
 ## Requirements
 
 - Python 3.10+
-- [Ollama](https://ollama.com) installed and running
-- At least one supported model pulled:
+- [Ollama](https://ollama.com) installed and running, with any model you want to use pulled locally:
 
 ```bash
 ollama serve
-ollama pull gemma3:1b   # default: fast, low memory (~1 GB VRAM / RAM)
-ollama pull gemma3:4b   # optional: smarter, needs more RAM (~3 GB)
+ollama pull <model-name>   # for example, any model from the Ollama library
 ```
+
+Ultron discovers installed models from your configured Ollama server. Select one in **Settings → AI engine**; existing conversations keep the model they were created with.
 
 The interface runs even if Ollama is offline; chat replies show a clear connection error instead of pretending to work.
 
@@ -105,7 +104,7 @@ ultron/
 ├── requirements.txt           # lightweight dependencies (Flask only)
 ├── ultron/
 │   ├── __init__.py            # app factory, error handlers
-│   ├── constants.py           # supported models, defaults, themes
+│   ├── constants.py           # defaults and themes
 │   ├── db.py                  # SQLite connection + schema bootstrap
 │   ├── schema.sql
 │   ├── helpers.py             # settings, formatting, nav context

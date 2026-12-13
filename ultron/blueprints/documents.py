@@ -468,10 +468,19 @@ def api_import():
             except ValueError:
                 folder_id = None
     else:
-        data = request.get_json(silent=True) or {}
-        title = (data.get("title") or "Imported Document").strip()
-        content = data.get("content") or ""
+        data = request.get_json(silent=True)
+        if not isinstance(data, dict):
+            return jsonify(error="Import data must be a JSON object."), 400
+        raw_title = data.get("title", "Imported Document")
+        content = data.get("content", "")
         fmt = data.get("format") or "markdown"
+        if not isinstance(raw_title, str):
+            return jsonify(error="Document title must be text."), 400
+        if not isinstance(content, str):
+            return jsonify(error="Document content must be text."), 400
+        if fmt not in DOCUMENT_FORMATS:
+            return jsonify(error="Choose Markdown or plain text format."), 400
+        title = raw_title.strip()
         file_type = ""
         try:
             folder_id = _folder_value(data.get("folder_id"), db)

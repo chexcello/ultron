@@ -119,7 +119,7 @@
           <option value="{{ model.id }}"{% if settings.default_model == model.id %} selected{% endif %}>{{ model.label }} — {{ model.note }}{% if not model.installed %} · unavailable{% endif %}</option>
           {% endfor %}
         </select>
-        <span class="field__hint">Used for new conversations. Existing threads keep their own model.</span>
+        <span class="field__hint">Choose any model installed in Ollama. Used for new conversations; existing threads keep their own model.</span>
       </div>
       <div class="field">
         <label for="ollama_url">Ollama URL</label>
@@ -174,9 +174,10 @@
           <h2>Local data</h2>
           <p>Everything lives in one SQLite file on this machine.</p>
         </div>
-        <div class="settings-section__actions" style="display:flex;gap:8px;align-items:center;">
+        <div class="settings-section__actions" style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;">
           <a class="btn btn--small" href="{{ url_for('settings.export_data') }}">{{ icon('download', 14) }} Export JSON</a>
           <button class="btn btn--small" type="button" id="restore-trigger-btn">{{ icon('upload', 14) }} Restore JSON</button>
+          <button class="btn btn--small btn--danger" type="button" id="reset-everything-btn">Reset everything</button>
         </div>
       </div>
       <div class="data-grid">
@@ -207,5 +208,5 @@
 {% endblock %}
 
 {% block scripts %}
-<script src="{{ url_for('static', filename='js/settings.js') }}" defer></script>
+<script src="{{ url_for('static', filename='js/settings.js', v=2) }}" defer></script>
 {% endblock %}

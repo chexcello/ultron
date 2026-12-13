@@ -33,6 +33,12 @@ def init_db():
     with current_app.open_resource("schema.sql") as schema_file:
         db.executescript(schema_file.read().decode("utf-8"))
 
+    # Remove tables owned by the retired automations feature from existing DBs.
+    db.execute("DROP TABLE IF EXISTS automation_runs")
+    db.execute("DROP TABLE IF EXISTS automations")
+    db.execute("DROP TABLE IF EXISTS scheduler_lease")
+    db.execute("DROP TABLE IF EXISTS local_notifications")
+
     migrations = {
         "documents": {
             "folder_id": "INTEGER REFERENCES document_folders(id) ON DELETE SET NULL",

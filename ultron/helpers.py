@@ -62,7 +62,6 @@ def nav_items():
         ("Search", "search.index", "search", "search"),
         ("Calendar", "calendar.index", "calendar", "calendar"),
         ("Memory", "memory.index", "memory", "memory"),
-        ("Automations", "automations.index", "automations", "automation"),
         ("Evolution", "evolution.index", "evolution", "evolution"),
         ("Settings", "settings.index", "settings", "settings"),
     )

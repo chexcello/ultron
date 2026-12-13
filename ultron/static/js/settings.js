@@ -84,26 +84,14 @@
       state.textContent = `Online · ${status.models.length} model${status.models.length === 1 ? "" : "s"} installed`;
       state.title = status.models.join(", ");
 
-      status.supported.forEach((model) => {
-        const chip = document.createElement("span");
-        chip.className = `engine-model${model.installed ? " is-installed" : ""}`;
-        chip.textContent = model.installed
-          ? `${model.id} · installed`
-          : `${model.id} · pull to use`;
-        modelsHost.appendChild(chip);
-      });
-
-      updateModelOptions(status.options || []);
-
-      const extras = status.models.filter(
-        (name) => !status.supported.some((model) => model.id === name)
-      );
-      extras.forEach((name) => {
+      status.models.forEach((name) => {
         const chip = document.createElement("span");
         chip.className = "engine-model is-installed";
         chip.textContent = name;
         modelsHost.appendChild(chip);
       });
+
+      updateModelOptions(status.options || []);
 
       modelsHost.hidden = false;
     } catch (error) {
@@ -118,9 +106,6 @@
   const updateModelOptions = (models) => {
     const selected = modelSelect.value;
     const options = [...models];
-    if (selected && !options.some((model) => model.id === selected)) {
-      options.push({ id: selected, label: selected, note: "Current selection", installed: false });
-    }
     modelSelect.replaceChildren();
     options.forEach((model) => {
       const option = document.createElement("option");
@@ -129,6 +114,10 @@
       option.selected = model.id === selected;
       modelSelect.appendChild(option);
     });
+
+    if (!options.some((model) => model.id === selected) && options.length) {
+      modelSelect.value = options[0].id;
+    }
 
     if (window.UltronSelects && typeof window.UltronSelects.refresh === "function") {
       window.UltronSelects.refresh(modelSelect);
@@ -175,4 +164,21 @@
       }
     });
   }
+
+  const resetButton = document.getElementById("reset-everything-btn");
+  resetButton?.addEventListener("click", async () => {
+    const confirmed = window.confirm(
+      "Reset everything? This permanently deletes all conversations, documents, tasks, events, projects, memories, and other saved workspace data, and restores default settings. Export a backup first if you may need anything later."
+    );
+    if (!confirmed) return;
+
+    resetButton.disabled = true;
+    try {
+      await Ultron.api("/settings/reset", { method: "POST", body: {} });
+      window.location.href = "/settings";
+    } catch (error) {
+      resetButton.disabled = false;
+      Ultron.toast(error.message || "Could not reset the workspace.", "error");
+    }
+  });
 })();

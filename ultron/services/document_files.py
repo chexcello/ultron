@@ -2,6 +2,8 @@
 
 from io import BytesIO
 from pathlib import Path
+import shutil
+import subprocess
 from xml.etree import ElementTree as ET
 from zipfile import BadZipFile, ZIP_DEFLATED, ZipFile
 
@@ -112,6 +114,31 @@ def read_document(filename, payload):
                 pieces.append("\n")
         paragraphs.append("".join(pieces))
     return "\n".join(paragraphs)
+
+
+def read_knowledge_file(filename, payload):
+    """Read an allowed knowledge file, including text extracted from a PDF."""
+    extension = Path(filename).suffix.lower()
+    if extension != ".pdf":
+        return read_document(filename, payload)
+
+    try:
+        from pypdf import PdfReader
+        reader = PdfReader(BytesIO(payload))
+        return "\n\n".join((page.extract_text() or "") for page in reader.pages)
+    except Exception as error:
+        if isinstance(error, ImportError) and shutil.which("pdftotext"):
+            try:
+                result = subprocess.run(
+                    ["pdftotext", "-", "-"], input=payload,
+                    capture_output=True, check=True, timeout=15,
+                )
+                return result.stdout.decode("utf-8", "replace")
+            except (OSError, subprocess.SubprocessError) as fallback_error:
+                raise ValueError("This PDF could not be read or contains no readable text.") from fallback_error
+        if isinstance(error, ImportError):
+            raise ValueError("PDF import requires pypdf or pdftotext.") from error
+        raise ValueError("This PDF could not be read or contains no readable text.") from error
 
 
 def make_docx(content):

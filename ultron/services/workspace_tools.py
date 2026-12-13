@@ -313,6 +313,8 @@ def _save_memory(db, arguments):
     args = _arguments(arguments, {"content", "category"}, {"content"})
     content = _text(args["content"], "Memory", 2000, required=True)
     category = args.get("category", "general")
+    if category == "personal":
+        category = "fact"
     if category not in MEMORY_CATEGORIES:
         raise ToolError(
             "Memory category must be one of: " + ", ".join(MEMORY_CATEGORIES) + "."
@@ -473,6 +475,19 @@ _TOOL_HANDLERS = {
 def parse_tool_call(text, fallback_query=None):
     """Parse a structured tool call, including common small-model variants."""
     candidate = (text or "").strip()
+    function_match = re.search(
+        r"<function\s+name\s*=\s*([\"'])([^\"']+)\1\s*>([\s\S]*?)</function>",
+        candidate,
+        re.IGNORECASE,
+    )
+    if function_match:
+        raw_name = re.sub(r"[\s-]+", "_", function_match.group(2).strip().lower())
+        arguments = {
+            match.group(1): match.group(3)
+            for match in re.finditer(r"([A-Za-z_][A-Za-z0-9_]*)\s*=\s*([\"'])(.*?)\2", function_match.group(3), re.DOTALL)
+        }
+        if raw_name in _TOOL_HANDLERS and arguments:
+            return raw_name, arguments
     if candidate.startswith("```") and candidate.endswith("```"):
         lines = candidate.splitlines()
         if len(lines) >= 3 and lines[0].strip().lower() in ("```", "```json") and lines[-1].strip() == "```":

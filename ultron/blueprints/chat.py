@@ -242,6 +242,86 @@ def _make_title(text):
     return compact or "New conversation"
 
 
+def _is_clarification_reply(content):
+    """Detect when a document request still needs details from the user."""
+    text = (content or "").strip()
+    if not text or len(text) > 1200:
+        return False
+    asks_for_details = re.search(
+        r"\b(?:"
+        r"(?:could|can|would) you (?:please )?(?:provide|share|tell me|specify|confirm|let me know)|"
+        r"please (?:provide|share|tell me|specify|confirm)|"
+        r"what (?:details|information|is|are|should|would|kind|type|event|occasion|date|time|location|name|names)|"
+        r"who (?:is|are|should|would)|when (?:is|are|should|would)|"
+        r"where (?:is|are|should|would)|which (?:details|one|person|date|time)|"
+        r"(?:i|we) need (?:more|some|additional|a few|the) (?:details|information)|"
+        r"(?:i|we)(?:'ll| will)? need to know|"
+        r"(?:i|we)(?:'ll| will) need (?:more|some|additional|a few|the|your) (?:details|information|date|time|location|names?)|"
+        r"before (?:i|we) can (?:write|draft|create|prepare)"
+        r")\b",
+        text,
+        re.IGNORECASE,
+    )
+    return bool(
+        asks_for_details
+        and (
+            "?" in text
+            or re.search(r"\bneed\b|\bso (?:i|we) can\b", text, re.IGNORECASE)
+            or re.match(r"\s*(?:please\s+)?(?:provide|share|specify|confirm)\b", text, re.IGNORECASE)
+        )
+    )
+
+
+def _strip_reasoning_from_document(content):
+    """Remove common in-band reasoning wrappers before saving generated text."""
+    text = (content or "").strip()
+    reasoning_prefix = re.match(
+        r"(?is)^\s*(?:thinking|reasoning|analysis)\s*:\s*|"
+        r"^\s*(?:let me think|the user (?:asked|wants)|we need to (?:write|draft|create)|i should (?:write|draft|create))\b",
+        text,
+    )
+    if reasoning_prefix:
+        separator = re.search(r"\n\s*\n", text[reasoning_prefix.end():])
+        if separator:
+            text = text[reasoning_prefix.end() + separator.end():]
+        else:
+            return ""
+    text = re.sub(
+        r"<\|(?:think|thinking|analysis|reasoning)\|>[\s\S]*?(?=<\|(?:final|answer)\|>|$)",
+        "",
+        text,
+        flags=re.IGNORECASE,
+    )
+    text = re.sub(r"<\|(?:final|answer)\|>", "", text, flags=re.IGNORECASE)
+    text = re.sub(
+        r"<(?P<tag>think|thinking|analysis|reasoning)\b[^>]*>[\s\S]*?</(?P=tag)\s*>",
+        "",
+        text,
+        flags=re.IGNORECASE,
+    )
+    text = re.sub(
+        r"<(?P<tag>think|thinking|analysis|reasoning)\b[^>]*>[\s\S]*$",
+        "",
+        text,
+        flags=re.IGNORECASE,
+    )
+    text = re.sub(r"</?(?:think|thinking|analysis|reasoning)\b[^>]*>", "", text, flags=re.IGNORECASE)
+    final_marker = re.search(r"(?im)^\s*(?:final(?:\s+document|\s+answer)?|document)\s*:\s*", text)
+    if final_marker:
+        text = text[final_marker.end():]
+    return text.strip()
+
+
+def _looks_like_tool_output(content):
+    text = content or ""
+    if re.search(r"<\s*/?\s*(?:function|tool_call|tool|param)\b|\bassistant\s+to=\w+", text, re.IGNORECASE):
+        return True
+    if re.search(r"[\"'](?:ultron_tool|ultrontool|tool_name|tool_call|function_call)[\"']\s*:", text, re.IGNORECASE):
+        return True
+    return bool(
+        re.search(r"[\"']tool[\"']\s*:", text, re.IGNORECASE)
+        and re.search(r"[\"'](?:arguments|parameters|args)[\"']\s*:", text, re.IGNORECASE)
+    )
 def _render_page(conversation_id=None):
     db = get_db()
     conversations = _conversation_list(db)
@@ -489,10 +569,10 @@ def _system_prompt(query):
         '{"ultron_tool":"tool_name","arguments":{...}}. After the result, give a concise confirmation or answer.'
         "\nCalendar tools: read_calendar_events(date_from?, date_to?), create_calendar_event(title, date, start_time, end_time?, description?, category?), "
         "update_calendar_event(id, title?, date?, start_time?, end_time?, description?, category?), delete_calendar_event(id)."
-        "\nMemory tools: read_memory(query), save_memory(content, category?). Call save_memory when the user explicitly "
-        "asks you to remember something or shares a durable fact or preference. Write content as a short third-person "
-        "note such as 'The user likes pizza.' Never save passwords, secrets, one-off tasks, or transient details; the "
-        "application also captures clear durable statements automatically."
+        "\nMemory tools: read_memory(query), save_memory(content, category?). Decide whether a personal fact or preference is stable and useful in future conversations, "
+        "and save it even when the user did not explicitly say 'remember this'. Do not save greetings, temporary details, one-off requests, or secrets. "
+        "The application may also capture clear durable facts automatically, and saving is deduplicated. After a save, answer the user's full message naturally; "
+        "for example, greet them when they introduce themselves. Never show tool or function syntax to the user."
     )
     prompt += "\nTask tools: create_task(title, due_date?, due_time?, priority?, notes?, project_id?), read_tasks(status?). Use them to save or read tasks when requested. Understand task requests in ordinary language; do not ask the user to follow a template. These tool instructions are internal. Convert dates to YYYY-MM-DD; never show it to the user or ask them to repeat a date that way."
     prompt += (
@@ -666,7 +746,9 @@ def api_stream_reply(conversation_id):
     chat_messages = [{
         "role": "system",
         "content": _system_prompt(content or latest_user_message) + (
-            "\nFor this request, write directly into the attached document. Output only the document itself: no greeting, preface, explanation, sign-off, follow-up question, or offer to help."
+            "\nFor this request, write directly into the attached document only when enough details are available. Do not use tools or function calls for this writing task. "
+            "Output only the finished document text, with no reasoning, tool syntax, greeting, preface, explanation, or sign-off. "
+            "If essential details are missing, ask the user concise clarification questions in chat; do not put questions in the document."
             if workspace_only else ""
         ) + (
             "\nThe following is the user's current editable email draft. Treat it as the base draft for revisions, preserve its facts, and apply the user's requested changes. Do not send it.\n<current_email_draft>\n" + email_draft + "\n</current_email_draft>"
@@ -792,6 +874,7 @@ def api_stream_reply(conversation_id):
             tool_calls = 0
             malformed_tool_retries = 0
             action_retries = 0
+            document_output_failed = False
             failed_tool_signatures = set()
             requires_productivity_mutation = _requests_productivity_mutation(latest_user_message)
             productivity_mutation_succeeded = False
@@ -804,14 +887,20 @@ def api_stream_reply(conversation_id):
                     model=model,
                     messages=model_messages,
                     temperature=temperature,
+                    include_thinking=True,
                 ):
+                    if isinstance(token, dict) and token.get("type") == "thinking":
+                        yield _sse("thinking", {"text": token.get("text", "")})
+                        continue
                     round_chunks.append(token)
                     if not decided:
                         candidate = "".join(round_chunks).lstrip()
                         if not candidate:
                             continue
+                        if any(tag.startswith(candidate.casefold()) for tag in ("<function", "<tool_call", "<tool>")):
+                            continue
                         decided = True
-                        structured_candidate = candidate.startswith(("{", "```"))
+                        structured_candidate = candidate.startswith(("{", "```", "<function", "<tool_call", "<tool>"))
                         if not structured_candidate and (
                             not requires_productivity_mutation or productivity_mutation_succeeded
                         ):
@@ -827,6 +916,21 @@ def api_stream_reply(conversation_id):
                 # instruction to return JSON only.
                 tool_call = workspace_tools.parse_tool_call(round_text)
                 if tool_call and tool_call[0] in CHAT_TOOLS:
+                    if workspace_only:
+                        if malformed_tool_retries == 0:
+                            model_messages.extend([
+                                {"role": "assistant", "content": round_text},
+                                {"role": "user", "content": (
+                                    "Do not call tools for this writing task. Return only the finished document text, "
+                                    "or ask a concise clarification question if required details are missing."
+                                )},
+                            ])
+                            malformed_tool_retries += 1
+                            continue
+                        document_output_failed = True
+                        reply = "I couldn't write the document because the model returned a tool call. Please try again."
+                        yield _sse("token", {"token": reply})
+                        break
                     if tool_calls >= workspace_tools.MAX_TOOL_CALLS:
                         reply = "I reached the action limit for this request. Ask me to continue."
                         yield _sse("token", {"token": reply})
@@ -892,13 +996,51 @@ def api_stream_reply(conversation_id):
                         {"role": "assistant", "content": round_text},
                         {"role": "user", "content": (
                             f"Result of {tool_name}: {workspace_tools.compact_tool_result(result)}\n"
-                            "Use this result to answer the user's request. Call another tool only if another requested action remains."
+                            "Use this result as internal context, then respond to the user's full original message naturally. "
+                            "Do not expose the tool call or focus only on the save action. Call another tool only if another requested action remains."
                         )},
                     ])
                     tool_calls += 1
                     continue
 
+                function_markup = re.search(r"<\s*/?\s*(?:function|tool_call|tool)\b", round_text, re.IGNORECASE)
+                if function_markup:
+                    if malformed_tool_retries == 0:
+                        model_messages.extend([
+                            {"role": "assistant", "content": round_text},
+                            {"role": "user", "content": (
+                                "Do not use tools for this writing task. Return only the finished document text, "
+                                "or ask a concise clarification question if required details are missing."
+                                if workspace_only else
+                                "Your last function markup was not a supported tool call. If the user shared a stable, useful fact, "
+                                "save it using the documented JSON tool format; otherwise answer the original message naturally. "
+                                "Never show tool syntax to the user."
+                            )},
+                        ])
+                        malformed_tool_retries += 1
+                        continue
+                    if workspace_only:
+                        document_output_failed = True
+                    reply = "I couldn't produce a plain-text reply. Please try again."
+                    yield _sse("token", {"token": reply})
+                    break
+
                 if structured_candidate and "ultron_tool" in round_text.lower():
+                    if workspace_only:
+                        if malformed_tool_retries == 0:
+                            model_messages.extend([
+                                {"role": "assistant", "content": round_text},
+                                {"role": "user", "content": (
+                                    "Do not call tools for this writing task. Return only the finished document text, "
+                                    "or ask a concise clarification question if required details are missing."
+                                )},
+                            ])
+                            malformed_tool_retries += 1
+                            continue
+                        document_output_failed = True
+                        reply = "I couldn't write the document because the model returned a tool call. Please try again."
+                        yield _sse("token", {"token": reply})
+                        break
                     if malformed_tool_retries == 0:
                         model_messages.extend([
                             {"role": "assistant", "content": round_text},
@@ -942,18 +1084,39 @@ def api_stream_reply(conversation_id):
             )
             return
 
+        if workspace_only:
+            reply = _strip_reasoning_from_document(reply)
+            if _looks_like_tool_output(reply):
+                document_output_failed = True
+                reply = "I couldn't write the document because the model returned a tool call. Please try again."
+            elif not reply:
+                document_output_failed = True
+                reply = "I couldn't extract the finished document text. Please try again."
         if not reply:
             yield _sse("error", {"error": "The model returned an empty response. Try again."})
             return
 
         finished_at = now_str()
+        document_written = bool(
+            workspace_only
+            and requested_document_id
+            and not document_output_failed
+            and not _is_clarification_reply(reply)
+        )
+        document_clarification = bool(
+            workspace_only
+            and requested_document_id
+            and not document_written
+            and _is_clarification_reply(reply)
+        )
         document_title = ""
-        if workspace_only and requested_document_id:
+        if document_written:
             document = get_db().execute("SELECT title FROM documents WHERE id = ?", (requested_document_id,)).fetchone()
             document_title = document["title"] if document else "Document"
             message_id = _persist_reply(database_path, conversation_id, "Document ready.", finished_at, requested_document_id)
         else:
-            message_id = _persist_reply(database_path, conversation_id, reply, finished_at, requested_document_id)
+            message_document_id = None if workspace_only else requested_document_id
+            message_id = _persist_reply(database_path, conversation_id, reply, finished_at, message_document_id)
         yield _sse(
             "done",
             {
@@ -961,7 +1124,9 @@ def api_stream_reply(conversation_id):
                 "content": reply,
                 "created_at": finished_at,
                 "title": title,
-                "document_id": requested_document_id,
+                "document_id": requested_document_id if document_written or not workspace_only else None,
+                "document_written": document_written,
+                "document_clarification": document_clarification,
                 "file_type": attachment_meta["file_type"] if attachment_meta else "",
                 "document_title": document_title,
             },

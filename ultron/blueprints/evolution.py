@@ -18,7 +18,6 @@ def index():
         "experiences": db.execute("SELECT COUNT(*) FROM experiences WHERE archived=0").fetchone()[0],
         "reuses": db.execute("SELECT COALESCE(SUM(successful_uses),0) FROM experiences WHERE archived=0").fetchone()[0],
         "memories": db.execute("SELECT COUNT(*) FROM memories WHERE active=1").fetchone()[0],
-        "automations": db.execute("SELECT COUNT(*) FROM automations WHERE enabled=1").fetchone()[0],
     }
     experiences = db.execute("SELECT * FROM experiences ORDER BY last_used_at DESC, id DESC LIMIT 100").fetchall()
     history = db.execute("SELECT * FROM learning_history ORDER BY id DESC LIMIT 20").fetchall()

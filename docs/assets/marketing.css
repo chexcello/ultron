@@ -19,16 +19,19 @@
 @media(max-width:620px){.hero{min-height:0;background-size:32px 32px,32px 32px,auto,auto}.hero h1{font-size:58px}.hero-art{height:345px}.orbit{width:300px;height:300px}.orbit--two{width:250px;height:250px}.sun{width:220px;height:220px}.reactor-core{width:70px;height:70px}.reactor-core img{width:31px;height:31px}.hero-readout{padding:7px 8px;font-size:6px}.hero-readout--top{top:3%;left:1%}.hero-readout--bottom{right:0;bottom:5%}.app-window{height:235px}.window-scan{animation-duration:7s}.feature__art:before{font-size:5px}}
 @media(prefers-reduced-motion:reduce){.reactor-core,.reactor-core:after,.window-scan{animation:none}}
 /* Product capability cards */
-.automation-art,.memory-art{background:radial-gradient(ellipse at 50% 100%,#8c7cf116,transparent 65%),linear-gradient(145deg,#11111a,#09090f)}
-.automation-preview,.memory-preview{position:relative;z-index:1;display:flex;flex-direction:column;width:76%;max-width:280px;padding:17px;border:1px solid #514a70;background:#0d0d15;box-shadow:0 10px 35px #0007;color:#e9e5ff}
-.automation-preview small,.memory-preview small{margin-bottom:15px;color:#8d88a4;font-size:6px;letter-spacing:.13em}
-.automation-preview strong{font-size:9px;font-weight:500}
-.automation-preview>span{margin-top:5px;color:#8d8a9d;font-size:7px}
-.automation-preview>b{display:flex;align-items:center;gap:7px;margin-top:15px;color:#aa9cff;font-size:6px;letter-spacing:.1em}
-.automation-preview>b i{width:5px;height:5px;border-radius:50%;background:#64c99c;box-shadow:0 0 8px #64c99c}
+.memory-art{background:radial-gradient(ellipse at 50% 100%,#8c7cf116,transparent 65%),linear-gradient(145deg,#11111a,#09090f)}
+.memory-preview{position:relative;z-index:1;display:flex;flex-direction:column;width:76%;max-width:280px;padding:17px;border:1px solid #514a70;background:#0d0d15;box-shadow:0 10px 35px #0007;color:#e9e5ff}
+.memory-preview small{margin-bottom:15px;color:#8d88a4;font-size:6px;letter-spacing:.13em}
 .memory-preview{align-items:flex-start;width:auto;min-width:190px}
 .memory-preview>span{position:absolute;top:12px;right:14px;color:#aa9cff;font-size:17px}
 .memory-preview strong{font-size:12px;line-height:1.6;font-weight:500}
 .memory-preview i{margin-top:12px;color:#8d8a9d;font-size:7px;font-style:normal}
+.evolution-art{background:radial-gradient(ellipse at 50% 100%,#8c7cf116,transparent 65%),linear-gradient(145deg,#11111a,#09090f)}
+.experience-preview{position:relative;z-index:1;display:flex;flex-direction:column;width:76%;max-width:280px;padding:17px;border:1px solid #514a70;background:#0d0d15;box-shadow:0 10px 35px #0007;color:#e9e5ff}
+.experience-preview small{margin-bottom:18px;color:#8d88a4;font-size:6px;letter-spacing:.13em}
+.experience-preview strong{font-size:12px;font-weight:500}
+.experience-preview>span{margin-top:7px;color:#8d8a9d;font-size:8px}
+.experience-preview>b{display:flex;justify-content:space-between;margin-top:18px;padding-top:10px;border-top:1px solid #302e40;color:#8d88a4;font-size:6px;letter-spacing:.1em}
+.experience-preview>b i{color:#aa9cff;font-size:8px;font-style:normal}
 @media(max-width:900px){.feature-grid{grid-template-columns:repeat(2,minmax(0,1fr))}}
 @media(max-width:620px){.feature-grid{grid-template-columns:1fr}}

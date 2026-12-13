@@ -23,7 +23,6 @@ from ..constants import (
     DEFAULT_MODEL,
     DEFAULT_SETTINGS,
     FONTS,
-    SUPPORTED_MODELS,
     THEMES,
 )
 from ..db import get_db
@@ -45,9 +44,6 @@ TABLES = (
     "memories",
     "experiences",
     "learning_history",
-    "automations",
-    "automation_runs",
-    "local_notifications",
     "project_documents",
     "project_conversations",
 )
@@ -91,7 +87,6 @@ def index():
         page_title="Settings",
         models=ollama.model_options(
             settings.get("ollama_url"),
-            current_model=settings.get("default_model", DEFAULT_MODEL),
         ),
         default_model=settings.get("default_model", DEFAULT_MODEL),
         counts=counts,
@@ -196,18 +191,42 @@ def save():
     return redirect(url_for("settings.index"))
 
 
+@bp.post("/settings/reset")
+def reset_everything():
+    """Delete all workspace records and restore the default settings."""
+    db = get_db()
+    reset_settings = dict(DEFAULT_SETTINGS)
+    try:
+        installed_models = ollama.list_models(reset_settings["ollama_url"], timeout=1.5)
+        reset_settings["default_model"] = next(
+            (model for model in installed_models if ollama.valid_model_name(model)),
+            DEFAULT_MODEL,
+        )
+    except ollama.OllamaError:
+        # Keep reset available while Ollama is offline; the next model check can
+        # select an installed model once the engine is reachable.
+        pass
+    try:
+        for table in reversed(TABLES):
+            db.execute(f"DELETE FROM {table}")
+        db.execute("DELETE FROM settings")
+        for key, value in reset_settings.items():
+            _upsert(db, key, value)
+        db.commit()
+    except Exception:
+        db.rollback()
+        raise
+    clear_settings_cache()
+    return jsonify(ok=True, message="Workspace data and settings have been reset.")
+
+
 @bp.get("/api/ollama/status")
 def ollama_status():
     configured_url = get_settings().get("ollama_url", DEFAULT_SETTINGS["ollama_url"])
     requested_url = (request.args.get("url") or "").strip() or configured_url
     result = ollama.status(requested_url)
-    installed = set(result["models"])
-    result["supported"] = [
-        {**model, "installed": model["id"] in installed} for model in SUPPORTED_MODELS
-    ]
     result["options"] = ollama.model_options(
         requested_url,
-        current_model=get_settings().get("default_model", DEFAULT_MODEL),
         installed_models=result["models"],
     )
     result["checked_at"] = datetime.now().strftime("%H:%M:%S")
@@ -252,7 +271,11 @@ def restore():
         flash(f"Invalid backup file format: {error}", "error")
         return redirect(url_for("settings.index"))
 
-    if payload.get("application") != "ultron" or not isinstance(payload.get("data"), dict):
+    if (
+        not isinstance(payload, dict)
+        or payload.get("application") != "ultron"
+        or not isinstance(payload.get("data"), dict)
+    ):
         flash("File is not a valid Ultron workspace backup archive.", "error")
         return redirect(url_for("settings.index"))
 

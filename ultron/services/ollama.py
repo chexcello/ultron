@@ -5,8 +5,6 @@ import re
 from urllib import request as urlrequest
 from urllib.error import HTTPError, URLError
 
-from ..constants import SUPPORTED_MODELS
-
 DEFAULT_BASE_URL = "http://localhost:11434"
 MODEL_NAME_PATTERN = re.compile(r"[A-Za-z0-9][A-Za-z0-9._:/-]{0,119}\Z")
 
@@ -23,8 +21,8 @@ def valid_model_name(model):
     return isinstance(model, str) and MODEL_NAME_PATTERN.fullmatch(model.strip()) is not None
 
 
-def model_options(base_url, current_model=None, timeout=1.5, installed_models=None):
-    """Return built-in options plus all models installed in local Ollama."""
+def model_options(base_url, timeout=1.5, installed_models=None):
+    """Return only models currently installed in Ollama."""
     if installed_models is None:
         try:
             installed = list_models(base_url, timeout=timeout)
@@ -35,28 +33,17 @@ def model_options(base_url, current_model=None, timeout=1.5, installed_models=No
 
     choices = []
     known = set()
-    for model in SUPPORTED_MODELS:
-        choices.append({**model, "installed": model["id"] in installed})
-        known.add(model["id"])
-
     for name in installed:
-        if name in known or not valid_model_name(name):
+        if not valid_model_name(name) or name in known:
             continue
         choices.append({
             "id": name,
             "label": name,
-            "note": "Locally installed",
+            "note": "Installed in Ollama",
             "installed": True,
         })
         known.add(name)
 
-    if current_model and valid_model_name(current_model) and current_model not in known:
-        choices.append({
-            "id": current_model,
-            "label": current_model,
-            "note": "Not currently installed",
-            "installed": False,
-        })
     return choices
 
 
@@ -110,12 +97,13 @@ def status(base_url):
         }
 
 
-def stream_chat(base_url, model, messages, temperature=0.7, timeout=300):
-    """Yield text chunks from Ollama's streaming chat endpoint."""
+def stream_chat(base_url, model, messages, temperature=0.7, timeout=300, include_thinking=False):
+    """Yield answer chunks, and optionally separate reasoning chunks."""
     payload = {
         "model": model,
         "messages": messages,
         "stream": True,
+        "think": True,
         "options": {"temperature": temperature},
     }
     request = urlrequest.Request(
@@ -140,7 +128,11 @@ def stream_chat(base_url, model, messages, temperature=0.7, timeout=300):
                     continue
                 if event.get("error"):
                     raise OllamaError(_friendly_error(str(event["error"]), model))
-                content = (event.get("message") or {}).get("content", "")
+                message = event.get("message") or {}
+                thinking = message.get("thinking", "")
+                if include_thinking and thinking:
+                    yield {"type": "thinking", "text": thinking}
+                content = message.get("content", "")
                 if content:
                     yield content
                 if event.get("done"):
