@@ -56,7 +56,9 @@ To launch the terminal agent for a project, first change into that project direc
 ultron-agent
 ```
 
-The agent starts in the current directory and can find, read, and edit files, run project commands, search the web, and inspect Git status, diffs, branches, commits, and history. It asks before running shell commands or changing Git state. Use `/models` to list installed models, `/model NAME` to switch models, and `/help` to see the available commands.
+The agent starts in the current directory. It can explore a project, read and edit files, search with ripgrep, compare files, move or copy files, and undo its own last file change. It can inspect Git status, diffs, logs, branches, stashes, tags, remotes, and blame, and create commits, merges, fetches, pulls, and pushes. It can run project commands, start and monitor background processes, inspect system, disk, PATH, and environment details, make HTTP requests, download files, search the web, and check Python syntax or run a test suite.
+
+It asks before running shell commands, deleting files or directories, overwriting a destination, starting a background process, or changing Git state. Use `/models` to list installed models, `/model NAME` to switch models, `/cwd PATH` to change projects, `/tools` to list every tool, `/undo` to revert the last file change, `/status` to inspect the session, `/save` to export the transcript, `/compact` to shorten the conversation, and `/help` to see every command.
 
 ## Local data and privacy
 
@@ -64,4 +66,4 @@ Ultron stores its app data in the installed Ultron copy's `instance/ultron.db` a
 
 The web app works with Ultron's built-in data, such as its Notes, Documents, Calendar, Memory, and Evolution records. It has no tools for browsing or changing other files on your computer, running shell commands, or accessing Git repositories.
 
-`ultron-agent` is the local terminal agent and the only Ultron version with tools for your computer's project files, shell commands, and Git repositories. It starts in the directory from which you run `ultron-agent` and can work with other local paths when you ask. It asks before running shell commands or changing Git state.
+`ultron-agent` is the local terminal agent and the only Ultron version with tools for your computer's project files, shell commands, and Git repositories. It starts in the directory from which you run `ultron-agent` and can work with other local paths when you ask. It asks before running shell commands, deleting files, starting background processes, or changing Git state.

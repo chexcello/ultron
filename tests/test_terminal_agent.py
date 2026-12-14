@@ -1,0 +1,532 @@
+"""Tests for the Ultron terminal agent and its tool implementations."""
+
+import json
+import os
+from pathlib import Path
+import shutil
+import stat
+import subprocess
+import tempfile
+import threading
+import time
+import unittest
+from unittest.mock import patch
+
+from ultron import terminal_agent
+from ultron import terminal_tools
+from ultron.services import web_search
+
+
+def _approve(command, cwd):
+    return True
+
+
+def _deny(command, cwd):
+    return False
+
+
+class ToolSchemaTests(unittest.TestCase):
+    def test_every_schema_has_a_handler(self):
+        names = [tool["function"]["name"] for tool in terminal_tools.TOOLS]
+        self.assertEqual(len(names), len(set(names)), "tool names must be unique")
+        self.assertEqual(set(names), set(terminal_tools.TOOL_HANDLERS))
+        self.assertEqual(set(names), set(terminal_tools.TOOL_NAMES))
+
+    def test_schemas_are_ollama_compatible(self):
+        for tool in terminal_tools.TOOLS:
+            self.assertEqual(tool["type"], "function")
+            function = tool["function"]
+            self.assertTrue(function["name"])
+            self.assertTrue(function["description"])
+            parameters = function["parameters"]
+            self.assertEqual(parameters["type"], "object")
+            self.assertIsInstance(parameters["properties"], dict)
+            for required in parameters.get("required", []):
+                self.assertIn(required, parameters["properties"])
+
+    def test_tool_label_does_not_leak_file_contents(self):
+        label = terminal_tools.tool_label(
+            "write_file", {"path": "/tmp/example.py", "content": "x" * 5000}
+        )
+        self.assertIn("example.py", label)
+        self.assertNotIn("x" * 50, label)
+
+    def test_unknown_tool_raises(self):
+        with self.assertRaises(ValueError):
+            terminal_tools.execute_tool("not_a_tool", {})
+
+
+class ToolkitTestCase(unittest.TestCase):
+    def setUp(self):
+        self.temporary = tempfile.TemporaryDirectory()
+        self.root = Path(self.temporary.name).resolve()
+        self.old_cwd = Path.cwd()
+        os.chdir(self.root)
+
+    def tearDown(self):
+        os.chdir(self.old_cwd)
+        self.temporary.cleanup()
+
+    def call(self, name, args=None, confirm=None):
+        return terminal_tools.execute_tool(name, args or {}, confirm_command=confirm)
+
+    def write(self, relative, text):
+        path = self.root / relative
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(text, encoding="utf-8")
+        return path
+
+
+class FileToolTests(ToolkitTestCase):
+    def test_list_directory_and_tree(self):
+        self.write("src/app.py", "print('hi')\n")
+        self.write(".hidden", "secret\n")
+        (self.root / "src" / "nested").mkdir()
+        listing = self.call("list_directory", {"path": ".", "long": True})
+        self.assertIn("src", listing)
+        self.assertIn(".hidden", listing)
+        self.assertIn("[dir]", listing)
+        tree = self.call("tree", {"path": ".", "depth": 3, "include_hidden": True})
+        self.assertIn("app.py", tree)
+        self.assertIn("nested", tree)
+
+    def test_read_file_line_range(self):
+        self.write("lines.txt", "one\ntwo\nthree\nfour\n")
+        body = self.call("read_file", {"path": "lines.txt", "start_line": 2, "end_line": 3})
+        self.assertIn("2: two", body)
+        self.assertIn("3: three", body)
+        self.assertNotIn("1: one", body)
+
+    def test_read_files_reports_missing_files(self):
+        self.write("a.txt", "alpha")
+        output = self.call("read_files", {"paths": ["a.txt", "missing.txt"]})
+        self.assertIn("alpha", output)
+        self.assertIn("error", output)
+
+    def test_write_edit_and_undo_round_trip(self):
+        self.call("write_file", {"path": "notes/todo.txt", "content": "first\n"})
+        self.assertEqual((self.root / "notes" / "todo.txt").read_text(), "first\n")
+        self.call("edit_file", {"path": "notes/todo.txt", "old_text": "first", "new_text": "second"})
+        self.assertEqual((self.root / "notes" / "todo.txt").read_text(), "second\n")
+        self.call("undo_change", {})
+        self.assertEqual((self.root / "notes" / "todo.txt").read_text(), "first\n")
+        self.call("undo_change", {})
+        self.assertFalse((self.root / "notes" / "todo.txt").exists())
+
+    def test_edit_file_requires_unique_match(self):
+        self.write("dupe.txt", "same\nsame\n")
+        with self.assertRaises(ValueError):
+            self.call("edit_file", {"path": "dupe.txt", "old_text": "same", "new_text": "other"})
+        self.call(
+            "edit_file",
+            {"path": "dupe.txt", "old_text": "same", "new_text": "other", "replace_all": True},
+        )
+        self.assertEqual((self.root / "dupe.txt").read_text(), "other\nother\n")
+
+    def test_edit_file_regex(self):
+        self.write("numbers.txt", "a1 b2 c3\n")
+        self.call(
+            "edit_file",
+            {
+                "path": "numbers.txt",
+                "old_text": r"[abc](\d)",
+                "new_text": r"n\1",
+                "regex": True,
+                "replace_all": True,
+            },
+        )
+        self.assertEqual((self.root / "numbers.txt").read_text(), "n1 n2 n3\n")
+
+    def test_write_file_append(self):
+        self.call("write_file", {"path": "log.txt", "content": "one\n"})
+        self.call("write_file", {"path": "log.txt", "content": "two\n", "append": True})
+        self.assertEqual((self.root / "log.txt").read_text(), "one\ntwo\n")
+
+    def test_search_and_find(self):
+        self.write("pkg/module.py", "def alpha():\n    return 'needle'\n")
+        self.write("pkg/other.txt", "needle\n")
+        found = self.call("search_files", {"query": "needle"})
+        self.assertIn("module.py", found)
+        self.assertIn("other.txt", found)
+        files = self.call("find_files", {"pattern": "*.py"})
+        self.assertIn("module.py", files)
+        self.assertNotIn("other.txt", files)
+
+    def test_file_info_checksum_and_diff(self):
+        path = self.write("data.txt", "alpha\n")
+        info = self.call("get_file_info", {"path": "data.txt"})
+        self.assertIn("Path:", info)
+        self.assertIn("Lines: 1", info)
+        digest = self.call("checksum_file", {"path": "data.txt", "algorithm": "sha256"})
+        self.assertRegex(digest, r"^sha256 [0-9a-f]{64}  ")
+        self.write("copy.txt", "alpha\nbeta\n")
+        diff = self.call("diff_files", {"path_a": "data.txt", "path_b": "copy.txt"})
+        self.assertIn("+beta", diff)
+        self.assertIn("data.txt", diff)
+        self.assertTrue(path.exists())
+
+    def test_move_copy_delete_with_approval(self):
+        self.write("one.txt", "hello\n")
+        self.call("create_directory", {"path": "archive"})
+        self.call("copy_file", {"source": "one.txt", "destination": "two.txt"})
+        self.call("move_file", {"source": "two.txt", "destination": "archive/two.txt"})
+        self.assertTrue((self.root / "archive" / "two.txt").exists())
+        denied = self.call("delete_file", {"path": "one.txt"}, confirm=_deny)
+        self.assertIn("cancelled", denied)
+        self.assertTrue((self.root / "one.txt").exists())
+        self.call("delete_file", {"path": "one.txt"}, confirm=_approve)
+        self.assertFalse((self.root / "one.txt").exists())
+        self.call("delete_directory", {"path": "archive", "recursive": True}, confirm=_approve)
+        self.assertFalse((self.root / "archive").exists())
+
+    def test_copy_without_recursive_rejects_directory(self):
+        (self.root / "folder").mkdir()
+        with self.assertRaises(ValueError):
+            self.call("copy_file", {"source": "folder", "destination": "other"})
+
+    def test_binary_file_is_rejected(self):
+        (self.root / "blob.bin").write_bytes(b"\x00\x01\x02")
+        with self.assertRaises(ValueError):
+            self.call("read_file", {"path": "blob.bin"})
+
+
+class GitToolTests(ToolkitTestCase):
+    def setUp(self):
+        super().setUp()
+        self.git("init")
+        self.git("config", "user.email", "agent@example.com")
+        self.git("config", "user.name", "Ultron Test")
+        self.write("tracked.txt", "first\n")
+        self.git("add", "tracked.txt")
+        self.git("commit", "-m", "initial")
+
+    def git(self, *arguments):
+        result = subprocess.run(
+            ["git", *arguments], cwd=self.root, text=True, capture_output=True
+        )
+        if result.returncode != 0:
+            self.fail(result.stderr or result.stdout)
+        return result.stdout
+
+    def test_status_diff_and_log(self):
+        self.write("tracked.txt", "second\n")
+        status = self.call("git_status")
+        self.assertIn("tracked.txt", status)
+        diff = self.call("git_diff")
+        self.assertIn("+second", diff)
+        log = self.call("git_log")
+        self.assertIn("initial", log)
+
+    def test_stage_commit_unstage_and_show(self):
+        self.write("new.txt", "content\n")
+        self.call("git_stage", {"all": True}, confirm=_approve)
+        self.assertIn("new.txt", self.call("git_status"))
+        self.call("git_commit", {"message": "add new file"}, confirm=_approve)
+        log = self.call("git_log", {"limit": 5})
+        self.assertIn("add new file", log)
+        show = self.call("git_show", {"ref": "HEAD", "stat": True})
+        self.assertIn("new.txt", show)
+        self.call("git_commit", {"message": "denied"}, confirm=_deny)
+        self.assertEqual(len(self.git("log", "--oneline").splitlines()), 2)
+
+    def test_branch_stash_tag_and_blame(self):
+        self.call("git_branch", {"action": "create", "name": "feature"}, confirm=_approve)
+        self.assertIn("feature", self.call("git_branch", {"action": "list"}))
+        self.assertIn("feature", self.call("git_branch", {"action": "current"}))
+        blame = self.call("git_blame", {"file": "tracked.txt"})
+        self.assertIn("Ultron Test", blame)
+        self.write("tracked.txt", "dirty\n")
+        self.call("git_stash", {"action": "push", "message": "wip"}, confirm=_approve)
+        self.assertEqual((self.root / "tracked.txt").read_text(), "first\n")
+        self.assertIn("wip", self.call("git_stash", {"action": "list"}))
+        self.call("git_stash", {"action": "pop"}, confirm=_approve)
+        self.assertEqual((self.root / "tracked.txt").read_text(), "dirty\n")
+        self.call("git_tag", {"action": "create", "name": "v1"}, confirm=_approve)
+        self.assertIn("v1", self.call("git_tag", {"action": "list"}))
+        self.call("git_restore", {"paths": ["tracked.txt"]}, confirm=_approve)
+        self.assertEqual((self.root / "tracked.txt").read_text(), "first\n")
+
+
+class ShellToolTests(ToolkitTestCase):
+    def test_run_command_requires_approval(self):
+        denied = self.call("run_command", {"command": "echo hidden"}, confirm=_deny)
+        self.assertIn("denied", denied)
+        allowed = self.call("run_command", {"command": "echo hello"}, confirm=_approve)
+        self.assertIn("Exit code: 0", allowed)
+        self.assertIn("hello", allowed)
+
+    def test_run_command_reports_failure(self):
+        output = self.call("run_command", {"command": "exit 3"}, confirm=_approve)
+        self.assertIn("Exit code: 3", output)
+
+    def test_run_command_timeout_is_bounded(self):
+        with self.assertRaises(TimeoutError):
+            self.call("run_command", {"command": "sleep 5", "timeout": 1}, confirm=_approve)
+
+    def test_background_process_lifecycle(self):
+        started = self.call(
+            "start_process", {"command": "echo started; sleep 30"}, confirm=_approve
+        )
+        identifier = int(started.split("Started process ")[1].split(" ")[0])
+        deadline = time.time() + 5
+        status = ""
+        while time.time() < deadline:
+            status = self.call("process_status", {"id": identifier})
+            if "started" in status:
+                break
+            time.sleep(0.1)
+        self.assertIn("running", status)
+        self.assertIn("started", status)
+        self.assertIn(str(identifier), self.call("process_list"))
+        self.call("stop_process", {"id": identifier}, confirm=_approve)
+        self.assertIn("exited", self.call("process_status", {"id": identifier}))
+
+    def test_system_environment_and_which(self):
+        info = self.call("system_info")
+        self.assertIn("OS:", info)
+        self.assertIn("Python:", info)
+        usage = self.call("disk_usage", {"path": "."})
+        self.assertIn("Free:", usage)
+        with patch.dict(os.environ, {"MY_SECRET_TOKEN": "super-secret-value"}):
+            masked = self.call("environment_info", {"name": "MY_SECRET_TOKEN"})
+            self.assertIn("hidden", masked)
+            self.assertNotIn("super-secret-value", masked)
+            revealed = self.call("environment_info", {"name": "MY_SECRET_TOKEN", "reveal": True})
+            self.assertIn("super-secret-value", revealed)
+        self.assertIn("python", self.call("which_command", {"command": "python"}).casefold())
+
+
+class ProjectToolTests(ToolkitTestCase):
+    def test_project_overview_and_stats(self):
+        self.write("app.py", "print('hello')\n")
+        self.write("web/app.js", "console.log('hi');\n")
+        (self.root / "package.json").write_text(
+            json.dumps({"scripts": {"test": "node test.js"}}), encoding="utf-8"
+        )
+        overview = self.call("project_overview", {"path": "."})
+        self.assertIn("Files:", overview)
+        self.assertIn("package.json", overview)
+        self.assertIn("npm test", overview)
+        stats = self.call("code_stats", {"path": "."})
+        self.assertIn(".py", stats)
+        self.assertIn(".js", stats)
+
+    def test_find_todos(self):
+        self.write("app.py", "# TODO: fix this\n# FIXME: and this\n")
+        found = self.call("find_todos", {"path": "."})
+        self.assertIn("TODO", found)
+        self.assertIn("FIXME", found)
+        self.assertEqual(self.call("find_todos", {"path": ".", "tags": ["NOPE"]}), "No TODO-style comments found.")
+
+    def test_python_check_reports_syntax_errors(self):
+        self.write("good.py", "value = 1\n")
+        healthy = self.call("python_check", {"path": "good.py"})
+        self.assertIn("compile successfully", healthy)
+        self.write("bad.py", "def broken(:\n")
+        broken = self.call("python_check", {"path": "bad.py"})
+        self.assertIn("bad.py", broken)
+        self.assertIn("problem", broken)
+
+    def test_run_tests_with_explicit_command(self):
+        output = self.call("run_tests", {"command": "echo tests-ok"}, confirm=_approve)
+        self.assertIn("tests-ok", output)
+
+
+class WebToolTests(ToolkitTestCase):
+    def test_web_search_formats_results(self):
+        fake = {
+            "ok": True,
+            "results": [
+                {"title": "Example", "url": "https://example.com", "snippet": "An example."}
+            ],
+        }
+        with patch.object(web_search, "search", return_value=fake):
+            output = self.call("web_search", {"query": "example"})
+        self.assertIn("Example", output)
+        self.assertIn("https://example.com", output)
+
+    def test_web_search_failure_is_reported(self):
+        fake = {"ok": False, "error": "Internet connection is unavailable."}
+        with patch.object(web_search, "search", return_value=fake):
+            output = self.call("web_search", {"query": "offline"})
+        self.assertIn("unavailable", output)
+
+    def test_fetch_webpage_passes_max_chars(self):
+        fake = {"ok": True, "text": "page text"}
+        with patch.object(web_search, "fetch_page_text", return_value=fake) as mocked:
+            output = self.call("fetch_webpage", {"url": "https://example.com", "max_chars": 900})
+        self.assertEqual(output, "page text")
+        mocked.assert_called_once_with("https://example.com", max_chars=900)
+
+    def test_fetch_webpage_invalid_url(self):
+        result = self.call("fetch_webpage", {"url": "not-a-url"})
+        self.assertIn("Invalid", result)
+
+    def test_http_request_rejects_bad_url(self):
+        with self.assertRaises(ValueError):
+            self.call("http_request", {"url": "ftp://example.com"})
+
+    def test_download_file_overwrites_only_with_approval(self):
+        self.write("target.bin", "existing")
+        with self.assertRaises(ValueError):
+            self.call("download_file", {"url": "https://example.com/file", "path": "target.bin"})
+        self.assertEqual((self.root / "target.bin").read_text(), "existing")
+
+
+class FetchPageTextTests(unittest.TestCase):
+    def test_http_error_is_not_masked_by_url_error(self):
+        from urllib.error import HTTPError
+
+        error = HTTPError("https://example.com", 404, "Not Found", {}, None)
+        with patch.object(web_search.urlrequest, "urlopen", side_effect=error):
+            result = web_search.fetch_page_text("https://example.com")
+        self.assertFalse(result["ok"])
+        self.assertIn("HTTP 404", result["error"])
+
+    def test_fetch_page_text_truncates_to_max_chars(self):
+        class FakeResponse:
+            headers = {"Content-Type": "text/html"}
+
+            def read(self, amount=-1):
+                return ("<p>" + "word " * 500 + "</p>").encode("utf-8")
+
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *exc):
+                return False
+
+        with patch.object(web_search.urlrequest, "urlopen", return_value=FakeResponse()):
+            result = web_search.fetch_page_text("https://example.com", max_chars=500)
+        self.assertTrue(result["ok"])
+        self.assertLessEqual(len(result["text"]), 500 + len("… [truncated]"))
+
+
+class AgentTests(unittest.TestCase):
+    def setUp(self):
+        self.temporary = tempfile.TemporaryDirectory()
+        self.root = Path(self.temporary.name).resolve()
+        self.old_cwd = Path.cwd()
+        os.chdir(self.root)
+        self.agent = terminal_agent.TerminalAgent("http://localhost:11434", "test-model")
+
+    def tearDown(self):
+        os.chdir(self.old_cwd)
+        self.temporary.cleanup()
+
+    def test_system_prompt_mentions_working_directory(self):
+        self.assertIn(str(self.root), self.agent.messages[0]["content"])
+
+    def test_clear_and_compact(self):
+        for index in range(6):
+            self.agent.messages.append({"role": "user", "content": f"question {index}"})
+            self.agent.messages.append({"role": "assistant", "content": f"answer {index}"})
+        removed = self.agent.compact(keep=4)
+        self.assertGreater(removed, 0)
+        self.assertEqual(self.agent.messages[0]["role"], "system")
+        self.assertLessEqual(len(self.agent.messages), 5)
+        self.agent.clear()
+        self.assertEqual(len(self.agent.messages), 1)
+
+    def test_discard_cancelled_turn_drops_partial_messages(self):
+        self.agent.messages.append({"role": "user", "content": "hello"})
+        self.agent.messages.append({"role": "assistant", "content": "partial"})
+        self.agent.discard_cancelled_turn()
+        self.assertEqual(len(self.agent.messages), 1)
+
+    def test_local_commands(self):
+        handled, kind, message, exit_now = terminal_agent._handle_local_command(
+            self.agent, "/status"
+        )
+        self.assertTrue(handled)
+        self.assertEqual(kind, "status")
+        self.assertIn("test-model", message)
+        self.assertFalse(exit_now)
+
+        handled, kind, message, exit_now = terminal_agent._handle_local_command(
+            self.agent, "/tools"
+        )
+        self.assertIn("52", message)
+
+        handled, kind, message, exit_now = terminal_agent._handle_local_command(
+            self.agent, "/model next-model"
+        )
+        self.assertEqual(self.agent.model, "next-model")
+
+        handled, kind, message, exit_now = terminal_agent._handle_local_command(
+            self.agent, "/bogus"
+        )
+        self.assertEqual(kind, "error")
+        self.assertIn("Unknown command", message)
+
+        handled, kind, message, exit_now = terminal_agent._handle_local_command(
+            self.agent, "/quit"
+        )
+        self.assertTrue(exit_now)
+
+    def test_cwd_command_changes_directory(self):
+        target = self.root / "sub"
+        target.mkdir()
+        handled, kind, message, _ = terminal_agent._handle_local_command(
+            self.agent, f"/cwd {target}"
+        )
+        self.assertEqual(kind, "status")
+        self.assertEqual(Path.cwd(), target)
+        self.assertIn(str(target), self.agent.messages[0]["content"])
+
+    def test_save_transcript(self):
+        self.agent.messages.append({"role": "user", "content": "remember this"})
+        result = terminal_agent._save_transcript(self.agent, "transcript.json")
+        self.assertIn("Saved", result)
+        payload = json.loads((self.root / "transcript.json").read_text(encoding="utf-8"))
+        self.assertEqual(payload["model"], "test-model")
+        self.assertEqual(payload["messages"][-1]["content"], "remember this")
+
+    def test_request_stops_before_network_when_cancelled(self):
+        cancel_event = threading.Event()
+        cancel_event.set()
+        with self.assertRaises(terminal_agent.AgentCancelled):
+            terminal_agent._request(
+                "http://localhost:11434", "test", [{"role": "user", "content": "hi"}],
+                cancel_event=cancel_event,
+            )
+
+    def test_request_merges_streamed_tool_calls(self):
+        events = [
+            {"message": {"content": "Let me check. "}},
+            {"message": {"content": "", "tool_calls": [
+                {"index": 0, "function": {"name": "read_file", "arguments": ""}}
+            ]}},
+            {"message": {"tool_calls": [
+                {"index": 0, "function": {"arguments": "{\"path\": "}}
+            ]}},
+            {"message": {"tool_calls": [
+                {"index": 0, "function": {"arguments": "\"a.txt\"}"}}
+            ]}},
+            {"done": True},
+        ]
+
+        class FakeResponse:
+            def __iter__(self):
+                for event in events:
+                    yield (json.dumps(event) + "\n").encode("utf-8")
+
+            def close(self):
+                pass
+
+        deltas = []
+        with patch.object(terminal_agent.urlrequest, "urlopen", return_value=FakeResponse()):
+            response = terminal_agent._request(
+                "http://localhost:11434", "test", [{"role": "user", "content": "hi"}],
+                lambda kind, text: deltas.append((kind, text)),
+            )
+        message = response["message"]
+        self.assertEqual(message["content"], "Let me check. ")
+        self.assertEqual(len(message["tool_calls"]), 1)
+        call = message["tool_calls"][0]
+        self.assertEqual(call["function"]["name"], "read_file")
+        self.assertEqual(call["function"]["arguments"], {"path": "a.txt"})
+
+
+if __name__ == "__main__":
+    unittest.main()

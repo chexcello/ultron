@@ -107,11 +107,17 @@ def search(query, max_results=5, timeout=5):
     }
 
 
-def fetch_page_text(url, timeout=6):
+def fetch_page_text(url, timeout=6, max_chars=MAX_PAGE_TEXT_CHARS):
     """Retrieve and extract clean, readable text from a webpage."""
     parsed = urlparse.urlparse(url)
     if parsed.scheme not in ("http", "https") or not parsed.netloc:
         return {"ok": False, "error": "Invalid webpage URL.", "url": url}
+
+    try:
+        limit = max(200, min(int(max_chars), 2_000_000))
+    except (TypeError, ValueError):
+        limit = MAX_PAGE_TEXT_CHARS
+    fetch_bytes = max(150000, min(limit * 4, 4_000_000))
 
     request = urlrequest.Request(
         url,
@@ -122,11 +128,11 @@ def fetch_page_text(url, timeout=6):
             content_type = response.headers.get("Content-Type", "")
             if "text" not in content_type and "html" not in content_type and "json" not in content_type:
                 return {"ok": False, "error": "Unsupported media format.", "url": url}
-            raw = response.read(150000).decode("utf-8", "replace")
-    except (URLError, TimeoutError, OSError) as error:
-        return {"ok": False, "error": f"Failed to retrieve page: {error}", "url": url}
+            raw = response.read(fetch_bytes).decode("utf-8", "replace")
     except HTTPError as error:
         return {"ok": False, "error": f"Page returned HTTP {error.code}.", "url": url}
+    except (URLError, TimeoutError, OSError) as error:
+        return {"ok": False, "error": f"Failed to retrieve page: {error}", "url": url}
 
     # Strip scripts, styles, forms, and SVGs
     text = re.sub(r"<(script|style|svg|noscript|header|footer|nav)[^>]*>.*?</\1>", " ", raw, flags=re.DOTALL | re.IGNORECASE)
@@ -135,8 +141,8 @@ def fetch_page_text(url, timeout=6):
     text = html.unescape(text)
     # Collapse whitespace
     text = re.sub(r"\s+", " ", text).strip()
-    if len(text) > MAX_PAGE_TEXT_CHARS:
-        text = text[:MAX_PAGE_TEXT_CHARS].rstrip() + "… [truncated]"
+    if len(text) > limit:
+        text = text[:limit].rstrip() + "… [truncated]"
 
     return {
         "ok": True,

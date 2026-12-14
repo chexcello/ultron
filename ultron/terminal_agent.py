@@ -5,9 +5,6 @@ import json
 import os
 from pathlib import Path
 import sqlite3
-import signal
-import shlex
-import subprocess
 import sys
 import textwrap
 import threading
@@ -15,7 +12,19 @@ import time
 from urllib import request as urlrequest
 from urllib.error import HTTPError, URLError
 
-from .services import web_search
+from .constants import APP_VERSION
+from .terminal_tools import (
+    AgentCancelled,
+    MAX_TOOL_ROUNDS,
+    TOOLS,
+    _confirm_command,
+    _resolve_path,
+    background_process_count,
+    backup_count,
+    execute_tool as _tool,
+    tool_label as _tool_label,
+    tools_summary,
+)
 
 
 SYSTEM_PROMPT = """You are Ultron, a capable terminal coding agent running on the user's own computer.
@@ -34,79 +43,45 @@ def _system_prompt():
         f"{SYSTEM_PROMPT}\n\n"
         f"The user's current working directory is {Path.cwd()}. Treat it as the project root. "
         "When a request depends on project files or code, inspect this directory with "
-        "list_directory, find_files, and read or search the relevant files before answering. "
+        "list_directory, tree, find_files, search_files, and read_file before answering. "
+        "Use project_overview, code_stats, find_todos, python_check, and run_tests for project work. "
         "Before editing a Git repository, inspect git_status and preserve pre-existing changes. "
-        "Before any run_command, git stage, git commit, or Git branch switch/create, show the exact command and working directory and wait for the user's approval. "
-        "If the user denies approval, do not retry that command or claim it ran. Use web_search for current facts when the user asks for research, and fetch_webpage "
-        "to read a specific page. Do not stage, commit, or switch branches unless asked. "
-        "Before committing, inspect the staged diff and avoid including unrelated changes. "
-        "Relative paths passed to tools are resolved from this directory."
+        "Deleting files or directories, running shell commands, starting background processes, and "
+        "changing Git state all require the user's approval through the tool confirmation prompt. "
+        "If the user denies approval, do not retry that action or claim it ran. "
+        "Use web_search for current facts when the user asks for research, fetch_webpage to read a "
+        "specific page, and http_request for APIs. Do not stage, commit, push, pull, or switch "
+        "branches unless asked. Before committing, inspect the staged diff and avoid including "
+        "unrelated changes. Use undo_change to revert your most recent file mutation when a change "
+        "was a mistake. Relative paths passed to tools are resolved from this directory."
     )
 
-TOOLS = [
-    {"type": "function", "function": {
-        "name": "list_directory", "description": "List files and folders at a path (defaults to the user's current working directory). Relative paths are resolved from it.",
-        "parameters": {"type": "object", "properties": {"path": {"type": "string"}}}}},
-    {"type": "function", "function": {
-        "name": "read_file", "description": "Read a UTF-8 text file, optionally limited to a line range. Relative paths are resolved from the user's current working directory.",
-        "parameters": {"type": "object", "required": ["path"], "properties": {"path": {"type": "string"}, "start_line": {"type": "integer"}, "end_line": {"type": "integer"}}}}},
-    {"type": "function", "function": {
-        "name": "write_file", "description": "Create or replace a UTF-8 text file. Relative paths are resolved from the user's current working directory. Creates parent directories when needed.",
-        "parameters": {"type": "object", "required": ["path", "content"], "properties": {"path": {"type": "string"}, "content": {"type": "string"}}}}},
-    {"type": "function", "function": {
-        "name": "search_files", "description": "Search text files recursively using ripgrep when available. Defaults to the user's current working directory; relative paths are resolved from it.",
-        "parameters": {"type": "object", "required": ["query"], "properties": {"query": {"type": "string"}, "path": {"type": "string"}}}}},
-    {"type": "function", "function": {
-        "name": "find_files", "description": "Find files recursively by glob pattern (for example **/*.py). Defaults to the current project directory; relative paths are resolved from it.",
-        "parameters": {"type": "object", "properties": {"pattern": {"type": "string"}, "path": {"type": "string"}}}}},
-    {"type": "function", "function": {
-        "name": "edit_file", "description": "Replace an exact text snippet in a UTF-8 file. Requires exactly one match unless replace_all is true; relative paths use the current directory.",
-        "parameters": {"type": "object", "required": ["path", "old_text", "new_text"], "properties": {"path": {"type": "string"}, "old_text": {"type": "string"}, "new_text": {"type": "string"}, "replace_all": {"type": "boolean"}}}}},
-    {"type": "function", "function": {
-        "name": "git_status", "description": "Show the Git working tree status for a repository directory (defaults to the current directory).",
-        "parameters": {"type": "object", "properties": {"path": {"type": "string"}}}}},
-    {"type": "function", "function": {
-        "name": "git_diff", "description": "Show unstaged or staged Git changes in a repository directory (defaults to the current directory).",
-        "parameters": {"type": "object", "properties": {"path": {"type": "string"}, "staged": {"type": "boolean"}}}}},
-    {"type": "function", "function": {
-        "name": "git_log", "description": "Show recent Git commits in one-line format (defaults to the current repository).",
-        "parameters": {"type": "object", "properties": {"path": {"type": "string"}, "limit": {"type": "integer"}}}}},
-    {"type": "function", "function": {
-        "name": "git_show", "description": "Inspect a commit or ref, including its summary and patch. Defaults to HEAD in the current repository.",
-        "parameters": {"type": "object", "properties": {"path": {"type": "string"}, "ref": {"type": "string"}}}}},
-    {"type": "function", "function": {
-        "name": "git_branch", "description": "List branches, or create/switch to a branch when the user explicitly asks.",
-        "parameters": {"type": "object", "required": ["action"], "properties": {"action": {"type": "string", "enum": ["list", "create", "switch"]}, "name": {"type": "string"}, "path": {"type": "string"}}}}},
-    {"type": "function", "function": {
-        "name": "git_stage", "description": "Stage the specified paths in a Git repository. Only call when the user asks to stage changes.",
-        "parameters": {"type": "object", "required": ["paths"], "properties": {"paths": {"type": "array", "items": {"type": "string"}}, "path": {"type": "string"}}}}},
-    {"type": "function", "function": {
-        "name": "git_commit", "description": "Create a Git commit with the supplied message. Only call when the user asks to commit changes.",
-        "parameters": {"type": "object", "required": ["message"], "properties": {"message": {"type": "string"}, "path": {"type": "string"}}}}},
-    {"type": "function", "function": {
-        "name": "web_search", "description": "Search the web for current information or sources when the user asks for research.",
-        "parameters": {"type": "object", "required": ["query"], "properties": {"query": {"type": "string"}, "max_results": {"type": "integer"}}}}},
-    {"type": "function", "function": {
-        "name": "fetch_webpage", "description": "Read and extract text from a specific HTTP or HTTPS webpage.",
-        "parameters": {"type": "object", "required": ["url"], "properties": {"url": {"type": "string"}}}}},
-    {"type": "function", "function": {
-        "name": "run_command", "description": "Run a shell command on the user's computer. Use cwd to choose its working directory.",
-        "parameters": {"type": "object", "required": ["command"], "properties": {"command": {"type": "string"}, "cwd": {"type": "string"}}}}},
-]
 
+# ---------------------------------------------------------------------------
+# Settings and model discovery
+# ---------------------------------------------------------------------------
 
-class AgentCancelled(Exception):
-    """The user stopped the active model or command request."""
+def _candidate_databases():
+    package_root = Path(__file__).resolve().parent.parent
+    return (
+        package_root / "instance" / "ultron.db",
+        Path.cwd() / "instance" / "ultron.db",
+    )
 
 
 def _settings():
-    database = Path(__file__).resolve().parent.parent / "instance" / "ultron.db"
-    try:
-        with sqlite3.connect(f"file:{database}?mode=ro", uri=True, timeout=1) as db:
-            values = dict(db.execute("SELECT key, value FROM settings WHERE key IN ('default_model','ollama_url')"))
-        return values
-    except (OSError, sqlite3.Error):
-        return {}
+    for database in _candidate_databases():
+        if not database.exists():
+            continue
+        try:
+            with sqlite3.connect(f"file:{database}?mode=ro", uri=True, timeout=1) as db:
+                values = dict(db.execute(
+                    "SELECT key, value FROM settings WHERE key IN ('default_model','ollama_url')"
+                ))
+            return {key: value for key, value in values.items() if value}
+        except (OSError, sqlite3.Error):
+            continue
+    return {}
 
 
 def _installed_models(base_url):
@@ -124,235 +99,59 @@ def _installed_models(base_url):
         return []
 
 
-def _resolve_path(raw):
-    return Path(os.path.expandvars(os.path.expanduser(raw or "."))).resolve()
+# ---------------------------------------------------------------------------
+# Ollama request handling
+# ---------------------------------------------------------------------------
 
+def _request(base_url, model, messages, on_delta=None, cancel_event=None, set_response=None):
+    """Stream one Ollama chat turn, merging streamed tool-call fragments."""
+    on_delta = on_delta or (lambda kind, text: None)
+    cancel_event = cancel_event or threading.Event()
+    if cancel_event.is_set():
+        raise AgentCancelled()
+    payload = {
+        "model": model,
+        "messages": messages,
+        "tools": TOOLS,
+        "stream": True,
+        "think": True,
+    }
 
-def _tool_label(name, args):
-    """Return a compact activity line without dumping file contents into the UI."""
-    if name == "list_directory":
-        return f"Exploring {_resolve_path(args.get('path', '.'))}"
-    if name == "read_file":
-        return f"Reading {_resolve_path(args.get('path', ''))}"
-    if name == "write_file":
-        return f"Writing {_resolve_path(args.get('path', ''))}"
-    if name == "search_files":
-        return f"Searching {_resolve_path(args.get('path', '.'))} for {args.get('query', '')!r}"
-    if name == "find_files":
-        return f"Finding {args.get('pattern', '*')} in {_resolve_path(args.get('path', '.'))}"
-    if name == "edit_file":
-        return f"Editing {_resolve_path(args.get('path', ''))}"
-    if name in {"git_status", "git_diff", "git_log"}:
-        return f"Checking {name.replace('_', ' ')} in {_resolve_path(args.get('path', '.'))}"
-    if name in {"git_show", "git_branch", "git_stage", "git_commit"}:
-        return f"Using {name.replace('_', ' ')} in {_resolve_path(args.get('path', '.'))}"
-    if name == "web_search":
-        return f"Searching the web for {args.get('query', '')!r}"
-    if name == "fetch_webpage":
-        return f"Reading webpage {args.get('url', '')}"
-    if name == "run_command":
-        command = " ".join(str(args.get("command", "")).split())
-        if len(command) > 100:
-            command = command[:97] + "..."
-        return f"Running: {command}"
-    return f"Using {name}"
+    def open_response(include_thinking):
+        body = dict(payload)
+        if not include_thinking:
+            body.pop("think", None)
+        request = urlrequest.Request(
+            f"{base_url.rstrip('/')}/api/chat",
+            data=json.dumps(body).encode("utf-8"),
+            headers={"Content-Type": "application/json", "Accept": "application/x-ndjson"},
+            method="POST",
+        )
+        return urlrequest.urlopen(request, timeout=600)
 
-
-def _tool(name, args, cancel_event=None, confirm_command=None):
-    if name == "list_directory":
-        path = _resolve_path(args.get("path", "."))
-        rows = []
-        for item in sorted(path.iterdir(), key=lambda entry: (not entry.is_dir(), entry.name.casefold())):
-            rows.append(("[dir] " if item.is_dir() else "[file] ") + item.name)
-        return "\n".join(rows) or "(empty directory)"
-    if name == "read_file":
-        path = _resolve_path(args["path"])
-        text = path.read_text(encoding="utf-8")
-        if args.get("start_line") is not None or args.get("end_line") is not None:
-            lines = text.splitlines()
-            start = max(1, int(args.get("start_line", 1)))
-            end = max(start, int(args.get("end_line", start + 199)))
-            text = "\n".join(
-                f"{number}: {line}"
-                for number, line in enumerate(lines[start - 1:end], start)
-            )
-        return text[:100_000] + ("\n… [file truncated at 100,000 characters]" if len(text) > 100_000 else "")
-    if name == "write_file":
-        path = _resolve_path(args["path"])
-        path.parent.mkdir(parents=True, exist_ok=True)
-        path.write_text(args["content"], encoding="utf-8")
-        return f"Wrote {len(args['content'])} characters to {path}"
-    if name == "search_files":
-        root = _resolve_path(args.get("path", "."))
-        command = ["rg", "-n", "--hidden", "--glob", "!.git/**", "--glob", "!.venv/**",
-                   "--glob", "!node_modules/**", args["query"], str(root)]
+    try:
         try:
-            result = subprocess.run(command, text=True, capture_output=True, timeout=30)
-            return (result.stdout or result.stderr)[:30_000] or "No matches."
-        except FileNotFoundError:
-            matches = []
-            for file_path in root.rglob("*"):
-                if not file_path.is_file() or any(part in {".git", ".venv", "node_modules"} for part in file_path.parts):
-                    continue
+            response = open_response(True)
+        except HTTPError as error:
+            detail = error.read().decode("utf-8", "replace").strip()
+            if "think" in detail.casefold() and "support" in detail.casefold():
                 try:
-                    for line_no, line in enumerate(file_path.read_text(encoding="utf-8").splitlines(), 1):
-                        if args["query"].casefold() in line.casefold():
-                            matches.append(f"{file_path}:{line_no}:{line[:400]}")
-                            if len(matches) == 100:
-                                return "\n".join(matches)
-                except (OSError, UnicodeError):
-                    continue
-            return "\n".join(matches) or "No matches."
-    if name == "find_files":
-        root = _resolve_path(args.get("path", "."))
-        pattern = args.get("pattern") or "*"
-        excludes = {".git", ".venv", "node_modules", "__pycache__", "dist", "build"}
-        try:
-            result = subprocess.run(
-                ["rg", "--files", "--hidden", "--glob", "!.git/**", "--glob", "!.venv/**",
-                 "--glob", "!node_modules/**", "--glob", "!**/__pycache__/**", "--glob", pattern, str(root)],
-                text=True, capture_output=True, timeout=30,
-            )
-            files = result.stdout.splitlines()
-        except FileNotFoundError:
-            files = []
-            for file_path in root.rglob("*"):
-                if not file_path.is_file() or any(part in excludes for part in file_path.parts):
-                    continue
-                if file_path.match(pattern) or file_path.name == pattern:
-                    files.append(str(file_path))
-                    if len(files) >= 200:
-                        break
-        return "\n".join(files[:200]) or "No files found."
-    if name == "edit_file":
-        path = _resolve_path(args["path"])
-        content = path.read_text(encoding="utf-8")
-        old_text = args["old_text"]
-        if not old_text:
-            raise ValueError("old_text cannot be empty.")
-        matches = content.count(old_text)
-        if not matches:
-            raise ValueError("The exact old_text was not found; file was not changed.")
-        if matches > 1 and not args.get("replace_all"):
-            raise ValueError(f"old_text matched {matches} times; provide a more specific snippet or set replace_all=true.")
-        updated = content.replace(old_text, args["new_text"], -1 if args.get("replace_all") else 1)
-        path.write_text(updated, encoding="utf-8")
-        return f"Updated {path} ({matches if args.get('replace_all') else 1} replacement(s))."
-    if name in {"git_status", "git_diff", "git_log", "git_show", "git_branch", "git_stage", "git_commit"}:
-        cwd = _resolve_path(args.get("path", "."))
-        if name == "git_status":
-            command = ["git", "status", "--short", "--branch", "--untracked-files=all"]
-        elif name == "git_diff":
-            command = ["git", "diff", "--no-ext-diff"]
-            if args.get("staged"):
-                command.append("--cached")
-        elif name == "git_log":
-            try:
-                limit = max(1, min(int(args.get("limit", 10)), 30))
-            except (TypeError, ValueError):
-                limit = 10
-            command = ["git", "log", f"-{limit}", "--oneline", "--decorate"]
-        elif name == "git_show":
-            ref = args.get("ref") or "HEAD"
-            if ref.startswith("-"):
-                raise ValueError("Git refs must not start with a hyphen.")
-            command = ["git", "show", "--no-ext-diff", "--format=fuller", "--stat", "--patch", ref]
-        elif name == "git_branch":
-            action = args["action"]
-            if action not in {"list", "create", "switch"}:
-                raise ValueError("Git branch action must be list, create, or switch.")
-            if action == "list":
-                command = ["git", "branch", "--all", "--no-color"]
+                    response = open_response(False)
+                except HTTPError as fallback_error:
+                    fallback_detail = fallback_error.read().decode("utf-8", "replace").strip()
+                    raise RuntimeError(
+                        fallback_detail or f"Ollama returned HTTP {fallback_error.code}."
+                    ) from fallback_error
             else:
-                branch_name = (args.get("name") or "").strip()
-                if not branch_name or branch_name.startswith("-"):
-                    raise ValueError("A valid branch name is required.")
-                command = ["git", "switch", "-c", branch_name] if action == "create" else ["git", "switch", branch_name]
-        elif name == "git_stage":
-            paths = args.get("paths") or []
-            if not paths:
-                raise ValueError("Provide at least one path to stage.")
-            command = ["git", "add", "--", *paths]
-        elif name == "git_commit":
-            message = (args.get("message") or "").strip()
-            if not message:
-                raise ValueError("A commit message is required.")
-            command = ["git", "commit", "-m", message]
-        if name in {"git_stage", "git_commit"} or (name == "git_branch" and action != "list"):
-            command_text = shlex.join(command)
-            if not _confirm_command(command_text, cwd, confirm_command):
-                return "Command not run: the user denied permission. Do not retry it unless the user asks again."
-        result = subprocess.run(command, cwd=cwd, text=True, capture_output=True, timeout=30)
-        output = result.stdout or result.stderr
-        return output[:30_000] or ("No changes." if name == "git_diff" else "Done.")
-    if name == "web_search":
-        result = web_search.search(args["query"], max_results=args.get("max_results", 5))
-        if not result.get("ok"):
-            return result.get("error") or "Web search returned no results."
-        return "\n\n".join(
-            f"{item['title']}\n{item['url']}\n{item.get('snippet', '')}"
-            for item in result["results"]
-        )[:20_000]
-    if name == "fetch_webpage":
-        result = web_search.fetch_page_text(args["url"])
-        return result.get("text") if result.get("ok") else result.get("error", "Could not read webpage.")
-    if name == "run_command":
-        cwd = _resolve_path(args["cwd"]) if args.get("cwd") else Path.cwd()
-        command = args["command"]
-        if not _confirm_command(command, cwd, confirm_command):
-            return "Command not run: the user denied permission. Do not retry it unless the user asks again."
-        flags = subprocess.CREATE_NEW_PROCESS_GROUP if os.name == "nt" else 0
-        process = subprocess.Popen(command, shell=True, cwd=cwd, text=True,
-                                   stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
-                                   start_new_session=os.name != "nt", creationflags=flags)
-        deadline = time.monotonic() + 600
-        while True:
-            try:
-                output, _ = process.communicate(timeout=0.2)
-                break
-            except subprocess.TimeoutExpired:
-                if cancel_event and cancel_event.is_set():
-                    if os.name == "nt":
-                        process.terminate()
-                    else:
-                        os.killpg(process.pid, signal.SIGTERM)
-                    try:
-                        output, _ = process.communicate(timeout=2)
-                    except subprocess.TimeoutExpired:
-                        if os.name == "nt":
-                            process.kill()
-                        else:
-                            os.killpg(process.pid, signal.SIGKILL)
-                        output, _ = process.communicate()
-                    raise AgentCancelled()
-                if time.monotonic() >= deadline:
-                    process.kill()
-                    process.communicate()
-                    raise TimeoutError("Command exceeded the 10 minute limit.")
-        return f"Exit code: {process.returncode}\n{output[:50_000]}"
-    raise ValueError(f"Unknown tool: {name}")
+                raise RuntimeError(detail or f"Ollama returned HTTP {error.code}.") from error
+    except URLError as error:
+        raise URLError(f"Cannot reach Ollama at {base_url}: {error.reason}") from error
 
-
-def _confirm_command(command, cwd, callback=None):
-    """Require a clear yes before running a model-requested shell/Git mutation."""
-    if callback:
-        return bool(callback(command, cwd))
-    answer = input(
-        f"\nUltron wants to run this command in {cwd}:\n  {command}\nAllow? [y/N] "
-    ).strip().casefold()
-    return answer in {"y", "yes"}
-
-
-def _request(base_url, model, messages, on_delta, cancel_event, set_response):
-    payload = json.dumps({"model": model, "messages": messages, "tools": TOOLS,
-                          "stream": True, "think": True}).encode("utf-8")
-    request = urlrequest.Request(base_url.rstrip("/") + "/api/chat", data=payload,
-                                 headers={"Content-Type": "application/json", "Accept": "application/x-ndjson"}, method="POST")
+    if set_response:
+        set_response(response)
     content_parts = []
     thinking_parts = []
     tool_calls = {}
-    response = urlrequest.urlopen(request, timeout=600)
-    set_response(response)
     try:
         if cancel_event.is_set():
             raise AgentCancelled()
@@ -377,18 +176,56 @@ def _request(base_url, model, messages, on_delta, cancel_event, set_response):
             if content:
                 content_parts.append(content)
                 on_delta("assistant", content)
-            for call_position, call in enumerate(message.get("tool_calls") or []):
+            streamed_calls = message.get("tool_calls") or []
+            for position, call in enumerate(streamed_calls):
+                if not isinstance(call, dict):
+                    continue
                 function = call.get("function") or {}
-                index = call.get("index", function.get("index", call_position))
-                current = tool_calls.setdefault(index, {"type": "function", "function": {"name": "", "arguments": {}}})
-                if function.get("name"):
-                    current["function"]["name"] = function["name"]
+                if not isinstance(function, dict):
+                    function = {}
+                name = function.get("name") or ""
+                index = call.get("index")
+                if index is None:
+                    index = function.get("index")
+                if index is None:
+                    index = next(
+                        (
+                            key for key, value in tool_calls.items()
+                            if name
+                            and value["function"]["name"] == name
+                            and not value["_complete"]
+                        ),
+                        position,
+                    )
+                entry = tool_calls.setdefault(index, {
+                    "type": "function",
+                    "function": {"name": "", "arguments": {}},
+                    "_complete": False,
+                })
+                if name:
+                    entry["function"]["name"] = name
                 arguments = function.get("arguments")
+                current = entry["function"]["arguments"]
                 if isinstance(arguments, dict):
-                    current["function"]["arguments"].update(arguments)
+                    if isinstance(current, dict):
+                        current.update(arguments)
+                    else:
+                        entry["function"]["arguments"] = dict(arguments)
                 elif isinstance(arguments, str):
-                    previous = current["function"]["arguments"]
-                    current["function"]["arguments"] = (previous if isinstance(previous, str) else "") + arguments
+                    if isinstance(current, str):
+                        entry["function"]["arguments"] = current + arguments
+                    elif isinstance(current, dict) and not current:
+                        entry["function"]["arguments"] = arguments
+                    else:
+                        try:
+                            parsed = json.loads(arguments)
+                        except ValueError:
+                            parsed = None
+                        if isinstance(parsed, dict):
+                            current.update(parsed)
+                        else:
+                            entry["_raw"] = arguments
+                entry["_complete"] = bool(name) and bool(arguments)
             if event.get("done"):
                 break
         if cancel_event.is_set():
@@ -398,17 +235,45 @@ def _request(base_url, model, messages, on_delta, cancel_event, set_response):
             raise AgentCancelled()
         raise
     finally:
-        set_response(None)
-        response.close()
-    return {"message": {"role": "assistant", "content": "".join(content_parts),
-                        "thinking": "".join(thinking_parts), "tool_calls": list(tool_calls.values())}}
+        if set_response:
+            set_response(None)
+        try:
+            response.close()
+        except OSError:
+            pass
+
+    calls = []
+    for index in sorted(tool_calls, key=lambda key: str(key)):
+        entry = tool_calls[index]
+        function = entry["function"]
+        arguments = function.get("arguments")
+        if entry.get("_raw") and (not arguments or arguments == {}):
+            arguments = entry["_raw"]
+        if isinstance(arguments, str):
+            try:
+                parsed = json.loads(arguments) if arguments.strip() else {}
+            except ValueError:
+                parsed = None
+            if isinstance(parsed, dict):
+                arguments = parsed
+        calls.append({
+            "type": "function",
+            "function": {"name": function.get("name", ""), "arguments": arguments or {}},
+        })
+    return {"message": {
+        "role": "assistant",
+        "content": "".join(content_parts),
+        "thinking": "".join(thinking_parts),
+        "tool_calls": calls,
+    }}
 
 
 class TerminalAgent:
-    def __init__(self, base_url, model, on_event=None):
+    def __init__(self, base_url, model, on_event=None, max_rounds=MAX_TOOL_ROUNDS):
         self.base_url = base_url
         self.model = model
         self.on_event = on_event
+        self.max_rounds = max_rounds
         self.confirm_command = None
         self.messages = [{"role": "system", "content": _system_prompt()}]
         self.cancel_event = threading.Event()
@@ -427,7 +292,10 @@ class TerminalAgent:
         with self._response_lock:
             response = self._active_response
         if response:
-            response.close()
+            try:
+                response.close()
+            except OSError:
+                pass
 
     def discard_cancelled_turn(self):
         for index in range(len(self.messages) - 1, 0, -1):
@@ -435,17 +303,36 @@ class TerminalAgent:
                 del self.messages[index:]
                 return
 
+    def clear(self):
+        self.messages = [{"role": "system", "content": _system_prompt()}]
+        self.cancel_event.clear()
+
+    def compact(self, keep=8):
+        """Drop older turns, always keeping the system prompt and recent messages."""
+        keep = max(2, int(keep))
+        tail = self.messages[1:]
+        if len(tail) <= keep:
+            return 0
+        kept = tail[-keep:]
+        while kept and kept[0].get("role") != "user":
+            kept.pop(0)
+        if not kept:
+            return 0
+        removed = len(tail) - len(kept)
+        self.messages = [self.messages[0], *kept]
+        return removed
+
     def emit(self, kind, text):
         if self.on_event:
             self.on_event(kind, text)
         elif kind == "thinking":
-            print(f"\033[2multron is thinking…\033[0m")
+            print(_style("ultron is thinking…", "2"))
         elif kind == "reasoning":
-            print(f"\033[90m{text}\033[0m", end="", flush=True)
+            print(_style(text, "90"), end="", flush=True)
         elif kind == "assistant":
             print(text, end="", flush=True)
         elif kind == "tool":
-            print(f"\n\033[2m› {text}\033[0m")
+            print(_style(f"\n› {text}", "2"))
         elif kind == "end":
             print()
 
@@ -453,42 +340,207 @@ class TerminalAgent:
         # The user may have changed directories with /cwd since the last turn.
         self.messages[0]["content"] = _system_prompt()
         self.messages.append({"role": "user", "content": prompt})
-        for _ in range(16):
-            if self.on_event is None:
-                self.emit("thinking", "")
-                response = _request(self.base_url, self.model, self.messages, self.emit,
-                                    self.cancel_event, self.set_response)
-            else:
-                self.emit("thinking", "")
-                response = _request(self.base_url, self.model, self.messages, self.emit,
-                                    self.cancel_event, self.set_response)
+        for _ in range(self.max_rounds):
+            self.emit("thinking", "")
+            response = _request(
+                self.base_url, self.model, self.messages, self.emit,
+                self.cancel_event, self.set_response,
+            )
             message = response.get("message") or {}
-            self.messages.append(message)
-            calls = message.get("tool_calls") or []
-            if not calls:
+            raw_calls = message.get("tool_calls") or []
+            clean_calls = []
+            parse_errors = []
+            for call in raw_calls:
+                function = call.get("function") or {}
+                name = function.get("name") or ""
+                arguments = function.get("arguments")
+                error = None
+                if isinstance(arguments, str):
+                    try:
+                        arguments = json.loads(arguments) if arguments.strip() else {}
+                    except ValueError as parse_error:
+                        error = f"Tool arguments were not valid JSON: {parse_error}"
+                        arguments = {}
+                if not isinstance(arguments, dict):
+                    error = "Tool arguments must be a JSON object."
+                    arguments = {}
+                clean_calls.append({
+                    "type": "function",
+                    "function": {"name": name, "arguments": arguments},
+                })
+                parse_errors.append(error)
+
+            assistant_message = {"role": "assistant", "content": message.get("content") or ""}
+            if clean_calls:
+                assistant_message["tool_calls"] = clean_calls
+            self.messages.append(assistant_message)
+            if not raw_calls:
                 self.emit("end", "")
                 return
-            for call in calls:
+
+            for position, call in enumerate(clean_calls):
                 if self.cancel_event.is_set():
                     raise AgentCancelled()
                 function = call.get("function") or {}
                 name = function.get("name", "")
                 args = function.get("arguments") or {}
-                if isinstance(args, str):
+                if parse_errors[position]:
+                    result = f"Tool error: {parse_errors[position]}"
+                elif not name:
+                    result = "Tool error: the model returned a tool call without a name."
+                else:
+                    self.emit("tool", _tool_label(name, args))
                     try:
-                        args = json.loads(args)
-                    except ValueError:
-                        args = {}
-                self.emit("tool", _tool_label(name, args))
-                try:
-                    result = _tool(name, args, self.cancel_event, self.confirm_command)
-                except AgentCancelled:
-                    raise
-                except Exception as error:  # Return tool errors so the model can recover.
-                    result = f"Tool error ({type(error).__name__}): {error}"
-                self.messages.append({"role": "tool", "tool_name": name, "content": str(result)})
-        raise RuntimeError("Tool loop limit reached. Ask the agent to continue.")
+                        result = _tool(name, args, self.cancel_event, self.confirm_command)
+                    except AgentCancelled:
+                        raise
+                    except Exception as error:  # Return tool errors so the model can recover.
+                        result = f"Tool error ({type(error).__name__}): {error}"
+                self.messages.append({
+                    "role": "tool",
+                    "tool_name": name or "unknown",
+                    "content": str(result),
+                })
+        raise RuntimeError(
+            f"Tool loop limit reached after {self.max_rounds} rounds. Ask the agent to continue."
+        )
 
+
+# ---------------------------------------------------------------------------
+# Terminal helpers
+# ---------------------------------------------------------------------------
+
+def _color_enabled():
+    return (
+        sys.stdout.isatty()
+        and os.environ.get("NO_COLOR") is None
+        and os.environ.get("TERM") != "dumb"
+    )
+
+
+def _style(text, code):
+    return f"\033[{code}m{text}\033[0m" if _color_enabled() else text
+
+
+def _command_help_short():
+    return (
+        "/model NAME · /models · /cwd PATH · /tools · /status · /undo · "
+        "/save [PATH] · /compact [N] · /clear · /help · /quit"
+    )
+
+
+def _command_help_block():
+    return "\n".join((
+        "Commands:",
+        "  /model NAME   switch the Ollama model",
+        "  /models       list installed models",
+        "  /cwd PATH     change the working directory",
+        "  /tools        list the available tools",
+        "  /status       show model, URL, directory, and session state",
+        "  /undo         revert the most recent file change",
+        "  /save [PATH]  export the conversation as JSON",
+        "  /compact [N]  drop older turns, keeping the last N messages",
+        "  /clear        clear the conversation",
+        "  /help         show this help",
+        "  /quit         exit",
+    ))
+
+
+def _save_transcript(agent, raw_path=""):
+    raw_path = (raw_path or "").strip()
+    if raw_path:
+        target = _resolve_path(raw_path)
+    else:
+        target = Path.cwd() / f"ultron-agent-{time.strftime('%Y%m%d-%H%M%S')}.json"
+    payload = {
+        "model": agent.model,
+        "ollama_url": agent.base_url,
+        "cwd": str(Path.cwd()),
+        "saved_at": time.strftime("%Y-%m-%dT%H:%M:%S"),
+        "messages": agent.messages,
+    }
+    try:
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_text(json.dumps(payload, indent=2, ensure_ascii=False), encoding="utf-8")
+    except OSError as error:
+        return f"Error: could not save the transcript: {error}"
+    return f"Saved the transcript to {target}"
+
+
+def _handle_local_command(agent, prompt):
+    """Handle a slash command.
+
+    Returns (handled, kind, message, should_exit) where kind is "status" or
+    "error".
+    """
+    text = (prompt or "").strip()
+    if not text:
+        return True, "status", None, False
+    if text in {"/quit", "/exit", "/q"}:
+        return True, "status", None, True
+    if text == "/help":
+        return True, "status", _command_help_block(), False
+    if text == "/tools":
+        return True, "status", f"Tools ({len(TOOLS)}): {tools_summary()}", False
+    if text == "/models":
+        models = _installed_models(agent.base_url)
+        return True, "status", "Installed models: " + (" · ".join(models) if models else "none found"), False
+    if text == "/status":
+        return True, "status", "\n".join((
+            f"Model: {agent.model}",
+            f"Ollama: {agent.base_url}",
+            f"Working directory: {Path.cwd()}",
+            f"Tools: {len(TOOLS)}",
+            f"Messages: {len(agent.messages)}",
+            f"Undo snapshots: {backup_count()}",
+            f"Background processes: {background_process_count()}",
+        )), False
+    if text == "/clear":
+        agent.clear()
+        return True, "status", "Conversation cleared.", False
+    if text == "/undo":
+        try:
+            return True, "status", _tool("undo_change", {}), False
+        except Exception as error:
+            return True, "error", f"Error: {error}", False
+    if text == "/model":
+        return True, "status", f"Current model: {agent.model}", False
+    if text.startswith("/model "):
+        model = text.split(None, 1)[1].strip()
+        if not model:
+            return True, "error", "Usage: /model NAME", False
+        agent.model = model
+        return True, "status", f"Model set to {agent.model}", False
+    if text == "/cwd":
+        return True, "status", f"Working directory: {Path.cwd()}", False
+    if text.startswith("/cwd "):
+        try:
+            os.chdir(_resolve_path(text.split(None, 1)[1]))
+        except OSError as error:
+            return True, "error", f"Could not change directory: {error}", False
+        agent.messages[0]["content"] = _system_prompt()
+        return True, "status", f"Working directory: {Path.cwd()}", False
+    if text == "/save" or text.startswith("/save "):
+        target = text.split(None, 1)[1] if " " in text else ""
+        message = _save_transcript(agent, target)
+        return True, "error" if message.startswith("Error:") else "status", message, False
+    if text == "/compact" or text.startswith("/compact "):
+        keep = 8
+        if " " in text:
+            try:
+                keep = int(text.split(None, 1)[1])
+            except ValueError:
+                return True, "error", "Usage: /compact [N]", False
+        removed = agent.compact(keep)
+        return True, "status", f"Removed {removed} older message(s).", False
+    if text.startswith("/"):
+        return True, "error", f"Unknown command: {text}. Type /help to see the commands.", False
+    return False, None, None, False
+
+
+# ---------------------------------------------------------------------------
+# Interactive curses interface
+# ---------------------------------------------------------------------------
 
 def _interactive(agent):
     import curses
@@ -501,19 +553,25 @@ def _interactive(agent):
     def record_event(kind, text):
         if kind == "end":
             with events_lock:
-                transcript[:] = [(event_kind, value) for event_kind, value in transcript
-                                 if event_kind not in {"thinking", "reasoning"}]
+                transcript[:] = [
+                    (event_kind, value) for event_kind, value in transcript
+                    if event_kind not in {"thinking", "reasoning"}
+                ]
             return
         if kind == "error":
             with events_lock:
-                transcript[:] = [(event_kind, value) for event_kind, value in transcript
-                                 if event_kind not in {"thinking", "reasoning"}]
+                transcript[:] = [
+                    (event_kind, value) for event_kind, value in transcript
+                    if event_kind not in {"thinking", "reasoning"}
+                ]
                 transcript.append((kind, text))
             return
         if kind == "cancelled":
             with events_lock:
-                transcript[:] = [(event_kind, value) for event_kind, value in transcript
-                                 if event_kind not in {"thinking", "reasoning"}]
+                transcript[:] = [
+                    (event_kind, value) for event_kind, value in transcript
+                    if event_kind not in {"thinking", "reasoning"}
+                ]
                 transcript.append(("status", "Stopped."))
             return
         with events_lock:
@@ -525,10 +583,15 @@ def _interactive(agent):
     agent.on_event = record_event
 
     def confirm_command(command, cwd):
-        request = {"command": command, "cwd": str(cwd), "approved": False, "ready": threading.Event()}
+        request = {
+            "command": command,
+            "cwd": str(cwd),
+            "approved": False,
+            "ready": threading.Event(),
+        }
         with events_lock:
             approval["current"] = request
-            transcript.append(("permission", f"Command requested in {cwd}:\n{command}"))
+            transcript.append(("permission", f"Approval requested in {cwd}:\n{command}"))
         while not request["ready"].wait(0.1):
             if agent.cancel_event.is_set():
                 break
@@ -542,7 +605,10 @@ def _interactive(agent):
     def run(screen):
         nonlocal worker
         worker_started = None
-        curses.curs_set(0)
+        try:
+            curses.curs_set(0)
+        except curses.error:
+            pass
         curses.raw()
         screen.keypad(True)
         screen.timeout(100)
@@ -556,6 +622,10 @@ def _interactive(agent):
             except curses.error:
                 pass
         line = ""
+        cursor = 0
+        history = []
+        history_index = 0
+        history_draft = ""
         closing = False
         while not closing:
             height, width = screen.getmaxyx()
@@ -564,19 +634,23 @@ def _interactive(agent):
                 screen.border()
             compact = height < 14 or width < 40
             brand = curses.color_pair(1) | curses.A_BOLD if curses.has_colors() else curses.A_BOLD
-            if compact:
-                conversation_top = 2
-                status_row = max(3, height - 3)
-                input_row = max(4, height - 2)
-                screen.addnstr(0, 2, "ULTRON AGENT", max(1, width - 4), brand)
-                screen.addnstr(1, 2, f"{agent.model} · {Path.cwd()}", max(1, width - 4), curses.A_DIM)
-            else:
-                conversation_top = 4
-                status_row = height - 4
-                input_row = height - 2
-                screen.addnstr(1, 2, "ULTRON AGENT", max(1, width - 4), brand)
-                screen.addnstr(2, 2, f"{agent.model}  ·  {Path.cwd()}", max(1, width - 4), curses.A_DIM)
-                screen.hline(3, 1, curses.ACS_HLINE, max(1, width - 2))
+            header_left = 2 if width >= 6 else 0
+            try:
+                if compact:
+                    conversation_top = 2
+                    status_row = max(3, height - 3)
+                    input_row = max(4, height - 2)
+                    screen.addnstr(0, header_left, "ULTRON AGENT", max(1, width - header_left), brand)
+                    screen.addnstr(1, header_left, f"{agent.model} · {Path.cwd()}", max(1, width - header_left), curses.A_DIM)
+                else:
+                    conversation_top = 4
+                    status_row = height - 4
+                    input_row = height - 2
+                    screen.addnstr(1, header_left, "ULTRON AGENT", max(1, width - header_left), brand)
+                    screen.addnstr(2, header_left, f"{agent.model}  ·  {Path.cwd()}", max(1, width - header_left), curses.A_DIM)
+                    screen.hline(3, 1, curses.ACS_HLINE, max(1, width - 2))
+            except curses.error:
+                pass
             with events_lock:
                 snapshot = list(transcript)
                 approval_request = approval["current"]
@@ -584,9 +658,11 @@ def _interactive(agent):
             for kind, text in snapshot:
                 if kind == "thinking":
                     continue
-                label = {"user": "YOU", "assistant": "ULTRON", "tool": "TOOL",
-                         "status": "STATUS", "error": "ERROR", "reasoning": "THINKING",
-                         "permission": "PERMISSION"}.get(kind, "ULTRON")
+                label = {
+                    "user": "YOU", "assistant": "ULTRON", "tool": "TOOL",
+                    "status": "STATUS", "error": "ERROR", "reasoning": "THINKING",
+                    "permission": "PERMISSION",
+                }.get(kind, "ULTRON")
                 rows.append(("top", kind, label))
                 in_code = False
                 for paragraph in str(text).splitlines() or [""]:
@@ -594,11 +670,12 @@ def _interactive(agent):
                         in_code = not in_code
                         wrapped = [paragraph]
                     elif kind == "assistant" and in_code:
-                        # Keep code indentation and line structure; the terminal clips long lines.
                         wrapped = [paragraph]
                     else:
-                        wrapped = textwrap.wrap(paragraph, max(8, width - 8),
-                                                replace_whitespace=False, drop_whitespace=False) or [""]
+                        wrapped = textwrap.wrap(
+                            paragraph, max(8, width - 8),
+                            replace_whitespace=False, drop_whitespace=False,
+                        ) or [""]
                     rows.extend(("body", kind, part) for part in wrapped)
                 rows.append(("bottom", kind, ""))
             visible = max(1, status_row - conversation_top - 1)
@@ -641,31 +718,40 @@ def _interactive(agent):
                 if not compact:
                     screen.hline(height - 3, 1, curses.ACS_HLINE, max(1, width - 2))
             if approval_request:
-                status = "Command approval required · Y to allow · N to deny"
+                status = "Approval required · Y to allow · N to deny · Ctrl+C to cancel"
             elif worker and worker.is_alive():
                 elapsed = max(0, int(time.monotonic() - (worker_started or time.monotonic())))
-                phases = ("Thinking through the problem", "Exploring the project", "Planning a change",
-                          "Working through the code", "Checking the details")
+                phases = (
+                    "Thinking through the problem", "Exploring the project", "Planning a change",
+                    "Working through the code", "Checking the details",
+                )
                 phase = phases[(elapsed // 3) % len(phases)]
                 spinner = "|/-\\"[int(time.monotonic() * 8) % 4]
                 status = f"{spinner} {phase} · {elapsed}s · Ctrl+C to stop"
             else:
                 status = "Enter to send · /help for commands"
             try:
-                screen.addnstr(status_row, 2 if not compact else 1, status,
-                               max(1, width - (4 if not compact else 2)), curses.A_DIM)
+                screen.addnstr(
+                    status_row, 2 if not compact else 1, status,
+                    max(1, width - (4 if not compact else 2)), curses.A_DIM,
+                )
                 if approval_request:
-                    approval_prompt = "Approve command? [y/N]"
-                    screen.addnstr(input_row, 2 if not compact else 1, approval_prompt,
-                                   max(1, width - (4 if not compact else 2)), curses.A_BOLD)
+                    approval_prompt = "Approve? [y/N]"
+                    screen.addnstr(
+                        input_row, 2 if not compact else 1, approval_prompt,
+                        max(1, width - (4 if not compact else 2)), curses.A_BOLD,
+                    )
                     cursor_x = min(width - 2, (2 if not compact else 1) + len(approval_prompt))
                 elif input_row != status_row:
-                    visible_input = line[-max(1, width - 6):]
-                    screen.addnstr(input_row, 2 if not compact else 1,
-                                   "> " + visible_input,
-                                   max(1, width - (4 if not compact else 2)), curses.A_BOLD)
                     input_left = 2 if not compact else 1
-                    cursor_x = min(width - 2, input_left + 2 + len(visible_input))
+                    available = max(1, width - input_left - 4)
+                    start = max(0, cursor - available + 1)
+                    visible_input = line[start:start + available]
+                    screen.addnstr(
+                        input_row, input_left, "> " + visible_input,
+                        max(1, width - input_left - 1), curses.A_BOLD,
+                    )
+                    cursor_x = min(width - 2, input_left + 2 + (cursor - start))
                 else:
                     visible_input = line[-max(1, width - 4):]
                     cursor_x = min(width - 2, 2 + len(visible_input))
@@ -685,7 +771,12 @@ def _interactive(agent):
                     pending_approval["approved"] = key.casefold() == "y"
                     pending_approval["ready"].set()
                     with events_lock:
-                        transcript.append(("status", "Permission granted. Running command." if pending_approval["approved"] else "Permission denied. Command not run."))
+                        transcript.append((
+                            "status",
+                            "Permission granted. Continuing."
+                            if pending_approval["approved"]
+                            else "Permission denied. The action was not run.",
+                        ))
                 elif key in ("\x03", "\x1b", "\n", "\r", curses.KEY_ENTER):
                     pending_approval["approved"] = False
                     pending_approval["ready"].set()
@@ -693,7 +784,7 @@ def _interactive(agent):
                         agent.cancel_current()
                     else:
                         with events_lock:
-                            transcript.append(("status", "Permission denied. Command not run."))
+                            transcript.append(("status", "Permission denied. The action was not run."))
                 continue
             if key == "\x03":
                 if worker and worker.is_alive():
@@ -711,49 +802,23 @@ def _interactive(agent):
                         transcript.append(("status", "Wait for the active request to stop, or press Ctrl+C."))
                     continue
                 line = ""
-                if prompt in {"/quit", "/exit", "/q"}:
+                cursor = 0
+                history.append(prompt)
+                history_index = len(history)
+                history_draft = ""
+                handled, kind, message, should_exit = _handle_local_command(agent, prompt)
+                if should_exit:
                     closing = True
-                elif prompt == "/clear":
-                    agent.messages = [{"role": "system", "content": _system_prompt()}]
-                    with events_lock:
-                        transcript.clear()
-                elif prompt.startswith("/model "):
-                    agent.model = prompt.split(None, 1)[1].strip()
-                    with events_lock:
-                        transcript.append(("status", f"Model set to {agent.model}"))
-                elif prompt.startswith("/cwd "):
-                    try:
-                        os.chdir(_resolve_path(prompt.split(None, 1)[1]))
+                elif handled:
+                    if message:
                         with events_lock:
-                            transcript.append(("status", f"Working directory: {Path.cwd()}"))
-                    except OSError as error:
-                        with events_lock:
-                            transcript.append(("error", str(error)))
-                elif prompt == "/tools":
-                    with events_lock:
-                        transcript.append(("status", "Tools: list_directory · find_files · search_files · read_file · write_file · edit_file · git_status · git_diff · git_log · git_show · git_branch · git_stage · git_commit · web_search · fetch_webpage · run_command"))
-                elif prompt == "/models":
-                    try:
-                        with urlrequest.urlopen(agent.base_url.rstrip("/") + "/api/tags", timeout=4) as response:
-                            models = json.loads(response.read().decode("utf-8")).get("models", [])
-                        names = [model.get("name", "") for model in models if model.get("name")]
-                        message = "Installed models: " + (" · ".join(names) if names else "none")
-                        with events_lock:
-                            transcript.append(("status", message))
-                    except Exception as error:
-                        with events_lock:
-                            transcript.append(("error", str(error)))
-                elif prompt == "/status":
-                    with events_lock:
-                        transcript.append(("status", f"Model: {agent.model} · Ollama: {agent.base_url} · cwd: {Path.cwd()}"))
-                elif prompt == "/help":
-                    with events_lock:
-                        transcript.append(("status", "/model NAME · /models · /cwd PATH · /tools · /status · /clear · /quit"))
+                            transcript.append((kind, message))
                 else:
                     with events_lock:
                         transcript.append(("user", prompt))
                     agent.prepare_request()
                     worker_started = time.monotonic()
+
                     def work(current_prompt=prompt):
                         try:
                             agent.ask(current_prompt)
@@ -762,28 +827,175 @@ def _interactive(agent):
                             agent.emit("cancelled", "")
                         except Exception as error:
                             agent.emit("error", str(error))
+
                     worker = threading.Thread(target=work, daemon=True)
                     worker.start()
             elif key in (curses.KEY_BACKSPACE, "\b", "\x7f"):
-                line = line[:-1]
+                if cursor > 0:
+                    line = line[:cursor - 1] + line[cursor:]
+                    cursor -= 1
+            elif key == curses.KEY_DC:
+                if cursor < len(line):
+                    line = line[:cursor] + line[cursor + 1:]
+            elif key == curses.KEY_LEFT:
+                cursor = max(0, cursor - 1)
+            elif key == curses.KEY_RIGHT:
+                cursor = min(len(line), cursor + 1)
+            elif key in (curses.KEY_HOME, "\x01"):
+                cursor = 0
+            elif key in (curses.KEY_END, "\x05"):
+                cursor = len(line)
+            elif key == curses.KEY_UP:
+                if history:
+                    if history_index == len(history):
+                        history_draft = line
+                    history_index = max(0, history_index - 1)
+                    line = history[history_index]
+                    cursor = len(line)
+            elif key == curses.KEY_DOWN:
+                if history_index < len(history):
+                    history_index = min(len(history), history_index + 1)
+                    line = history_draft if history_index == len(history) else history[history_index]
+                    cursor = len(line)
+            elif key == "\x15":  # Ctrl+U clears before the cursor
+                line = line[cursor:]
+                cursor = 0
+            elif key == "\x0b":  # Ctrl+K clears after the cursor
+                line = line[:cursor]
+            elif key == "\x17":  # Ctrl+W deletes the previous word
+                start = cursor
+                while start > 0 and line[start - 1].isspace():
+                    start -= 1
+                while start > 0 and not line[start - 1].isspace():
+                    start -= 1
+                line = line[:start] + line[cursor:]
+                cursor = start
+            elif key == "\x04":  # Ctrl+D exits only an empty prompt
+                if not line:
+                    closing = True
             elif isinstance(key, str) and key.isprintable():
-                line += key
+                line = line[:cursor] + key + line[cursor:]
+                cursor += 1
         if worker and worker.is_alive():
-            worker.join(timeout=1)
+            agent.cancel_current()
+            worker.join(timeout=2)
 
     curses.wrapper(run)
+
+
+# ---------------------------------------------------------------------------
+# Plain terminal interface
+# ---------------------------------------------------------------------------
+
+def _report_error(error):
+    if isinstance(error, HTTPError):
+        try:
+            detail = error.read().decode("utf-8", "replace")
+        except OSError:
+            detail = ""
+        print(_style(f"Ollama error: {detail or error}", "1;31"))
+    else:
+        print(_style(f"Ollama/agent error: {error}", "1;31"))
+
+
+def _run_prompt(agent, prompt):
+    handled, kind, message, should_exit = _handle_local_command(agent, prompt)
+    if handled:
+        if message:
+            print(_style(message, "1;31") if kind == "error" else message)
+        return 0
+    try:
+        agent.prepare_request()
+        agent.ask(prompt)
+    except AgentCancelled:
+        agent.discard_cancelled_turn()
+        print(_style("Stopped.", "2"))
+    except KeyboardInterrupt:
+        agent.cancel_current()
+        agent.discard_cancelled_turn()
+        print(_style("Stopped.", "2"))
+        return 130
+    except (HTTPError, URLError, TimeoutError, OSError, ValueError, RuntimeError) as error:
+        _report_error(error)
+        return 1
+    return 0
+
+
+def _run_repl(agent):
+    print(_style(" ultron", "1;35") + f"  {agent.model} · {Path.cwd()}")
+    print("Commands: " + _command_help_short())
+    while True:
+        try:
+            prompt = input("\n> ").strip()
+        except (EOFError, KeyboardInterrupt):
+            print("\nBye.")
+            return 0
+        if not prompt:
+            continue
+        handled, kind, message, should_exit = _handle_local_command(agent, prompt)
+        if should_exit:
+            print("\nBye.")
+            return 0
+        if handled:
+            if message:
+                print(_style(message, "1;31") if kind == "error" else message)
+            continue
+        try:
+            agent.prepare_request()
+            agent.ask(prompt)
+        except AgentCancelled:
+            agent.discard_cancelled_turn()
+            print(_style("Stopped.", "2"))
+        except KeyboardInterrupt:
+            agent.cancel_current()
+            agent.discard_cancelled_turn()
+            print(_style("\nStopped.", "2"))
+        except (HTTPError, URLError, TimeoutError, OSError, ValueError, RuntimeError) as error:
+            _report_error(error)
+    return 0
 
 
 def main(argv=None):
     defaults = _settings()
     parser = argparse.ArgumentParser(description="Ultron local coding agent")
-    parser.add_argument("--model", default=os.environ.get("ULTRON_MODEL") or defaults.get("default_model", "gemma3:1b"))
-    parser.add_argument("--url", default=os.environ.get("ULTRON_OLLAMA_URL") or defaults.get("ollama_url", "http://localhost:11434"))
+    parser.add_argument(
+        "--model",
+        default=None,
+        help="Ollama model name (defaults to the configured or installed model).",
+    )
+    parser.add_argument(
+        "--url",
+        default=os.environ.get("ULTRON_OLLAMA_URL") or defaults.get("ollama_url", "http://localhost:11434"),
+    )
+    parser.add_argument("--cwd", help="Change to this directory before starting.")
+    parser.add_argument("-p", "--prompt", help="Run one prompt and exit.")
+    parser.add_argument("--list-tools", action="store_true", help="List tools and exit.")
+    parser.add_argument("--no-color", action="store_true", help="Disable ANSI colors.")
+    parser.add_argument("--version", action="version", version=f"ultron-agent {APP_VERSION}")
     args = parser.parse_args(argv)
-    installed = _installed_models(args.url)
-    if installed and args.model not in installed:
-        args.model = installed[0]
-    agent = TerminalAgent(args.url, args.model)
+
+    if args.no_color:
+        os.environ["NO_COLOR"] = "1"
+    if args.cwd:
+        try:
+            os.chdir(_resolve_path(args.cwd))
+        except OSError as error:
+            print(f"Could not change directory: {error}", file=sys.stderr)
+            return 2
+    if args.list_tools:
+        print(tools_summary(verbose=True))
+        return 0
+
+    base_url = args.url.rstrip("/")
+    model = args.model or os.environ.get("ULTRON_MODEL") or defaults.get("default_model", "gemma3:1b")
+    model_was_explicit = bool(args.model or os.environ.get("ULTRON_MODEL"))
+    installed = _installed_models(base_url)
+    if not model_was_explicit and installed and model not in installed:
+        model = installed[0]
+    agent = TerminalAgent(base_url, model)
+    if args.prompt is not None:
+        return _run_prompt(agent, args.prompt)
+
     if sys.stdin.isatty() and sys.stdout.isatty():
         try:
             import curses
@@ -795,61 +1007,8 @@ def main(argv=None):
                 return 0
             except (curses.error, OSError):
                 agent.on_event = None
-    print(f"\033[1;35m ultron\033[0m  {args.model} · {Path.cwd()}")
-    print("Commands: /model NAME · /models · /cwd PATH · /tools · /status · /clear · /help · /quit")
-    while True:
-        try:
-            prompt = input("\n> ").strip()
-        except (EOFError, KeyboardInterrupt):
-            print("\nBye.")
-            return 0
-        if not prompt:
-            continue
-        if prompt in {"/quit", "/exit", "/q"}:
-            return 0
-        if prompt == "/clear":
-            agent.messages = [{"role": "system", "content": _system_prompt()}]
-            print("Conversation cleared.")
-            continue
-        if prompt == "/help":
-            print("Commands: /model NAME · /clear · /help · /quit")
-            continue
-        if prompt.startswith("/model "):
-            agent.model = prompt.split(None, 1)[1].strip()
-            print(f"Model set to {agent.model}")
-            continue
-        if prompt.startswith("/cwd "):
-            try:
-                os.chdir(_resolve_path(prompt.split(None, 1)[1]))
-                print(f"Working directory: {Path.cwd()}")
-            except OSError as error:
-                print(f"Could not change directory: {error}")
-            continue
-        if prompt == "/tools":
-            print("Tools: list_directory · find_files · search_files · read_file · write_file · edit_file · git_status · git_diff · git_log · git_show · git_branch · git_stage · git_commit · web_search · fetch_webpage · run_command")
-            continue
-        if prompt == "/models":
-            try:
-                with urlrequest.urlopen(agent.base_url.rstrip("/") + "/api/tags", timeout=4) as response:
-                    models = json.loads(response.read().decode("utf-8")).get("models", [])
-                print("Installed models: " + (" · ".join(model.get("name", "") for model in models if model.get("name")) or "none"))
-            except Exception as error:
-                print(f"Could not list models: {error}")
-            continue
-        if prompt == "/status":
-            print(f"Model: {agent.model} · Ollama: {agent.base_url} · cwd: {Path.cwd()}")
-            continue
-        if prompt == "/help":
-            print("Commands: /model NAME · /models · /cwd PATH · /tools · /status · /clear · /help · /quit")
-            continue
-        try:
-            agent.prepare_request()
-            agent.ask(prompt)
-        except HTTPError as error:
-            detail = error.read().decode("utf-8", "replace")
-            print(f"\033[1;31mOllama error:\033[0m {detail or error}")
-        except (URLError, TimeoutError, OSError, ValueError, RuntimeError) as error:
-            print(f"\033[1;31mOllama/agent error:\033[0m {error}")
+    return _run_repl(agent)
+
 
 if __name__ == "__main__":
     raise SystemExit(main())
