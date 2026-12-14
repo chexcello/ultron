@@ -65,7 +65,7 @@ Ultron stores its database in the installed Ultron copy's `instance/ultron.db` a
 The web app is the focused workspace assistant. Its file and Git tools are limited to one workspace directory on the machine running the web server. When you start it with `ultron`, `./run.sh`, or `run.bat`, that directory defaults to the directory you were in when you launched it. For example, to work in a project:
 
 ```bash
-cd "$HOME/Projects/my-app"
+cd $HOME/Projects/my-app
 ultron
 ```
 
