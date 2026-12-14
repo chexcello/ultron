@@ -27,7 +27,13 @@ fenced code blocks with the correct language label."""
 
 
 def _system_prompt():
-    return f"{SYSTEM_PROMPT}\n\nThe user's current working directory is {Path.cwd()}. Treat it as the project root and start your work there. Relative paths passed to tools are resolved from this directory."
+    return (
+        f"{SYSTEM_PROMPT}\n\n"
+        f"The user's current working directory is {Path.cwd()}. Treat it as the project root. "
+        "When a request depends on project files or code, inspect this directory with "
+        "list_directory and read or search the relevant files before answering. "
+        "Relative paths passed to tools are resolved from this directory."
+    )
 
 TOOLS = [
     {"type": "function", "function": {
