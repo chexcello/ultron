@@ -6,6 +6,7 @@ import os
 from pathlib import Path
 import sqlite3
 import signal
+import shlex
 import subprocess
 import sys
 import textwrap
@@ -35,7 +36,8 @@ def _system_prompt():
         "When a request depends on project files or code, inspect this directory with "
         "list_directory, find_files, and read or search the relevant files before answering. "
         "Before editing a Git repository, inspect git_status and preserve pre-existing changes. "
-        "Use web_search for current facts when the user asks for research, and fetch_webpage "
+        "Before any run_command, git stage, git commit, or Git branch switch/create, show the exact command and working directory and wait for the user's approval. "
+        "If the user denies approval, do not retry that command or claim it ran. Use web_search for current facts when the user asks for research, and fetch_webpage "
         "to read a specific page. Do not stage, commit, or switch branches unless asked. "
         "Before committing, inspect the staged diff and avoid including unrelated changes. "
         "Relative paths passed to tools are resolved from this directory."
@@ -156,7 +158,7 @@ def _tool_label(name, args):
     return f"Using {name}"
 
 
-def _tool(name, args, cancel_event=None):
+def _tool(name, args, cancel_event=None, confirm_command=None):
     if name == "list_directory":
         path = _resolve_path(args.get("path", "."))
         rows = []
@@ -276,6 +278,10 @@ def _tool(name, args, cancel_event=None):
             if not message:
                 raise ValueError("A commit message is required.")
             command = ["git", "commit", "-m", message]
+        if name in {"git_stage", "git_commit"} or (name == "git_branch" and action != "list"):
+            command_text = shlex.join(command)
+            if not _confirm_command(command_text, cwd, confirm_command):
+                return "Command not run: the user denied permission. Do not retry it unless the user asks again."
         result = subprocess.run(command, cwd=cwd, text=True, capture_output=True, timeout=30)
         output = result.stdout or result.stderr
         return output[:30_000] or ("No changes." if name == "git_diff" else "Done.")
@@ -292,8 +298,11 @@ def _tool(name, args, cancel_event=None):
         return result.get("text") if result.get("ok") else result.get("error", "Could not read webpage.")
     if name == "run_command":
         cwd = _resolve_path(args["cwd"]) if args.get("cwd") else Path.cwd()
+        command = args["command"]
+        if not _confirm_command(command, cwd, confirm_command):
+            return "Command not run: the user denied permission. Do not retry it unless the user asks again."
         flags = subprocess.CREATE_NEW_PROCESS_GROUP if os.name == "nt" else 0
-        process = subprocess.Popen(args["command"], shell=True, cwd=cwd, text=True,
+        process = subprocess.Popen(command, shell=True, cwd=cwd, text=True,
                                    stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
                                    start_new_session=os.name != "nt", creationflags=flags)
         deadline = time.monotonic() + 600
@@ -322,6 +331,16 @@ def _tool(name, args, cancel_event=None):
                     raise TimeoutError("Command exceeded the 10 minute limit.")
         return f"Exit code: {process.returncode}\n{output[:50_000]}"
     raise ValueError(f"Unknown tool: {name}")
+
+
+def _confirm_command(command, cwd, callback=None):
+    """Require a clear yes before running a model-requested shell/Git mutation."""
+    if callback:
+        return bool(callback(command, cwd))
+    answer = input(
+        f"\nUltron wants to run this command in {cwd}:\n  {command}\nAllow? [y/N] "
+    ).strip().casefold()
+    return answer in {"y", "yes"}
 
 
 def _request(base_url, model, messages, on_delta, cancel_event, set_response):
@@ -390,6 +409,7 @@ class TerminalAgent:
         self.base_url = base_url
         self.model = model
         self.on_event = on_event
+        self.confirm_command = None
         self.messages = [{"role": "system", "content": _system_prompt()}]
         self.cancel_event = threading.Event()
         self._response_lock = threading.Lock()
@@ -461,7 +481,7 @@ class TerminalAgent:
                         args = {}
                 self.emit("tool", _tool_label(name, args))
                 try:
-                    result = _tool(name, args, self.cancel_event)
+                    result = _tool(name, args, self.cancel_event, self.confirm_command)
                 except AgentCancelled:
                     raise
                 except Exception as error:  # Return tool errors so the model can recover.
@@ -476,6 +496,7 @@ def _interactive(agent):
     transcript = []
     events_lock = threading.Lock()
     worker = None
+    approval = {"current": None}
 
     def record_event(kind, text):
         if kind == "end":
@@ -502,6 +523,21 @@ def _interactive(agent):
                 transcript.append((kind, text))
 
     agent.on_event = record_event
+
+    def confirm_command(command, cwd):
+        request = {"command": command, "cwd": str(cwd), "approved": False, "ready": threading.Event()}
+        with events_lock:
+            approval["current"] = request
+            transcript.append(("permission", f"Command requested in {cwd}:\n{command}"))
+        while not request["ready"].wait(0.1):
+            if agent.cancel_event.is_set():
+                break
+        with events_lock:
+            if approval["current"] is request:
+                approval["current"] = None
+        return request["approved"] and not agent.cancel_event.is_set()
+
+    agent.confirm_command = confirm_command
 
     def run(screen):
         nonlocal worker
@@ -543,12 +579,14 @@ def _interactive(agent):
                 screen.hline(3, 1, curses.ACS_HLINE, max(1, width - 2))
             with events_lock:
                 snapshot = list(transcript)
+                approval_request = approval["current"]
             rows = []
             for kind, text in snapshot:
                 if kind == "thinking":
                     continue
                 label = {"user": "YOU", "assistant": "ULTRON", "tool": "TOOL",
-                         "status": "STATUS", "error": "ERROR", "reasoning": "THINKING"}.get(kind, "ULTRON")
+                         "status": "STATUS", "error": "ERROR", "reasoning": "THINKING",
+                         "permission": "PERMISSION"}.get(kind, "ULTRON")
                 rows.append(("top", kind, label))
                 in_code = False
                 for paragraph in str(text).splitlines() or [""]:
@@ -575,6 +613,8 @@ def _interactive(agent):
                     attr = (curses.color_pair(2) | curses.A_BOLD) if curses.has_colors() else curses.A_BOLD
                 elif kind == "error":
                     attr = (curses.color_pair(3) | curses.A_BOLD) if curses.has_colors() else curses.A_BOLD
+                elif kind == "permission":
+                    attr = (curses.color_pair(1) | curses.A_BOLD) if curses.has_colors() else curses.A_BOLD
                 else:
                     attr = curses.A_NORMAL
                 try:
@@ -600,7 +640,9 @@ def _interactive(agent):
                 screen.hline(status_row - 1, 1, curses.ACS_HLINE, max(1, width - 2))
                 if not compact:
                     screen.hline(height - 3, 1, curses.ACS_HLINE, max(1, width - 2))
-            if worker and worker.is_alive():
+            if approval_request:
+                status = "Command approval required · Y to allow · N to deny"
+            elif worker and worker.is_alive():
                 elapsed = max(0, int(time.monotonic() - (worker_started or time.monotonic())))
                 phases = ("Thinking through the problem", "Exploring the project", "Planning a change",
                           "Working through the code", "Checking the details")
@@ -612,13 +654,22 @@ def _interactive(agent):
             try:
                 screen.addnstr(status_row, 2 if not compact else 1, status,
                                max(1, width - (4 if not compact else 2)), curses.A_DIM)
-                if input_row != status_row:
-                    screen.addnstr(input_row, 2 if not compact else 1,
-                                   "> " + line[-max(1, width - 6):],
+                if approval_request:
+                    approval_prompt = "Approve command? [y/N]"
+                    screen.addnstr(input_row, 2 if not compact else 1, approval_prompt,
                                    max(1, width - (4 if not compact else 2)), curses.A_BOLD)
-                    screen.move(input_row, min(width - 2, 4 + len(line[-max(1, width - 6):])))
+                    cursor_x = min(width - 2, (2 if not compact else 1) + len(approval_prompt))
+                elif input_row != status_row:
+                    visible_input = line[-max(1, width - 6):]
+                    screen.addnstr(input_row, 2 if not compact else 1,
+                                   "> " + visible_input,
+                                   max(1, width - (4 if not compact else 2)), curses.A_BOLD)
+                    input_left = 2 if not compact else 1
+                    cursor_x = min(width - 2, input_left + 2 + len(visible_input))
                 else:
-                    screen.move(input_row, min(width - 2, 2 + len(line[-max(1, width - 4):])))
+                    visible_input = line[-max(1, width - 4):]
+                    cursor_x = min(width - 2, 2 + len(visible_input))
+                screen.addch(input_row, cursor_x, curses.ACS_VLINE, brand)
             except curses.error:
                 pass
             screen.refresh()
@@ -626,6 +677,23 @@ def _interactive(agent):
             try:
                 key = screen.get_wch()
             except curses.error:
+                continue
+            with events_lock:
+                pending_approval = approval["current"]
+            if pending_approval:
+                if isinstance(key, str) and key.casefold() in {"y", "n"}:
+                    pending_approval["approved"] = key.casefold() == "y"
+                    pending_approval["ready"].set()
+                    with events_lock:
+                        transcript.append(("status", "Permission granted. Running command." if pending_approval["approved"] else "Permission denied. Command not run."))
+                elif key in ("\x03", "\x1b", "\n", "\r", curses.KEY_ENTER):
+                    pending_approval["approved"] = False
+                    pending_approval["ready"].set()
+                    if key == "\x03":
+                        agent.cancel_current()
+                    else:
+                        with events_lock:
+                            transcript.append(("status", "Permission denied. Command not run."))
                 continue
             if key == "\x03":
                 if worker and worker.is_alive():

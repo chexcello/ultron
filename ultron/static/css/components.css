@@ -567,6 +567,55 @@ input[type="search"]::-webkit-search-cancel-button {
   background: var(--accent-bright);
 }
 
+input[type="checkbox"]:not(.switch-input) {
+  appearance: none;
+  display: inline-grid;
+  place-content: center;
+  flex: none;
+  width: 15px;
+  height: 15px;
+  margin: 0;
+  border: 1px solid var(--line-strong);
+  border-radius: 2px;
+  background: var(--bg-soft);
+  color: var(--bg-deep);
+  cursor: pointer;
+  transition: background-color 120ms ease, border-color 120ms ease;
+}
+
+input[type="checkbox"]:not(.switch-input)::before {
+  content: "";
+  width: 7px;
+  height: 4px;
+  border-bottom: 1.5px solid currentColor;
+  border-left: 1.5px solid currentColor;
+  opacity: 0;
+  transform: rotate(-45deg) translateY(-1px);
+}
+
+input[type="checkbox"]:not(.switch-input):hover {
+  border-color: var(--accent);
+}
+
+input[type="checkbox"]:not(.switch-input):checked {
+  border-color: var(--accent-bright);
+  background: var(--accent-bright);
+}
+
+input[type="checkbox"]:not(.switch-input):checked::before {
+  opacity: 1;
+}
+
+input[type="checkbox"]:not(.switch-input):focus-visible {
+  outline: 2px solid var(--accent-bright);
+  outline-offset: 2px;
+}
+
+input[type="checkbox"]:not(.switch-input):disabled {
+  cursor: not-allowed;
+  opacity: .5;
+}
+
 .switch {
   position: relative;
   flex: none;

@@ -1,6 +1,9 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
+WORKSPACE_ROOT="$(pwd -P)"
+export ULTRON_WORKSPACE_ROOT="${ULTRON_WORKSPACE_ROOT:-$WORKSPACE_ROOT}"
+
 SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
 cd "$SCRIPT_DIR"
 

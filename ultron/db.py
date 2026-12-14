@@ -101,7 +101,7 @@ def _setup_workspace_fts(db):
     """Install an optional FTS5 index and triggers; LIKE search remains fallback."""
     fts_exists = bool(db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='workspace_fts'").fetchone())
     version_row = db.execute("SELECT value FROM settings WHERE key='workspace_fts_version'").fetchone()
-    rebuild = not fts_exists or not version_row or version_row["value"] != "4"
+    rebuild = not fts_exists or not version_row or version_row["value"] != "5"
     try:
         db.execute(
             "CREATE VIRTUAL TABLE IF NOT EXISTS workspace_fts USING fts5("
@@ -111,7 +111,7 @@ def _setup_workspace_fts(db):
         return
 
     trigger_names = [
-        *(f"fts_{table}_{action}" for table in ("document_folders", "documents", "tasks", "events", "memories", "notes", "projects") for action in ("insert", "delete", "update")),
+        *(f"fts_{table}_{action}" for table in ("document_folders", "documents", "tasks", "events", "memories", "notes", "projects", "research_reports") for action in ("insert", "delete", "update")),
         *(f"fts_knowledge_files_{action}" for action in ("insert", "delete", "update")),
         "fts_messages_insert", "fts_messages_delete", "fts_messages_update", "fts_conversations_title",
     ]
@@ -129,6 +129,7 @@ def _setup_workspace_fts(db):
         "memories": ("memory", "id", "category", "content", 5_000_000_000),
         "notes": ("note", "id", "title", "content || ' ' || labels", 6_000_000_000),
         "projects": ("project", "id", "name", "description || ' ' || notes", 7_000_000_000),
+        "research_reports": ("research", "id", "title", "prompt || ' ' || content", 9_000_000_000),
     }
     for table, (source, id_column, title_expr, content_expr, rowid_offset) in sources.items():
         new_title_expr = f"new.{title_expr}"
@@ -193,7 +194,7 @@ def _setup_workspace_fts(db):
             "SELECT 8000000000 + m.id,'conversation',m.conversation_id,c.title,m.content FROM messages m "
             "JOIN conversations c ON c.id=m.conversation_id"
         )
-    db.execute("INSERT INTO settings(key,value) VALUES ('workspace_fts_version','4') ON CONFLICT(key) DO UPDATE SET value=excluded.value")
+    db.execute("INSERT INTO settings(key,value) VALUES ('workspace_fts_version','5') ON CONFLICT(key) DO UPDATE SET value=excluded.value")
 
 
 def init_app(app):

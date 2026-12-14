@@ -12,6 +12,7 @@ SEARCH_TYPES = {
     "conversations": ("conversation", "Conversation"),
     "calendar": ("event", "Calendar"),
     "memories": ("memory", "Memory"),
+    "research": ("research", "Deep Research"),
 }
 
 
@@ -84,6 +85,8 @@ def search_workspace(db, query, types=None, limit=40):
             sources.append(("event", "SELECT 'event', id, title, description, start_at FROM events"))
         if "memories" in requested:
             sources.append(("memory", "SELECT 'memory', id, category, content, updated_at FROM memories"))
+        if "research" in requested:
+            sources.append(("research", "SELECT 'research',id,title,substr(prompt || ' ' || content,1,1200),created_at FROM research_reports"))
         for source, sql in sources:
             rows = db.execute(f"{sql} WHERE {like} ORDER BY 5 DESC LIMIT ?", (*query_params, limit)).fetchall()
             for row in rows:
@@ -148,6 +151,10 @@ def _resolve(db, source, item_id, title, content):
         if not row: return None
         href, updated = f"/memory#memory-{item_id}", row["updated_at"]
         metadata = {"active": bool(row["active"]), "approved": bool(row["approved"])}
+    elif source == "research":
+        row = db.execute("SELECT created_at FROM research_reports WHERE id=?", (item_id,)).fetchone()
+        if not row: return None
+        href, updated = f"/research?report={item_id}", row["created_at"]
     else:
         return None
     label = next((label for _, (kind, label) in SEARCH_TYPES.items() if kind == source), source.title())

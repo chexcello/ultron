@@ -56,15 +56,17 @@ To launch the terminal agent for a project, first change into that project direc
 ultron-agent
 ```
 
-The agent starts in the current directory and can find, read, and edit files, run project commands, search the web, and inspect Git status, diffs, branches, commits, and history. It can stage or commit changes when you ask. Use `/models` to list installed models, `/model NAME` to switch models, and `/help` to see the available commands.
+The agent starts in the current directory and can find, read, and edit files, run project commands, search the web, and inspect Git status, diffs, branches, commits, and history. It asks before running shell commands or changing Git state. Use `/models` to list installed models, `/model NAME` to switch models, and `/help` to see the available commands.
 
 ## Local data and privacy
 
 Ultron stores its database in `instance/ultron.db` and serves the web app on `127.0.0.1:5000`. Chat inference runs through your configured Ollama server. Web search is optional; when enabled, search queries go to DuckDuckGo.
 
-Both the web chat and terminal agent can explore project files, edit text, run project commands, search the web, and use Git tools. In the web chat, file paths and Git operations are scoped to `ULTRON_WORKSPACE_ROOT`, which defaults to the Ultron repository. `run_command` starts in that directory and runs with the app user's normal permissions. To use another project in the web app, set `ULTRON_WORKSPACE_ROOT` before launching Ultron:
+The web app is the focused workspace assistant. Its file and Git tools are limited to the directory you were in when you launched `ultron`; it cannot run shell commands or browse other locations on your computer. You can override its workspace directory with `ULTRON_WORKSPACE_ROOT` before launch:
 
 ```bash
 export ULTRON_WORKSPACE_ROOT="$HOME/Projects/my-app"
 ultron
 ```
+
+`ultron-agent` is the local terminal agent. It runs commands on your computer and can work with local paths beyond the current project when you ask. Start it from a project directory when you want it to inspect or change that project. Both tools run as your normal user account, so the terminal agent has broader access to files and commands than the web app.

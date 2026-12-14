@@ -1,6 +1,7 @@
 @echo off
 setlocal enabledelayedexpansion
 
+if not defined ULTRON_WORKSPACE_ROOT set "ULTRON_WORKSPACE_ROOT=%CD%"
 cd /d "%~dp0"
 
 echo ========================================================
