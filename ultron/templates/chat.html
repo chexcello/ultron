@@ -37,7 +37,6 @@
       </div>
       <div class="chat-head__actions">
         <span class="chat-engine-status is-checking" id="chat-connection-state" role="status">Checking engine</span>
-        <button class="btn btn--small workspace-mobile-open" type="button" id="workspace-mobile-open" hidden>Document</button>
         <button class="icon-btn" type="button" id="rename-conversation" title="Rename conversation" aria-label="Rename conversation"{% if not conversation %} hidden{% endif %}>{{ icon('edit', 15) }}</button>
         <button class="icon-btn icon-btn--danger" type="button" id="delete-conversation" title="Delete conversation" aria-label="Delete conversation"{% if not conversation %} hidden{% endif %}>{{ icon('trash', 16) }}</button>
       </div>
@@ -88,34 +87,6 @@
       </div>
     </form>
   </section>
-  <div class="workspace-splitter" id="workspace-splitter" role="separator" aria-orientation="vertical" aria-label="Resize chat and workspace" tabindex="0" hidden></div>
-  <aside class="chat-workspace" id="chat-workspace" aria-label="Document and email workspace" hidden>
-    <header class="workspace-head">
-      <nav class="workspace-mobile-tabs" aria-label="Workspace view"><button type="button" data-mobile-view="chat" class="is-active">Chat</button><button type="button" data-mobile-view="workspace">Workspace</button></nav>
-      <nav class="workspace-kind-tabs" aria-label="Workspace type"><button type="button" data-work-kind="document" class="is-active">Document</button><button type="button" data-work-kind="email" hidden>Email reply</button></nav>
-      <button class="icon-btn workspace-close" type="button" id="workspace-close" title="Close workspace" aria-label="Close workspace">×</button>
-    </header>
-    <section class="workspace-document" id="workspace-document">
-      <div class="workspace-docbar">
-        <input class="workspace-title" id="workspace-title" maxlength="200" aria-label="Document title" placeholder="Untitled document">
-        <span class="workspace-save-status" id="workspace-save-status" role="status">Not saved</span>
-        <button class="btn btn--small" type="button" id="workspace-save">Save</button>
-        <a class="btn btn--small" id="workspace-export" href="#" download>Export DOCX</a>
-      </div>
-      <div class="workspace-modebar"><div class="segmented" role="group" aria-label="Document mode"><button type="button" data-work-mode="edit" class="is-active" aria-pressed="true">Write</button><button type="button" data-work-mode="preview" aria-pressed="false">Preview</button></div><span id="workspace-word-count">0 words</span><button type="button" id="workspace-insert-email" class="workspace-insert-email" hidden>Insert reply</button></div>
-      <div class="workspace-editors"><textarea id="workspace-content" spellcheck="true" placeholder="Start writing…" aria-label="Document content"></textarea><article id="workspace-preview" class="workspace-preview" hidden></article></div>
-      <footer class="workspace-foot"><span id="workspace-doc-meta">Local document · A4 DOCX export</span><button type="button" id="workspace-open-library">Open library</button></footer>
-    </section>
-    <section class="workspace-email" id="workspace-email" hidden>
-      <div class="workspace-email-intro"><span class="label label--muted">DRAFT ONLY · NEVER SENT</span><p>Review and edit the reply, then copy it into your email app.</p></div>
-      <label>To<input id="email-recipient" autocomplete="off" placeholder="Recipient, if available"></label>
-      <label>Subject<input id="email-subject" autocomplete="off" placeholder="Subject, if available"></label>
-      <label class="email-body-label">Reply<textarea id="email-reply" spellcheck="true" placeholder="Ultron's reply draft will appear here…"></textarea></label>
-      <details class="workspace-email-original"><summary>Original email</summary><pre id="email-original-content"></pre></details>
-      <div class="workspace-email-actions"><button class="btn btn--primary" id="email-copy" type="button">Copy reply</button><button class="btn" id="email-regenerate" type="button">Regenerate</button><button class="btn" id="email-insert-document" type="button">Insert into document</button></div>
-      <p class="workspace-email-status" id="email-status" role="status"></p>
-    </section>
-  </aside>
 </div>
 <div class="chat-rail-scrim" id="chat-rail-scrim" hidden></div>
 <dialog class="chat-rename-dialog" id="rename-dialog" aria-labelledby="rename-dialog-title">
@@ -138,6 +109,5 @@
 
 {% block scripts %}
 <script src="{{ url_for('static', filename='js/markdown.js', v=2) }}" defer></script>
-<script src="{{ url_for('static', filename='js/workspace.js', v=9) }}" defer></script>
-<script src="{{ url_for('static', filename='js/chat.js', v=18) }}" defer></script>
+<script src="{{ url_for('static', filename='js/chat.js', v=19) }}" defer></script>
 {% endblock %}

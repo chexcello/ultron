@@ -9,11 +9,9 @@ from flask import (
     Response,
     abort,
     jsonify,
-    redirect,
     render_template,
     request,
     stream_with_context,
-    url_for,
 )
 
 from ..constants import DOCUMENT_FORMATS, MAX_CHAT_ATTACHMENT_LENGTH
@@ -111,8 +109,6 @@ def _render_documents_page(editor_mode):
         ).fetchone()
         if not exists:
             selected_id = None
-        elif not editor_mode:
-            return redirect(url_for("chat.index", doc=selected_id))
 
     return render_template(
         "documents.html",

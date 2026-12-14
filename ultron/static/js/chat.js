@@ -32,57 +32,11 @@
   const railToggle = document.getElementById("chat-rail-toggle");
   const railClose = document.getElementById("chat-rail-close");
   const railScrim = document.getElementById("chat-rail-scrim");
-  const workspace = window.UltronWorkspace;
 
   let streaming = false;
   let activeController = null;
   let pendingAttachment = null;
   let uploadingAttachment = false;
-  let pendingEmailDraft = false;
-  let emailDraftActive = false;
-  let emailDraftSource = "";
-  let pendingDocumentEdit = false;
-  let pendingDocumentRange = null;
-  let pendingDocumentClarification = false;
-
-  const looksLikeEmail = (text) => {
-    const value = (text || "").trim();
-    const headers = /^\s*(?:from|subject|to|date|cc):\s*.+/im.test(value);
-    const greeting = /^(?:dear|hello|hi)\s+[^\n,]+[,\n]/im.test(value);
-    const emailAddress = /[\w.+-]+@[\w.-]+\.[a-z]{2,}/i.test(value);
-    const signoff = /\b(?:regards|best|sincerely|thank you|thanks),?\s*\n/i.test(value);
-    const asksForReply = /\b(?:draft|write|compose|reply to|respond to)\b.{0,40}\b(?:email|message)\b/i.test(value);
-    return (headers && value.length > 70) || (value.length > 100 && greeting && (emailAddress || signoff) && value.includes("?")) || (asksForReply && value.length > 120);
-  };
-  const emailRevision = (text) => /\b(?:make (?:it )?(?:shorter|longer|more professional|more natural|more polite|less formal|confident)|make it sound (?:more )?(?:natural|professional|confident|polite)|be (?:more )?(?:professional|natural|polite|confident)|decline (?:the )?invitation|accept (?:the )?offer|ask them for more information|revise (?:the )?(?:email|reply)|change the tone|add more detail)\b/i.test(text || "");
-  const startsWritingRequest = (text) => /^\s*(?:(?:please|hey)\s+)*(?:(?:(?:can|could|would|will)\s+you(?:\s+(?:please|just))?|i\s+(?:need|want)\s+(?:you\s+to|to)|i(?:'d|\s+would)\s+like\s+(?:you\s+to|to)|help me(?:\s+to)?|let'?s)\s+)?(?:just\s+)?(?:write|draft|compose|author)\b/i.test(text || "");
-  const explicitWriteRequest = (text) => /^\s*(?:(?:please|hey)\s+)*write\b/i.test(text || "");
-  const noteIntent = (text) => /\bnotes?\b/i.test(text || "")
-    && /\b(?:take|save|create|make|add|write|store|find|search|read|show|open|update|edit|rename|pin|unpin|archive|trash|delete|restore|label|color)\b/i.test(text || "");
-  const documentIntent = (text) => {
-    const value = text || "";
-    const action = /\b(?:write|draft|create|make|compose|prepare|improve|rewrite|edit|format|turn|add|remove|delete|change|replace|update|revise|correct|adjust|insert|append|shorten|expand|fix|organize|build)\b/i.test(value);
-    const artifact = /\b(?:document|essay|report|speech|study guide|business letter|meeting notes|proposal|memo|article|paragraph|introduction|conclusion|draft|manuscript|poem|poetry|story|blog post|newsletter|resume|cover letter|script|chapter|study notes|guide|letter)\b/i.test(value);
-    const broadWritingRequest = startsWritingRequest(value) && !/\b(?:email|reply|message|python|javascript|typescript|code|function|class|sql|shell script)\b/i.test(value);
-    const artifactPrompt = /^\s*(?:(?:please|hey)\s+)*(?:a|an|the)?\s*(?:poem|poetry|essay|report|story|speech|article|letter|proposal|memo|newsletter|resume|script|chapter|study guide|meeting notes)\b/i.test(value);
-    const otherWorkspaceAction = /\b(?:calendar|event|reminder|python|javascript|typescript|function|class|code|sql|shell script)\b/i.test(value) && /\b(?:add|create|schedule|complete|delete|update|write|make|build)\b/i.test(value);
-    const explicitDocumentWrite = explicitWriteRequest(value) && artifact && !otherWorkspaceAction;
-    return ((action && (artifact || broadWritingRequest) || artifactPrompt) && !otherWorkspaceAction) || explicitDocumentWrite;
-  };
-  const documentEdit = (text) => /\b(?:write|draft|create|make|compose|prepare|improve|rewrite|edit|format|turn this into|add|remove|delete|change|replace|update|revise|correct|adjust|insert|append|shorten|expand|fix|organize|build)\b/i.test(text || "") && !/\b(?:explain|summarize|review|suggest|check|find)\b/i.test(text || "");
-  const newDocumentRequest = (text) => {
-    const value = text || "";
-    const newWritingRequest = startsWritingRequest(value)
-      && !/\b(?:email|reply|message|python|javascript|typescript|code|function|class|sql|shell script)\b/i.test(value);
-    const startsWithArtifact = /^\s*(?:(?:please|hey)\s+)*(?:a|an|the)?\s*(?:poem|poetry|essay|report|story|speech|article|letter|proposal|memo|newsletter|resume|script|chapter|study guide|meeting notes)\b/i.test(value);
-    const existingDocumentReference = /\b(?:this|current|existing|same|the\s+document|introduction|conclusion|paragraph|section|heading)\b/i.test(value);
-    return (newWritingRequest || startsWithArtifact || (/\bmake\s+(?:me\s+)?(?:a|an|new)\b/i.test(value) && /\b(?:essay|report|speech|study guide|letter|proposal|memo|article|study notes|meeting notes|document|poem|poetry|story|blog post|newsletter|resume|cover letter|script|chapter|guide|something|anything|smth)\b/i.test(value))) && !existingDocumentReference;
-  };
-  const documentTitle = (text) => {
-    const cleaned = (text || "").replace(/\s+/g, " ").trim();
-    const about = cleaned.match(/\b(?:about|on|titled|called)\s+(.+?)\s*[.!?]*$/i)?.[1];
-    return (about || cleaned).slice(0, 72).replace(/^["'“”]+|["'“”]+$/g, "") || "New document";
-  };
 
   const autoResize = () => {
     input.style.height = "auto";
@@ -184,9 +138,6 @@
         regenerateButton.disabled = true;
         try {
           await Ultron.api(`/api/conversations/${conversationId}/regenerate`, { method: "POST" });
-          pendingDocumentEdit = Boolean(message.dataset.documentId);
-          pendingDocumentRange = pendingDocumentEdit ? workspace?.getSelectionRange() : null;
-          if (emailDraftActive) pendingEmailDraft = true;
           message.remove();
           await startStream(null);
         } catch (error) {
@@ -197,47 +148,6 @@
       actions.appendChild(regenerateButton);
     }
     message.appendChild(actions);
-  };
-
-  const renderDocumentCard = (message, documentTitle = "Document") => {
-    const documentId = message.dataset.documentId;
-    if (!documentId) return;
-    const body = message.querySelector(".msg__body");
-    body.replaceChildren();
-    body.classList.add("msg__body--file");
-    const card = document.createElement("div");
-    card.className = "msg-file-card";
-    const icon = document.createElement("span");
-    icon.className = "msg-file-card__icon";
-    icon.textContent = "DOC";
-    const name = document.createElement("span");
-    name.className = "msg-file-card__name";
-    name.textContent = `${documentTitle}.docx`;
-    const openButton = document.createElement("button");
-    openButton.type = "button";
-    openButton.className = "msg-file-card__open";
-    openButton.textContent = "Open";
-    openButton.addEventListener("click", async () => {
-      try { await workspace?.open(documentId, "document"); }
-      catch (error) { Ultron.toast(error.message, "error"); }
-    });
-    const textDownload = document.createElement("a");
-    textDownload.className = "msg-file-card__download";
-    textDownload.href = `/api/documents/${documentId}/export?format=text`;
-    textDownload.download = "";
-    textDownload.textContent = "Download .txt";
-    const wordDownload = document.createElement("a");
-    wordDownload.className = "msg-file-card__download";
-    wordDownload.href = `/api/documents/${documentId}/export?format=docx`;
-    wordDownload.download = "";
-    wordDownload.textContent = "Download .docx";
-    card.append(icon, name, openButton, textDownload, wordDownload);
-    card.addEventListener("click", (event) => {
-      if (event.target.closest("a, button")) return;
-      openButton.click();
-    });
-    body.appendChild(card);
-    message.dataset.documentCard = "1";
   };
 
   const renderAssistant = (message, text) => {
@@ -389,22 +299,18 @@
 
         if (event) {
           if (event.event === "token") {
-            if (pendingDocumentEdit) {
-              received += event.data.token || "";
-            } else if (event.data.token && target.thinking) {
+            if (event.data.token && target.thinking) {
               target.thinking.remove();
               target.thinking = null;
               target.textSpan.hidden = false;
               target.cursor.hidden = false;
             }
-            if (!pendingDocumentEdit) {
-              received += event.data.token || "";
-              renderStreamingText(target, received);
-              scrollBottom();
-            }
+            received += event.data.token || "";
+            renderStreamingText(target, received);
+            scrollBottom();
           } else if (event.event === "status") {
             if (target.thinkingLabel) {
-              target.thinkingLabel.textContent = event.data.message || "Working with your workspace…";
+              target.thinkingLabel.textContent = event.data.message || "Working…";
             }
             scrollBottom();
           } else if (event.event === "thinking") {
@@ -428,30 +334,9 @@
             target.thinking?.remove();
             target.thinking = null;
             target.wrap.classList.remove("is-streaming");
-            if (pendingDocumentEdit && event.data.document_written) {
-              received = received.replace(/^\s*(?:okay[,!]?\s*)?(?:here(?:'s| is)\s+(?:the|your)\s+(?:poem|essay|report|story|document|draft|letter|article|speech|piece)\s*[:.!\-]*\s*)/i, "");
-              if (workspace) await workspace.setGeneratedContent(received, pendingDocumentRange);
-              renderDocumentCard(target.wrap, event.data.document_title || "Document");
-              pendingDocumentEdit = false;
-              pendingDocumentRange = null;
-              pendingDocumentClarification = false;
-            } else {
-              if (pendingDocumentEdit) {
-                delete target.wrap.dataset.documentId;
-                pendingDocumentEdit = false;
-                pendingDocumentRange = null;
-                pendingDocumentClarification = Boolean(event.data.document_clarification);
-                target.textSpan.hidden = false;
-                target.textSpan.textContent = received;
-              }
-              renderAssistant(target.wrap, received);
-            }
+            renderAssistant(target.wrap, received);
             applyTitle(event.data.title);
             markThreadCurrent();
-            if (pendingEmailDraft && emailDraftActive && workspace) {
-              workspace.captureEmail(received, emailDraftSource, target.wrap);
-              pendingEmailDraft = false;
-            }
           }
         }
 
@@ -481,7 +366,7 @@
     scrollBottom(true);
   };
 
-  const startStream = async (content = null, documentId = null, documentSelection = "") => {
+  const startStream = async (content = null, documentId = null) => {
     if (streaming || !conversationId) return;
     errorBanner.hidden = true;
     const target = createStreamingMessage();
@@ -497,7 +382,7 @@
           "Content-Type": "application/json",
           Accept: "text/event-stream",
         },
-        body: JSON.stringify({ ...(content ? { content } : {}), document_id: documentId, document_selection: documentSelection, email_draft: pendingEmailDraft ? (workspace?.getEmailDraft() || "") : "", workspace_only: pendingDocumentEdit }),
+        body: JSON.stringify({ ...(content ? { content } : {}), document_id: documentId }),
       });
 
       if (!response.ok) {
@@ -535,8 +420,6 @@
       }
     } finally {
       activeController = null;
-      pendingDocumentEdit = false;
-      pendingDocumentRange = null;
       setStreaming(false);
       input.focus();
     }
@@ -554,61 +437,7 @@
       return;
     }
 
-    if (/^write[.!]?$/i.test(content)) {
-      try {
-        const result = await Ultron.api("/api/documents", { method: "POST", body: { title: "Untitled document", content: "", format: "markdown" } });
-        input.value = "";
-        autoResize();
-        await workspace?.open(result.document.id, "document");
-        return;
-      } catch (error) {
-        Ultron.toast(`Could not open the document editor: ${error.message}`, "error");
-        return;
-      }
-    }
-
-    const writingNote = noteIntent(content);
-    const writeTrigger = /\bwrite\b/i.test(content) && !writingNote;
-    const incomingEmail = !writeTrigger && looksLikeEmail(content);
-    const revisingEmail = !writeTrigger && emailDraftActive && emailRevision(content) && !incomingEmail;
-    const documentRequest = !writingNote && (writeTrigger || (!incomingEmail && !revisingEmail && (pendingDocumentClarification || documentIntent(content) || (pendingAttachment && documentEdit(content)) || (workspace?.getDocumentId() && documentEdit(content)))));
-    let documentId = incomingEmail ? null : (pendingAttachment?.id || null);
-    let documentSelection = "";
-
-    if (incomingEmail) {
-      emailDraftActive = true;
-      emailDraftSource = content;
-      pendingEmailDraft = true;
-      workspace?.prepareEmail(content);
-    } else if (revisingEmail) {
-      pendingEmailDraft = true;
-      emailDraftSource = workspace?.getEmailOriginal() || emailDraftSource;
-    }
-
-    if (documentRequest && workspace) {
-      try {
-        const startsNewDocument = newDocumentRequest(content);
-        if (startsNewDocument) documentId = null;
-        else documentId = documentId || workspace.getDocumentId();
-        if (!documentId && !startsNewDocument) {
-          const rememberedId = Number(sessionStorage.getItem("ultron-active-document") || 0);
-          if (rememberedId && (documentIntent(content) || documentEdit(content))) documentId = rememberedId;
-        }
-        if (documentId) {
-          await workspace.open(documentId, "document");
-        } else {
-          const created = await Ultron.api("/api/documents", { method: "POST", body: { title: documentTitle(content), content: "", format: "markdown" } });
-          documentId = created.document.id;
-          await workspace.open(documentId, "document");
-        }
-        pendingDocumentEdit = true;
-        pendingDocumentRange = workspace.getSelectionRange();
-        documentSelection = workspace.getSelection();
-      } catch (error) {
-        Ultron.toast(`Could not open the document workspace: ${error.message}`, "error");
-        return;
-      }
-    }
+    const documentId = pendingAttachment?.id || null;
 
     if (!conversationId) {
       sendBtn.disabled = true;
@@ -617,14 +446,9 @@
           method: "POST",
           body: { first_message: content, document_id: documentId },
         });
-        const query = new URLSearchParams({ autosend: "1" });
-        if (documentId) query.set("doc", documentId);
-        if (incomingEmail) query.set("email", "1");
-        window.location.href = `/chat/${created.id}?${query}`;
+        window.location.href = `/chat/${created.id}?autosend=1`;
       } catch (error) {
         sendBtn.disabled = false;
-        pendingDocumentEdit = false;
-        pendingDocumentRange = null;
         Ultron.toast(error.message, "error");
       }
       return;
@@ -636,15 +460,7 @@
     pendingAttachment = null;
     attachmentChip.hidden = true;
     attachmentInput.value = "";
-    await startStream(content, documentId, documentSelection);
-  });
-
-  document.addEventListener("ultron:email-regenerate", () => {
-    if (streaming || !conversationId) return;
-    emailDraftActive = true;
-    pendingEmailDraft = true;
-    emailDraftSource = workspace?.getEmailOriginal() || emailDraftSource;
-    startStream(null);
+    await startStream(content, documentId);
   });
 
   attachButton?.addEventListener("click", () => attachmentInput.click());
@@ -672,8 +488,8 @@
       attachmentName.textContent = `${result.document.title}${result.document.file_type}`;
       attachmentChip.hidden = false;
       Ultron.toast(result.notice || (result.document.file_type === ".docx"
-        ? "Word file added. Supported formatting is available in the document workspace; advanced layout may not be preserved."
-        : "File added. Ask ultron what to change."));
+        ? "Word file added to this conversation. Advanced Word layout may not be preserved."
+        : "File added to this conversation."));
     } catch (error) {
       Ultron.toast(error.message, "error");
       attachmentInput.value = "";
@@ -803,26 +619,10 @@
   messagesEl.querySelectorAll(".msg--assistant:not(.msg--error)").forEach((message) => {
     const body = message.querySelector(".msg__body");
     const raw = body.textContent;
-    if (raw.trim() === "Document ready." && message.dataset.documentId) {
-      const title = (message.dataset.documentTitle || "Document").replace(/\.(?:docx?|txt|md|markdown)$/i, "");
-      renderDocumentCard(message, title);
-      return;
-    }
     body.dataset.rawText = raw;
     window.UltronMarkdown.render(body, raw);
     addMessageActions(message);
   });
-  const persistedMessages = [...messagesEl.querySelectorAll(".msg")];
-  const lastPersisted = persistedMessages[persistedMessages.length - 1];
-  const persistedUserTexts = persistedMessages.filter((message) => message.classList.contains("msg--user")).map((message) => message.querySelector(".msg__body")?.dataset.rawText || message.querySelector(".msg__body")?.textContent || "");
-  const latestPersistedUser = persistedUserTexts[persistedUserTexts.length - 1] || "";
-  const previousEmail = [...persistedUserTexts].reverse().find(looksLikeEmail) || "";
-  if (lastPersisted?.classList.contains("msg--assistant") && previousEmail && (looksLikeEmail(latestPersistedUser) || emailRevision(latestPersistedUser)) && workspace) {
-    const lastReply = lastPersisted.querySelector(".msg__body")?.dataset.rawText || lastPersisted.querySelector(".msg__body")?.textContent || "";
-    emailDraftActive = true;
-    emailDraftSource = previousEmail;
-    workspace.captureEmail(lastReply, previousEmail, lastPersisted);
-  }
   input.focus();
   window.requestAnimationFrame(() => scrollBottom(true));
 
@@ -842,24 +642,11 @@
 
   const params = new URLSearchParams(window.location.search);
   if (params.get("autosend") === "1" && conversationId) {
-    const documentParam = params.get("doc");
-    history.replaceState(null, "", `${window.location.pathname}${documentParam ? `?doc=${documentParam}` : ""}`);
+    history.replaceState(null, "", window.location.pathname);
     const allMessages = messagesEl.querySelectorAll(".msg");
     const last = allMessages[allMessages.length - 1];
     if (last && last.classList.contains("msg--user")) {
-      const lastText = last.querySelector(".msg__body")?.textContent || "";
-      if (params.get("email") === "1" || (!/\bwrite\b/i.test(lastText) && looksLikeEmail(lastText))) {
-        emailDraftActive = true;
-        pendingEmailDraft = true;
-        emailDraftSource = lastText;
-        workspace?.prepareEmail(lastText);
-      }
-      const docId = Number(documentParam || 0) || null;
-      pendingDocumentEdit = Boolean(docId && (documentIntent(lastText) || documentEdit(lastText)));
-      (async () => {
-        if (docId) await workspace?.open(docId, "document");
-        await startStream(null, docId, "");
-      })().catch((error) => Ultron.toast(error.message, "error"));
+      startStream(null).catch((error) => Ultron.toast(error.message, "error"));
     }
   }
 

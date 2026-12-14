@@ -21,16 +21,14 @@ class DocumentWorkspaceTests(unittest.TestCase):
     def tearDown(self):
         self.temporary.cleanup()
 
-    def test_document_links_open_chat_workspace_and_versions_restore(self):
+    def test_document_links_open_editor_and_versions_restore(self):
         created = self.client.post("/api/documents", json={"title": "Report", "content": "# First\n\nOriginal body"}).get_json()["document"]
         edited = self.client.patch(f"/api/documents/{created['id']}", json={"title": "Report", "content": "# First\n\nUpdated body", "format": "markdown"})
         self.assertEqual(edited.status_code, 200)
-        redirect = self.client.get(f"/documents?doc={created['id']}")
-        self.assertEqual(redirect.status_code, 302)
-        self.assertIn(f"/chat?doc={created['id']}", redirect.headers["Location"])
-        page = self.client.get(redirect.headers["Location"])
+        page = self.client.get(f"/documents?doc={created['id']}")
         self.assertEqual(page.status_code, 200)
-        self.assertIn(b"chat-workspace", page.data)
+        self.assertIn(b'id="documents-app"', page.data)
+        self.assertIn(f'data-selected="{created["id"]}"'.encode(), page.data)
         versions = self.client.get(f"/api/documents/{created['id']}/versions").get_json()["versions"]
         self.assertEqual(len(versions), 1)
         restored = self.client.post(f"/api/documents/{created['id']}/versions/{versions[0]['id']}/restore", json={})
