@@ -561,7 +561,6 @@ class ChatBehaviorTests(unittest.TestCase):
             {
                 "TESTING": True,
                 "DATABASE": str(Path(temporary.name) / "search.db"),
-                "ULTRON_WORKSPACE_ROOT": None,
             }
         )
         client = app.test_client()

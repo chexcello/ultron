@@ -62,6 +62,6 @@ The agent starts in the current directory and can find, read, and edit files, ru
 
 Ultron stores its app data in the installed Ultron copy's `instance/ultron.db` and serves the web app on `127.0.0.1:5000`. Chat inference runs through your configured Ollama server. Web search is optional; when enabled, search queries go to DuckDuckGo.
 
-The web app works with Ultron's built-in data, such as its Notes, Documents, Calendar, Memory, and Evolution records. It has no tools for browsing or changing other files on your computer, running shell commands, or accessing Git repositories. `ULTRON_WORKSPACE_ROOT` does not configure web access to your computer.
+The web app works with Ultron's built-in data, such as its Notes, Documents, Calendar, Memory, and Evolution records. It has no tools for browsing or changing other files on your computer, running shell commands, or accessing Git repositories.
 
 `ultron-agent` is the local terminal agent and the only Ultron version with tools for your computer's project files, shell commands, and Git repositories. It starts in the directory from which you run `ultron-agent` and can work with other local paths when you ask. It asks before running shell commands or changing Git state.
