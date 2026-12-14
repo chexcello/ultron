@@ -72,6 +72,14 @@ def _upsert(db, key, value):
 def index():
     db = get_db()
     settings = get_settings()
+    models = ollama.model_options(settings.get("ollama_url"))
+    installed_ids = {model["id"] for model in models}
+    default_model = settings.get("default_model", DEFAULT_MODEL)
+    if installed_ids and default_model not in installed_ids:
+        default_model = models[0]["id"]
+        _upsert(db, "default_model", default_model)
+        db.commit()
+        settings["default_model"] = default_model
     counts = {
         table: db.execute(f"SELECT COUNT(*) FROM {table}").fetchone()[0]
         for table in TABLES
@@ -86,10 +94,8 @@ def index():
         "settings.html",
         page="settings",
         page_title="Settings",
-        models=ollama.model_options(
-            settings.get("ollama_url"),
-        ),
-        default_model=settings.get("default_model", DEFAULT_MODEL),
+        models=models,
+        default_model=default_model,
         counts=counts,
         database_path=database_path,
         database_size=database_size,

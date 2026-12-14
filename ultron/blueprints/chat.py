@@ -363,6 +363,18 @@ def _render_page(conversation_id=None):
         ).fetchall()
 
     settings = get_settings()
+    if conversation is None:
+        try:
+            installed_models = ollama.list_models(settings.get("ollama_url"), timeout=1.5)
+        except ollama.OllamaError:
+            installed_models = []
+        if installed_models and settings.get("default_model") not in installed_models:
+            settings["default_model"] = installed_models[0]
+            db.execute(
+                "UPDATE settings SET value = ? WHERE key = 'default_model'",
+                (installed_models[0],),
+            )
+            db.commit()
     current_model = (
         conversation["model"] if conversation else settings.get("default_model", DEFAULT_MODEL)
     )

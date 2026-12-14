@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-cd "$(dirname "$0")"
+SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
+cd "$SCRIPT_DIR"
 
 echo "========================================================"
 echo "  ULTRON — Local-First AI Assistant for Everyday Hardware"
@@ -29,11 +30,8 @@ if ! .venv/bin/python -c "import docx" >/dev/null 2>&1; then
   .venv/bin/pip install --quiet -r requirements.txt
 fi
 
-if command -v ollama &>/dev/null; then
-  echo "[ultron] Ollama CLI detected."
-else
-  echo "[NOTE] Ollama CLI not found in PATH. Ensure Ollama is running at http://localhost:11434"
-fi
+source "$SCRIPT_DIR/start-ollama.sh"
+ultron_start_ollama "$PYTHON_BIN"
 
 echo "[ultron] Starting application at http://localhost:5000"
 exec .venv/bin/python app.py

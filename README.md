@@ -43,18 +43,29 @@ All data lives in `instance/ultron.db` and never leaves the machine. The app bin
 ## Requirements
 
 - Python 3.10+
-- [Ollama](https://ollama.com) installed and running, with any model you want to use pulled locally:
+- [Ollama](https://ollama.com) installed, with any model you want to use pulled locally. The launch scripts start `ollama serve` when needed:
 
 ```bash
-ollama serve
 ollama pull <model-name>   # for example, any model from the Ollama library
 ```
 
 Ultron discovers installed models from your configured Ollama server. Select one in **Settings → AI engine**; existing conversations keep the model they were created with.
 
+For both the web UI and the terminal agent, we recommend trying the Ollama model `openbmb/minicpm5-2b`.
+
 The interface runs even if Ollama is offline; chat replies show a clear connection error instead of pretending to work.
 
 ## Quick Start
+
+### Install (Linux & macOS)
+
+Run this command to clone ultron into `~/ultron` and add the `ultron` and `ultron-agent` commands to your Bash, Zsh, or Fish configuration:
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/excellogalihs/ultron/main/install.sh | bash
+```
+
+Open a new terminal (or source the shell config shown by the installer), then run `ultron` for the web app or `ultron-agent` for the terminal agent.
 
 ### Linux & macOS
 
@@ -97,7 +108,7 @@ cd ~/Projects/my-app
 ~/ultron/run-agent.sh
 ```
 
-Use `/model MODEL_NAME` to switch models, `/models` to list installed models, `/cwd PATH` to change directories, `/tools` to list tools, `/status` for the current configuration, `/clear` to start a fresh conversation, and `/quit` to exit. Press Ctrl+C to stop the active request. Reasoning-capable models stream their reasoning in dim text before the answer. Pass arguments through the launcher, for example `./run-agent.sh --model qwen3.5:2b`.
+Use `/model MODEL_NAME` to switch models, `/models` to list installed models, `/cwd PATH` to change directories, `/tools` to list tools, `/status` for the current configuration, `/clear` to start a fresh conversation, and `/quit` to exit. Press Ctrl+C to stop the active request. Reasoning-capable models stream their reasoning in dim text before the answer. Pass an installed model name through the launcher with `./run-agent.sh --model MODEL_NAME`.
 
 For development with auto-reload:
 

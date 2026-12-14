@@ -43,3 +43,5 @@
 .keep-preview>b i:nth-child(2){background:#aa9cff;border-color:#aa9cff}
 @media(max-width:900px){.feature-grid{grid-template-columns:repeat(2,minmax(0,1fr))}}
 @media(max-width:620px){.feature-grid{grid-template-columns:1fr}}
+.install-command{position:relative;z-index:1;display:flex;flex-direction:column;align-items:center;gap:9px;width:min(100%,650px);margin:24px auto 0;padding:13px 16px;border:1px solid var(--line-strong);background:rgba(7,7,11,.78);text-align:left}.install-command span{align-self:flex-start;color:var(--muted);font:8px var(--font);letter-spacing:.12em}.install-command code{max-width:100%;overflow-x:auto;color:var(--bright);font:clamp(9px,1.6vw,11px) var(--font);white-space:pre}
+@media(max-width:620px){.install-command{padding:12px 10px;align-items:flex-start}.install-command code{font-size:8px}}

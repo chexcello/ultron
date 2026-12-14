@@ -26,11 +26,8 @@ if ! .venv/bin/python -c "import flask" >/dev/null 2>&1; then
   .venv/bin/pip install --quiet -r requirements.txt
 fi
 
-if command -v ollama &>/dev/null; then
-  echo "[ultron] Ollama CLI detected."
-else
-  echo "[NOTE] Ollama CLI not found in PATH. Ensure Ollama is running at http://localhost:11434"
-fi
+source "$SCRIPT_DIR/start-ollama.sh"
+ultron_start_ollama "$PYTHON_BIN"
 
 cd "$WORKING_DIR"
 exec "$SCRIPT_DIR/.venv/bin/python" "$SCRIPT_DIR/agent.py" "$@"
