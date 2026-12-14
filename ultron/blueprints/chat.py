@@ -194,76 +194,6 @@ def _parse_month_day(value, today):
     raise ValueError("Date could not be interpreted")
 
 
-def _simple_calendar_request(text):
-    """Parse a clear single event request without depending on local model tool formatting."""
-    match = re.match(
-        r"^(?:please\s+)?(?:(?:can|could|would)\s+you\s+)?(?:please\s+)?"
-        r"(?:add|create|make|put|schedule|book)\s+(?P<details>.+?)\s*[.!?]*$",
-        (text or "").strip(),
-        re.IGNORECASE,
-    )
-    if not match or not re.search(r"\b(calendar|event|appointment|meeting)\b", text, re.IGNORECASE):
-        return None
-
-    details = re.sub(
-        r"\s+(?:to|in|on|for)\s+(?:my\s+)?(?:calendar|schedule)\b", "", match.group("details"), flags=re.IGNORECASE
-    ).strip()
-    today = date.today()
-    event_date = None
-    date_patterns = (
-        (r"\bday after tomorrow\b", lambda found: today + timedelta(days=2)),
-        (r"\btomorrow\b", lambda found: today + timedelta(days=1)),
-        (r"\btoday\b", lambda found: today),
-        (r"\b(?:next\s+)?(monday|tuesday|wednesday|thursday|friday|saturday|sunday)\b",
-         lambda found: today + timedelta(days=(
-             ("monday", "tuesday", "wednesday", "thursday", "friday", "saturday", "sunday").index(found.group(1).casefold())
-             - today.weekday()
-         ) % 7 or (7 if found.group(0).casefold().startswith("next") else 0))),
-        (r"\b(\d{4}-\d{2}-\d{2})\b", lambda found: date.fromisoformat(found.group(1))),
-        (r"\b(\d{1,2}\s+(?:Jan(?:uary)?|Feb(?:ruary)?|Mar(?:ch)?|Apr(?:il)?|May|Jun(?:e)?|Jul(?:y)?|Aug(?:ust)?|Sep(?:tember)?|Oct(?:ober)?|Nov(?:ember)?|Dec(?:ember)?)\s+\d{4})\b",
-         lambda found: datetime.strptime(found.group(1), "%d %B %Y").date()
-         if len(found.group(1).split()[1]) > 3 else datetime.strptime(found.group(1), "%d %b %Y").date()),
-        (r"\b((?:Jan(?:uary)?|Feb(?:ruary)?|Mar(?:ch)?|Apr(?:il)?|May|Jun(?:e)?|Jul(?:y)?|Aug(?:ust)?|Sep(?:tember)?|Oct(?:ober)?|Nov(?:ember)?|Dec(?:ember)?)\s+\d{1,2}(?:,?\s+\d{4})?)\b",
-         lambda found: _parse_month_day(found.group(1), today)),
-    )
-    for pattern, resolve in date_patterns:
-        found = re.search(pattern, details, re.IGNORECASE)
-        if not found:
-            continue
-        try:
-            event_date = resolve(found).isoformat()
-        except ValueError:
-            return None
-        details = details[:found.start()] + " " + details[found.end():]
-        break
-    if not event_date:
-        return None
-
-    time_match = re.search(
-        r"\b(?:at\s+)?(?:(\d{1,2})(?::([0-5]\d))?\s*(am|pm)|([01]?\d|2[0-3]):([0-5]\d))\b",
-        details,
-        re.IGNORECASE,
-    )
-    start_time = "09:00"
-    if time_match:
-        if time_match.group(3):
-            hour = int(time_match.group(1)) % 12
-            if time_match.group(3).casefold() == "pm":
-                hour += 12
-            minute = int(time_match.group(2) or 0)
-        else:
-            hour, minute = int(time_match.group(4)), int(time_match.group(5))
-        start_time = f"{hour:02d}:{minute:02d}"
-        details = details[:time_match.start()] + " " + details[time_match.end():]
-
-    title = re.sub(r"\b(?:for|on|at|by)\s*$", "", details, flags=re.IGNORECASE)
-    title = re.sub(r"\s+", " ", title).strip(" ,:;.-'\"“”")
-    title = re.sub(r"^(?:a|an|the)\s+", "", title, flags=re.IGNORECASE)
-    if not title:
-        return None
-    return {"title": title[0].upper() + title[1:], "date": event_date, "start_time": start_time}
-
-
 def _format_web_search_result(query, result):
     """Render search results directly so a local model cannot block the search."""
     if result.get("error"):
@@ -789,7 +719,9 @@ def _system_prompt(query):
         "If a requested calendar change is ambiguous, ask which event they mean. Never delete an event unless deletion was explicitly requested. "
         "Use the returned numeric id before editing or deleting. "
         "Understand calendar requests written in ordinary language, including relative dates such as 'tomorrow' or 'next Friday'. "
-        "Resolve any date wording into an internal date value using the user's local clock. "
+        "Resolve date wording into YYYY-MM-DD using the user's local clock, and convert 12-hour times such as '3 pm' to 24-hour HH:MM. "
+        "For a new event, use the user's wording for its title and preserve any supplied details in description; choose a category only when it is clear. "
+        "Never invent a date or start time. If either is missing or unclear, ask one concise question before creating the event. "
         "If a requested date is genuinely unclear, ask what day they mean in plain language. "
         "Call one tool at a time using exactly this JSON format: "
         '{"ultron_tool":"tool_name","arguments":{...}}. After the result, give a concise confirmation or answer.'
@@ -1046,41 +978,7 @@ def api_stream_reply(conversation_id):
 
     def generate():
         yield _sse("meta", {"conversation_id": conversation_id, "model": model, "title": title})
-        direct_event = (
-            None if active_document_id else _simple_calendar_request(latest_user_message)
-        )
-        direct_task = None if active_document_id or direct_event else _simple_task_request(latest_user_message)
-        if direct_event:
-            yield _sse("status", {"message": _tool_status("create_calendar_event")})
-            try:
-                result = workspace_tools.execute_tool(
-                    database_path,
-                    "create_calendar_event",
-                    direct_event,
-                    current_app.config.get("ULTRON_WORKSPACE_ROOT"),
-                )
-                saved_event = result["event"]
-                if settings.get("automatic_learning", "1") == "1":
-                    learning_db = sqlite3.connect(database_path, timeout=15)
-                    try:
-                        learning_db.row_factory = sqlite3.Row
-                        record_success(learning_db, latest_user_message, saved_event["title"], "calendar management", ["Create calendar event with validated local workspace tool"], ["create_calendar_event"], f"Event {saved_event['id']} was created successfully.", {"start_at": saved_event.get("start_at")})
-                        learning_db.commit()
-                    finally:
-                        learning_db.close()
-                reply = f"Added “{saved_event['title']}” to your calendar for {saved_event['start_at'][:16]}."
-            except workspace_tools.ToolError as error:
-                reply = f"I couldn't add that calendar event: {error}"
-            yield _sse("token", {"token": reply})
-            finished_at = now_str()
-            message_id = _persist_reply(database_path, conversation_id, reply, finished_at, requested_document_id)
-            yield _sse(
-                "done",
-                {"id": message_id, "content": reply, "created_at": finished_at, "title": title,
-                 "document_id": requested_document_id, "file_type": attachment_meta["file_type"] if attachment_meta else ""},
-            )
-            return
-
+        direct_task = None if active_document_id else _simple_task_request(latest_user_message)
         if direct_task:
             yield _sse("status", {"message": _tool_status("create_task")})
             try:
