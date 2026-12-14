@@ -880,6 +880,25 @@ body[data-page="chat"] .main {
   color: var(--text-faint);
 }
 
+.deep-research-toggle {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: fit-content;
+  margin-top: 9px;
+  color: var(--text-muted);
+  font-size: 11px;
+  cursor: pointer;
+}
+
+.deep-research-toggle input { accent-color: var(--accent-bright); }
+.deep-research-toggle__hint { color: var(--text-faint); }
+
+@media (max-width: 600px) {
+  .deep-research-toggle { flex-wrap: wrap; }
+  .deep-research-toggle__hint { flex-basis: 100%; margin-left: 24px; }
+}
+
 .chat-rail-scrim {
   position: fixed;
   inset: var(--topbar-height) 0 0 0;

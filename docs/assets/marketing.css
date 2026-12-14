@@ -43,5 +43,14 @@
 .keep-preview>b i:nth-child(2){background:#aa9cff;border-color:#aa9cff}
 @media(max-width:900px){.feature-grid{grid-template-columns:repeat(2,minmax(0,1fr))}}
 @media(max-width:620px){.feature-grid{grid-template-columns:1fr}}
+.research-art{background:radial-gradient(ellipse at 50% 100%,#8c7cf12b,transparent 68%),linear-gradient(145deg,#11111a,#09090f)}
+.research-sheet{position:relative;z-index:1;display:flex;flex-direction:column;gap:12px;width:min(78%,290px);padding:16px;border:1px solid #514a70;background:linear-gradient(145deg,#12111d,#0a0a11);box-shadow:0 12px 38px #0008;color:#e9e5ff;transform:rotate(-2deg)}
+.research-sheet small{color:#9690b5;font-size:6px;letter-spacing:.12em}
+.research-sheet strong{font-size:11px;line-height:1.6;font-weight:500}
+.research-sheet>span{display:flex;flex-direction:column;gap:5px}
+.research-sheet>span i{display:block;width:100%;height:3px;background:#39344f}
+.research-sheet>span i:nth-child(2){width:82%}.research-sheet>span i:nth-child(3){width:65%}
+.research-sheet>b{display:flex;justify-content:space-between;padding-top:8px;border-top:1px solid #302e40;color:#bcb5e5;font-size:7px;font-weight:400}
+.research-sheet>b em{color:#aa9cff;font-size:6px;font-style:normal}
 .install-command{position:relative;z-index:1;display:flex;flex-direction:column;align-items:stretch;gap:9px;width:min(100%,650px);margin:24px auto 0;padding:13px 16px;border:1px solid var(--line-strong);background:rgba(7,7,11,.78);text-align:left}.install-command__header{display:flex;align-items:center;justify-content:space-between;gap:12px}.install-command__header>span{color:var(--muted);font:8px var(--font);letter-spacing:.12em}.install-command code{display:block;color:var(--bright);font:clamp(9px,1.4vw,11px) var(--font);white-space:nowrap}.install-command__copy{flex:none;padding:7px 10px;border:1px solid var(--line-strong);border-radius:3px;background:var(--panel-2);color:var(--text);font:8px var(--font);cursor:pointer}.install-command__copy:hover{border-color:var(--accent);color:var(--bright)}.install-command__feedback{min-height:10px;color:var(--muted);font-size:8px}
 @media(max-width:620px){.install-command{padding:12px 10px}.install-command code{font-size:clamp(5.5px,calc(1.55vw + .5px),9px)}}

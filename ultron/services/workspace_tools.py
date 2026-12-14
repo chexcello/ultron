@@ -4,6 +4,7 @@ import json
 import os
 import re
 import sqlite3
+import subprocess
 from datetime import datetime, timedelta
 from pathlib import Path
 
@@ -17,7 +18,15 @@ MAX_TOOL_RESULT_LENGTH = 12000
 MAX_WORKSPACE_FILES_SCANNED = 120
 MAX_WORKSPACE_FILE_BYTES = 256 * 1024
 WORKSPACE_TEXT_EXTENSIONS = frozenset(
-    {".txt", ".md", ".py", ".html", ".css", ".js", ".json", ".sql", ".toml", ".yaml", ".yml", ".csv"}
+    {
+        ".txt", ".md", ".mdx", ".rst", ".py", ".pyi", ".ipynb", ".html", ".htm", ".css",
+        ".scss", ".sass", ".less", ".js", ".jsx", ".mjs", ".cjs", ".ts", ".tsx", ".vue",
+        ".svelte", ".json", ".jsonc", ".json5", ".sql", ".toml", ".yaml", ".yml", ".csv",
+        ".xml", ".xsl", ".xslt", ".svg", ".sh", ".bash", ".zsh", ".fish", ".bat", ".cmd",
+        ".ps1", ".ini", ".cfg", ".conf", ".properties", ".env.example", ".go", ".rs", ".java",
+        ".kt", ".kts", ".c", ".h", ".cc", ".cpp", ".hpp", ".cs", ".php", ".rb", ".swift",
+        ".dart", ".gradle", ".mk", ".make", ".graphql", ".gql", ".proto", ".tex", ".lock",
+    }
 )
 WORKSPACE_IGNORED_DIRECTORIES = frozenset(
     {".git", ".venv", "node_modules", "__pycache__", "instance", "build", "dist"}
@@ -610,6 +619,255 @@ def _create_local_file(db, arguments, workspace_root):
         "bytes_written": len(content.encode("utf-8")),
     }
 
+
+def _project_path(raw_path, workspace_root):
+    root = Path(workspace_root or DEFAULT_WORKSPACE_ROOT).resolve()
+    raw_path = _text(raw_path or ".", "Path", 1000, required=True)
+    relative_input = Path(raw_path)
+    if relative_input.is_absolute() or ".." in relative_input.parts:
+        raise ToolError("Use a workspace-relative path inside the configured project workspace.")
+    unresolved = root / relative_input
+    cursor = root
+    for part in relative_input.parts:
+        if part in ("", "."):
+            continue
+        cursor = cursor / part
+        if cursor.is_symlink():
+            raise ToolError("Access denied: project tools do not follow symbolic links.")
+    target = unresolved.resolve()
+    try:
+        relative = target.relative_to(root)
+    except ValueError as error:
+        raise ToolError("Access denied: path is outside the configured project workspace.") from error
+    for part in relative.parts:
+        if part.startswith(".") or part in WORKSPACE_IGNORED_DIRECTORIES:
+            raise ToolError(f"Access denied: path segment '{part}' is protected.")
+    return target, root
+
+
+def _list_directory(db, arguments, workspace_root):
+    args = _arguments(arguments, {"path"})
+    target, root = _project_path(args.get("path", "."), workspace_root)
+    if not target.is_dir():
+        raise ToolError("Directory not found.")
+    entries = []
+    try:
+        for item in sorted(target.iterdir(), key=lambda path: (not path.is_dir(), path.name.casefold())):
+            if item.is_symlink() or item.name.startswith(".") or item.name in WORKSPACE_IGNORED_DIRECTORIES:
+                continue
+            kind = "dir" if item.is_dir() else "file"
+            entries.append({"name": item.name, "type": kind})
+            if len(entries) >= 200:
+                break
+    except OSError as error:
+        raise ToolError(f"Could not list directory: {error}") from error
+    return {"path": target.relative_to(root).as_posix() or ".", "entries": entries}
+
+
+def _find_files(db, arguments, workspace_root):
+    args = _arguments(arguments, {"path", "pattern"})
+    root, workspace = _project_path(args.get("path", "."), workspace_root)
+    if not root.is_dir():
+        raise ToolError("Directory not found.")
+    pattern = _text(args.get("pattern") or "**/*", "Pattern", 200)
+    files = []
+    scanned = 0
+    for directory, child_dirs, file_names in os.walk(root, topdown=True, followlinks=False):
+        current = Path(directory)
+        child_dirs[:] = [
+            name for name in child_dirs
+            if not name.startswith(".") and name not in WORKSPACE_IGNORED_DIRECTORIES
+            and not (current / name).is_symlink()
+        ]
+        for filename in file_names:
+            if filename.startswith("."):
+                continue
+            scanned += 1
+            relative = (current / filename).relative_to(workspace)
+            if relative.match(pattern) or relative.name == pattern:
+                files.append(relative.as_posix())
+                if len(files) >= 200:
+                    return {"path": root.relative_to(workspace).as_posix() or ".", "files": files, "truncated": True}
+            if scanned >= 10000:
+                return {"path": root.relative_to(workspace).as_posix() or ".", "files": files, "truncated": True}
+    return {"path": root.relative_to(workspace).as_posix() or ".", "files": files, "truncated": False}
+
+
+def _search_project_files(db, arguments, workspace_root):
+    args = _arguments(arguments, {"query", "path"}, {"query"})
+    query = _text(args["query"], "Query", 200, required=True).casefold()
+    if len(query) < 2:
+        raise ToolError("Search query must contain at least two characters.")
+    root, workspace = _project_path(args.get("path", "."), workspace_root)
+    if not root.is_dir():
+        raise ToolError("Directory not found.")
+    matches = []
+    scanned = 0
+    for directory, child_dirs, file_names in os.walk(root, topdown=True, followlinks=False):
+        current = Path(directory)
+        child_dirs[:] = [
+            name for name in child_dirs
+            if not name.startswith(".") and name not in WORKSPACE_IGNORED_DIRECTORIES
+            and not (current / name).is_symlink()
+        ]
+        for filename in file_names:
+            path = current / filename
+            if filename.startswith(".") or path.suffix.lower() not in WORKSPACE_TEXT_EXTENSIONS or path.is_symlink():
+                continue
+            scanned += 1
+            if scanned > MAX_WORKSPACE_FILES_SCANNED:
+                return {"matches": matches, "truncated": True}
+            try:
+                if path.stat().st_size > MAX_WORKSPACE_FILE_BYTES:
+                    continue
+                for number, line in enumerate(path.read_text(encoding="utf-8", errors="replace").splitlines(), 1):
+                    if query in line.casefold():
+                        matches.append({
+                            "path": path.resolve().relative_to(workspace).as_posix(),
+                            "line": number,
+                            "text": line[:500],
+                        })
+                        if len(matches) >= 100:
+                            return {"matches": matches, "truncated": True}
+            except OSError:
+                continue
+    return {"matches": matches, "truncated": False}
+
+
+def _read_project_file(db, arguments, workspace_root):
+    args = _arguments(arguments, {"path", "start_line", "end_line"}, {"path"})
+    target, root = _project_path(args["path"], workspace_root)
+    if not target.is_file() or target.suffix.lower() not in WORKSPACE_TEXT_EXTENSIONS:
+        raise ToolError("File not found or unsupported file type.")
+    if target.stat().st_size > MAX_WORKSPACE_FILE_BYTES:
+        raise ToolError("File exceeds maximum allowed size (256 KB).")
+    try:
+        content = target.read_text(encoding="utf-8", errors="replace")
+    except OSError as error:
+        raise ToolError(f"Could not read file: {error}") from error
+    if args.get("start_line") is not None or args.get("end_line") is not None:
+        lines = content.splitlines()
+        try:
+            start = max(1, int(args.get("start_line", 1)))
+            end = max(start, int(args.get("end_line", start + 199)))
+        except (TypeError, ValueError) as error:
+            raise ToolError("Line numbers must be integers.") from error
+        content = "\n".join(f"{n}: {line}" for n, line in enumerate(lines[start - 1:end], start))
+    return {"path": target.relative_to(root).as_posix(), "content": content[:100_000]}
+
+
+def _write_project_file(db, arguments, workspace_root):
+    args = _arguments(arguments, {"path", "content"}, {"path", "content"})
+    path_str = _text(args["path"], "Path", 500, required=True)
+    content = _content(args["content"], 200_000)
+    target, root = _project_path(path_str, workspace_root)
+    if target.suffix.lower() not in WORKSPACE_TEXT_EXTENSIONS:
+        raise ToolError(f"Unsupported file extension '{target.suffix}'.")
+    try:
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_text(content, encoding="utf-8")
+    except OSError as error:
+        raise ToolError(f"Could not write file: {error}") from error
+    return {"path": target.relative_to(root).as_posix(), "bytes_written": len(content.encode("utf-8"))}
+
+
+def _edit_project_file(db, arguments, workspace_root):
+    args = _arguments(arguments, {"path", "old_text", "new_text", "replace_all"}, {"path", "old_text", "new_text"})
+    target, root = _project_path(_text(args["path"], "Path", 500, required=True), workspace_root)
+    if not target.is_file() or target.suffix.lower() not in WORKSPACE_TEXT_EXTENSIONS:
+        raise ToolError("File not found or unsupported file type.")
+    if target.stat().st_size > MAX_WORKSPACE_FILE_BYTES:
+        raise ToolError("File exceeds maximum allowed size (256 KB).")
+    old_text = _content(args["old_text"], 200_000)
+    if not old_text:
+        raise ToolError("Old text cannot be empty.")
+    new_text = _content(args["new_text"], 200_000)
+    try:
+        content = target.read_text(encoding="utf-8", errors="replace")
+    except OSError as error:
+        raise ToolError(f"Could not read file: {error}") from error
+    count = content.count(old_text)
+    if not count:
+        raise ToolError("The exact old text was not found; the file was not changed.")
+    if count > 1 and args.get("replace_all") is not True:
+        raise ToolError(f"The text occurs {count} times; provide a more specific snippet or request replace_all.")
+    updated = content.replace(old_text, new_text) if args.get("replace_all") else content.replace(old_text, new_text, 1)
+    try:
+        target.write_text(updated, encoding="utf-8")
+    except OSError as error:
+        raise ToolError(f"Could not edit file: {error}") from error
+    return {"path": target.relative_to(root).as_posix(), "replacements": count if args.get("replace_all") else 1}
+
+
+def _run_project_command(db, arguments, workspace_root):
+    args = _arguments(arguments, {"command", "cwd"}, {"command"})
+    command = _text(args["command"], "Command", 10_000, required=True)
+    cwd, _ = _project_path(args.get("cwd", "."), workspace_root)
+    if not cwd.is_dir():
+        raise ToolError("Command working directory does not exist.")
+    try:
+        result = subprocess.run(command, shell=True, cwd=cwd, text=True, capture_output=True, timeout=300)
+        output = result.stdout or result.stderr
+        return {"exit_code": result.returncode, "output": output[:30_000]}
+    except subprocess.TimeoutExpired as error:
+        output = error.stdout or error.stderr or ""
+        if isinstance(output, bytes):
+            output = output.decode("utf-8", "replace")
+        return {"error": "Command timed out after 300 seconds.", "output": output[-30_000:]}
+    except OSError as error:
+        raise ToolError(f"Could not run command: {error}") from error
+
+
+def _run_project_git(db, name, arguments, workspace_root):
+    allowed = {
+        "git_status": {"path"}, "git_diff": {"path", "staged"}, "git_log": {"path", "limit"},
+        "git_show": {"path", "ref"}, "git_branch": {"path", "action", "name"},
+        "git_stage": {"path", "paths"}, "git_commit": {"path", "message"},
+    }
+    required = {"git_branch": {"action"}, "git_stage": {"paths"}, "git_commit": {"message"}}
+    args = _arguments(arguments, allowed[name], required.get(name, ()))
+    cwd, _ = _project_path(args.get("path", "."), workspace_root)
+    commands = {
+        "git_status": ["git", "status", "--short", "--branch", "--untracked-files=all"],
+        "git_diff": ["git", "diff", "--no-ext-diff"] + (["--cached"] if args.get("staged") is True else []),
+    }
+    if name == "git_log":
+        try:
+            limit = max(1, min(int(args.get("limit", 10)), 30))
+        except (TypeError, ValueError):
+            limit = 10
+        commands[name] = ["git", "log", f"-{limit}", "--oneline", "--decorate"]
+    elif name == "git_show":
+        ref = _text(args.get("ref") or "HEAD", "Git ref", 200, required=True)
+        if ref.startswith("-"):
+            raise ToolError("Git refs must not start with a hyphen.")
+        commands[name] = ["git", "show", "--no-ext-diff", "--format=fuller", "--stat", "--patch", ref]
+    elif name == "git_branch":
+        action = args["action"]
+        if action == "list":
+            commands[name] = ["git", "branch", "--all", "--no-color"]
+        elif action in {"create", "switch"}:
+            branch = _text(args.get("name"), "Branch name", 200, required=True)
+            if branch.startswith("-"):
+                raise ToolError("Branch names must not start with a hyphen.")
+            commands[name] = ["git", "switch", "-c", branch] if action == "create" else ["git", "switch", branch]
+        else:
+            raise ToolError("Branch action must be list, create, or switch.")
+    elif name == "git_stage":
+        paths = args["paths"]
+        if not isinstance(paths, list) or not paths or any(not isinstance(item, str) or not item for item in paths):
+            raise ToolError("Provide one or more valid paths to stage.")
+        commands[name] = ["git", "add", "--", *paths]
+    elif name == "git_commit":
+        message = _text(args["message"], "Commit message", 500, required=True)
+        commands[name] = ["git", "commit", "-m", message]
+    try:
+        result = subprocess.run(commands[name], cwd=cwd, text=True, capture_output=True, timeout=30)
+    except (OSError, subprocess.TimeoutExpired) as error:
+        raise ToolError(f"Git command could not complete: {error}") from error
+    output = result.stdout or result.stderr or ("Done." if result.returncode == 0 else "Git command failed.")
+    return {"exit_code": result.returncode, "output": output[:30_000]}
+
 _TOOL_HANDLERS = {
     "create_task": _create_task,
     "read_tasks": _read_tasks,
@@ -617,6 +875,20 @@ _TOOL_HANDLERS = {
     "fetch_webpage": _fetch_webpage,
     "read_local_file": _read_local_file,
     "create_local_file": _create_local_file,
+    "list_directory": _list_directory,
+    "find_files": _find_files,
+    "search_files": _search_project_files,
+    "read_file": _read_project_file,
+    "write_file": _write_project_file,
+    "edit_file": _edit_project_file,
+    "run_command": _run_project_command,
+    "git_status": lambda db, args, root: _run_project_git(db, "git_status", args, root),
+    "git_diff": lambda db, args, root: _run_project_git(db, "git_diff", args, root),
+    "git_log": lambda db, args, root: _run_project_git(db, "git_log", args, root),
+    "git_show": lambda db, args, root: _run_project_git(db, "git_show", args, root),
+    "git_branch": lambda db, args, root: _run_project_git(db, "git_branch", args, root),
+    "git_stage": lambda db, args, root: _run_project_git(db, "git_stage", args, root),
+    "git_commit": lambda db, args, root: _run_project_git(db, "git_commit", args, root),
     "search_workspace": _search_workspace,
     "read_document": _read_document,
     "create_document": _create_document,
@@ -824,7 +1096,12 @@ def execute_tool(database_path, name, arguments, workspace_root=None):
     connection.row_factory = sqlite3.Row
     connection.execute("PRAGMA foreign_keys = ON")
     try:
-        if name in ("search_workspace", "read_local_file", "create_local_file"):
+        project_tools = {
+            "search_workspace", "read_local_file", "create_local_file", "list_directory", "find_files",
+            "search_files", "read_file", "write_file", "edit_file", "run_command", "git_status",
+            "git_diff", "git_log", "git_show", "git_branch", "git_stage", "git_commit",
+        }
+        if name in project_tools:
             result = handler(connection, arguments, workspace_root)
         else:
             result = handler(connection, arguments)

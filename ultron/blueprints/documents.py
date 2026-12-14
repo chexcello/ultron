@@ -82,6 +82,15 @@ def _serialize(row):
 
 @bp.get("/documents")
 def index():
+    return _render_documents_page(editor_mode=False)
+
+
+@bp.get("/document-editor")
+def editor():
+    return _render_documents_page(editor_mode=True)
+
+
+def _render_documents_page(editor_mode):
     db = get_db()
     folders = db.execute(
         "SELECT f.*, COUNT(d.id) AS document_count FROM document_folders f "
@@ -102,18 +111,19 @@ def index():
         ).fetchone()
         if not exists:
             selected_id = None
-        else:
+        elif not editor_mode:
             return redirect(url_for("chat.index", doc=selected_id))
 
     return render_template(
         "documents.html",
-        page="documents",
-        page_title="Documents",
+        page="document-editor" if editor_mode else "documents",
+        page_title="Document Editor" if editor_mode else "Documents",
         documents=documents,
         folders=folders,
         selected_folder=selected_folder,
         selected_id=selected_id,
         new_document=new_document,
+        editor_mode=editor_mode,
     )
 
 

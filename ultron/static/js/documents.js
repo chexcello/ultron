@@ -3,6 +3,8 @@
 (() => {
   const app = document.getElementById("documents-app");
   if (!app) return;
+  const basePath = app.dataset.basePath || "/documents";
+  const pageUrl = (query = "") => `${basePath}${query ? `?${query}` : ""}`;
 
   const form = document.getElementById("editor-form");
   const empty = document.getElementById("editor-empty");
@@ -81,7 +83,7 @@
     documents.forEach((doc) => {
       const item = document.createElement("a");
       item.className = `doc-item${doc.id === currentId ? " is-active" : ""}`;
-      item.href = `/documents?doc=${doc.id}`;
+      item.href = pageUrl(`doc=${doc.id}`);
       item.dataset.docId = doc.id;
       item.setAttribute("role", "listitem");
       const title = document.createElement("span");
@@ -188,7 +190,7 @@
         currentId = savedDoc.id;
         titleInput.value = savedDoc.title;
         folderInput.value = savedDoc.folder_id || "";
-        history.replaceState(null, "", `/documents?doc=${currentId}`);
+        history.replaceState(null, "", pageUrl(`doc=${currentId}`));
         assistant.hidden = false;
         deleteButton.hidden = false;
         if (exportButton) {
@@ -236,10 +238,11 @@
     setStatus("Saved locally");
     updateCount();
     updated.textContent = `Updated ${formatDateTime(doc.updated_at)}`;
-    history.replaceState(null, "", `/documents?doc=${doc.id}`);
+    const previewRequested = new URLSearchParams(window.location.search).get("preview") === "1";
+    history.replaceState(null, "", pageUrl(`doc=${doc.id}${previewRequested ? "&preview=1" : ""}`));
     updateActive();
     setSuggestion(null);
-    setMode("edit");
+    setMode(previewRequested ? "preview" : "edit");
     aiStatus.textContent = "";
   };
 
@@ -263,7 +266,7 @@
     setSuggestion(null);
     setMode("edit");
     updateActive();
-    history.replaceState(null, "", "/documents?new=1");
+    history.replaceState(null, "", pageUrl("new=1"));
     titleInput.focus();
   };
 
@@ -296,7 +299,7 @@
   folderFilter.addEventListener("change", () => {
     const query = new URLSearchParams();
     if (folderFilter.value && folderFilter.value !== "none") query.set("folder", folderFilter.value);
-    history.replaceState(null, "", `/documents${query.size ? `?${query}` : ""}`);
+    history.replaceState(null, "", pageUrl(query.toString()));
     refreshList();
   });
 
@@ -338,7 +341,7 @@
       form.hidden = true;
       assistant.hidden = true;
       empty.hidden = false;
-      history.replaceState(null, "", "/documents");
+      history.replaceState(null, "", pageUrl());
       await refreshList();
     } catch (error) {
       Ultron.toast(error.message, "error");
@@ -565,7 +568,7 @@
         const result = await Ultron.api("/api/documents/import", { method: "POST", body });
 
         if (result && result.document) {
-          window.location.href = `/documents?doc=${result.document.id}`;
+          window.location.href = pageUrl(`doc=${result.document.id}`);
         }
       } catch (err) {
         Ultron.toast("Failed to import document: " + (err.message || err), "error");

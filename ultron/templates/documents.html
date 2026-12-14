@@ -1,13 +1,14 @@
 {% extends "base.html" %}
 {% from "components/icons.html" import icon %}
 {% from "components/ui.html" import empty_state %}
+{% set documents_endpoint = 'documents.editor' if editor_mode else 'documents.index' %}
 
 {% block content %}
 <div class="page-head">
   <div>
-    <span class="label label--muted">WORKSPACE / DOCUMENTS</span>
-    <h1 class="page-head__title">Documents<span class="accent">.</span></h1>
-    <p class="page-head__desc">Edit local notes and import Word, Markdown, or text files. Word layout is simplified to editable text.</p>
+    <span class="label label--muted">WORKSPACE / {{ 'DOCUMENT EDITOR' if editor_mode else 'DOCUMENTS' }}</span>
+    <h1 class="page-head__title">{{ 'Document Editor' if editor_mode else 'Documents' }}<span class="accent">.</span></h1>
+    <p class="page-head__desc">Edit local documents, import Word, Markdown, or text files, and preview or export your work. Word layout is simplified to editable text.</p>
   </div>
   <div class="page-head__actions">
     <span class="count-badge">{{ documents|length }} {{ 'DOCUMENT' if documents|length == 1 else 'DOCUMENTS' }}</span>
@@ -15,7 +16,7 @@
   </div>
 </div>
 
-<div class="doc-layout" id="documents-app" data-selected="{{ selected_id or '' }}" data-new="{{ '1' if new_document else '0' }}" data-folder="{{ selected_folder if selected_folder else '' }}">
+<div class="doc-layout" id="documents-app" data-base-path="{{ url_for(documents_endpoint) }}" data-selected="{{ selected_id or '' }}" data-new="{{ '1' if new_document else '0' }}" data-folder="{{ selected_folder if selected_folder else '' }}">
   <aside class="panel doc-sidebar">
     <div class="doc-sidebar__top">
       <div class="input-wrap input-wrap--search">
@@ -39,7 +40,7 @@
     </div>
     <div class="doc-list" id="doc-list" role="list">
       {% for doc in documents %}
-      <a class="doc-item{% if selected_id == doc.id %} is-active{% endif %}" href="{{ url_for('documents.index') }}?doc={{ doc.id }}" data-doc-id="{{ doc.id }}" role="listitem">
+      <a class="doc-item{% if selected_id == doc.id %} is-active{% endif %}" href="{{ url_for(documents_endpoint) }}?doc={{ doc.id }}" data-doc-id="{{ doc.id }}" role="listitem">
         <span class="doc-item__title">{{ doc.title }}</span>
         <span class="doc-item__meta">{{ doc.updated_at|humanize }} · {{ (doc.file_type[1:] if doc.file_type else doc.format)|upper }}</span>
       </a>
@@ -153,5 +154,5 @@
 
 {% block scripts %}
 <script src="{{ url_for('static', filename='js/markdown.js', v=2) }}" defer></script>
-<script src="{{ url_for('static', filename='js/documents.js') }}" defer></script>
+<script src="{{ url_for('static', filename='js/documents.js', v=2) }}" defer></script>
 {% endblock %}

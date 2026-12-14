@@ -9,6 +9,7 @@
   const emptyEl = document.getElementById("chat-empty");
   const form = document.getElementById("chat-form");
   const input = document.getElementById("chat-input");
+  const deepResearchToggle = document.getElementById("deep-research-toggle");
   const attachButton = document.getElementById("chat-attach");
   const attachmentInput = document.getElementById("chat-attachment-file");
   const attachmentChip = document.getElementById("chat-attachment");
@@ -497,7 +498,7 @@
           "Content-Type": "application/json",
           Accept: "text/event-stream",
         },
-        body: JSON.stringify({ ...(content ? { content } : {}), document_id: documentId, document_selection: documentSelection, email_draft: pendingEmailDraft ? (workspace?.getEmailDraft() || "") : "", workspace_only: pendingDocumentEdit }),
+        body: JSON.stringify({ ...(content ? { content } : {}), document_id: documentId, document_selection: documentSelection, email_draft: pendingEmailDraft ? (workspace?.getEmailDraft() || "") : "", workspace_only: pendingDocumentEdit, deep_research: deepResearchToggle?.checked === true }),
       });
 
       if (!response.ok) {
@@ -620,6 +621,7 @@
         const query = new URLSearchParams({ autosend: "1" });
         if (documentId) query.set("doc", documentId);
         if (incomingEmail) query.set("email", "1");
+        if (deepResearchToggle?.checked) query.set("research", "1");
         window.location.href = `/chat/${created.id}?${query}`;
       } catch (error) {
         sendBtn.disabled = false;
@@ -841,6 +843,7 @@
   });
 
   const params = new URLSearchParams(window.location.search);
+  if (deepResearchToggle) deepResearchToggle.checked = params.get("research") === "1";
   if (params.get("autosend") === "1" && conversationId) {
     const documentParam = params.get("doc");
     history.replaceState(null, "", `${window.location.pathname}${documentParam ? `?doc=${documentParam}` : ""}`);

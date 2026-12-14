@@ -59,6 +59,7 @@ def nav_items():
     candidates = (
         ("Home", "home.index", "home", "home"),
         ("Chat", "chat.index", "chat", "chat"),
+        ("Document Editor", "documents.editor", "document-editor", "doc"),
         ("Search", "search.index", "search", "search"),
         ("Notes", "notes.index", "notes", "notes"),
         ("Calendar", "calendar.index", "calendar", "calendar"),
@@ -73,7 +74,7 @@ def nav_items():
                 "label": label,
                 "href": url_for(endpoint),
                 "icon": icon_name,
-                "active": request.blueprint == blueprint,
+                "active": request.endpoint == endpoint if blueprint == "document-editor" else request.blueprint == blueprint,
             }
         )
     return items

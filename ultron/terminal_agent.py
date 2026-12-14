@@ -14,6 +14,8 @@ import time
 from urllib import request as urlrequest
 from urllib.error import HTTPError, URLError
 
+from .services import web_search
+
 
 SYSTEM_PROMPT = """You are Ultron, a capable terminal coding agent running on the user's own computer.
 Use the provided tools to inspect, edit, and run code. Work carefully, explain what you are doing,
@@ -31,7 +33,11 @@ def _system_prompt():
         f"{SYSTEM_PROMPT}\n\n"
         f"The user's current working directory is {Path.cwd()}. Treat it as the project root. "
         "When a request depends on project files or code, inspect this directory with "
-        "list_directory and read or search the relevant files before answering. "
+        "list_directory, find_files, and read or search the relevant files before answering. "
+        "Before editing a Git repository, inspect git_status and preserve pre-existing changes. "
+        "Use web_search for current facts when the user asks for research, and fetch_webpage "
+        "to read a specific page. Do not stage, commit, or switch branches unless asked. "
+        "Before committing, inspect the staged diff and avoid including unrelated changes. "
         "Relative paths passed to tools are resolved from this directory."
     )
 
@@ -40,14 +46,47 @@ TOOLS = [
         "name": "list_directory", "description": "List files and folders at a path (defaults to the user's current working directory). Relative paths are resolved from it.",
         "parameters": {"type": "object", "properties": {"path": {"type": "string"}}}}},
     {"type": "function", "function": {
-        "name": "read_file", "description": "Read a UTF-8 text file. Relative paths are resolved from the user's current working directory.",
-        "parameters": {"type": "object", "required": ["path"], "properties": {"path": {"type": "string"}}}}},
+        "name": "read_file", "description": "Read a UTF-8 text file, optionally limited to a line range. Relative paths are resolved from the user's current working directory.",
+        "parameters": {"type": "object", "required": ["path"], "properties": {"path": {"type": "string"}, "start_line": {"type": "integer"}, "end_line": {"type": "integer"}}}}},
     {"type": "function", "function": {
         "name": "write_file", "description": "Create or replace a UTF-8 text file. Relative paths are resolved from the user's current working directory. Creates parent directories when needed.",
         "parameters": {"type": "object", "required": ["path", "content"], "properties": {"path": {"type": "string"}, "content": {"type": "string"}}}}},
     {"type": "function", "function": {
         "name": "search_files", "description": "Search text files recursively using ripgrep when available. Defaults to the user's current working directory; relative paths are resolved from it.",
         "parameters": {"type": "object", "required": ["query"], "properties": {"query": {"type": "string"}, "path": {"type": "string"}}}}},
+    {"type": "function", "function": {
+        "name": "find_files", "description": "Find files recursively by glob pattern (for example **/*.py). Defaults to the current project directory; relative paths are resolved from it.",
+        "parameters": {"type": "object", "properties": {"pattern": {"type": "string"}, "path": {"type": "string"}}}}},
+    {"type": "function", "function": {
+        "name": "edit_file", "description": "Replace an exact text snippet in a UTF-8 file. Requires exactly one match unless replace_all is true; relative paths use the current directory.",
+        "parameters": {"type": "object", "required": ["path", "old_text", "new_text"], "properties": {"path": {"type": "string"}, "old_text": {"type": "string"}, "new_text": {"type": "string"}, "replace_all": {"type": "boolean"}}}}},
+    {"type": "function", "function": {
+        "name": "git_status", "description": "Show the Git working tree status for a repository directory (defaults to the current directory).",
+        "parameters": {"type": "object", "properties": {"path": {"type": "string"}}}}},
+    {"type": "function", "function": {
+        "name": "git_diff", "description": "Show unstaged or staged Git changes in a repository directory (defaults to the current directory).",
+        "parameters": {"type": "object", "properties": {"path": {"type": "string"}, "staged": {"type": "boolean"}}}}},
+    {"type": "function", "function": {
+        "name": "git_log", "description": "Show recent Git commits in one-line format (defaults to the current repository).",
+        "parameters": {"type": "object", "properties": {"path": {"type": "string"}, "limit": {"type": "integer"}}}}},
+    {"type": "function", "function": {
+        "name": "git_show", "description": "Inspect a commit or ref, including its summary and patch. Defaults to HEAD in the current repository.",
+        "parameters": {"type": "object", "properties": {"path": {"type": "string"}, "ref": {"type": "string"}}}}},
+    {"type": "function", "function": {
+        "name": "git_branch", "description": "List branches, or create/switch to a branch when the user explicitly asks.",
+        "parameters": {"type": "object", "required": ["action"], "properties": {"action": {"type": "string", "enum": ["list", "create", "switch"]}, "name": {"type": "string"}, "path": {"type": "string"}}}}},
+    {"type": "function", "function": {
+        "name": "git_stage", "description": "Stage the specified paths in a Git repository. Only call when the user asks to stage changes.",
+        "parameters": {"type": "object", "required": ["paths"], "properties": {"paths": {"type": "array", "items": {"type": "string"}}, "path": {"type": "string"}}}}},
+    {"type": "function", "function": {
+        "name": "git_commit", "description": "Create a Git commit with the supplied message. Only call when the user asks to commit changes.",
+        "parameters": {"type": "object", "required": ["message"], "properties": {"message": {"type": "string"}, "path": {"type": "string"}}}}},
+    {"type": "function", "function": {
+        "name": "web_search", "description": "Search the web for current information or sources when the user asks for research.",
+        "parameters": {"type": "object", "required": ["query"], "properties": {"query": {"type": "string"}, "max_results": {"type": "integer"}}}}},
+    {"type": "function", "function": {
+        "name": "fetch_webpage", "description": "Read and extract text from a specific HTTP or HTTPS webpage.",
+        "parameters": {"type": "object", "required": ["url"], "properties": {"url": {"type": "string"}}}}},
     {"type": "function", "function": {
         "name": "run_command", "description": "Run a shell command on the user's computer. Use cwd to choose its working directory.",
         "parameters": {"type": "object", "required": ["command"], "properties": {"command": {"type": "string"}, "cwd": {"type": "string"}}}}},
@@ -97,6 +136,18 @@ def _tool_label(name, args):
         return f"Writing {_resolve_path(args.get('path', ''))}"
     if name == "search_files":
         return f"Searching {_resolve_path(args.get('path', '.'))} for {args.get('query', '')!r}"
+    if name == "find_files":
+        return f"Finding {args.get('pattern', '*')} in {_resolve_path(args.get('path', '.'))}"
+    if name == "edit_file":
+        return f"Editing {_resolve_path(args.get('path', ''))}"
+    if name in {"git_status", "git_diff", "git_log"}:
+        return f"Checking {name.replace('_', ' ')} in {_resolve_path(args.get('path', '.'))}"
+    if name in {"git_show", "git_branch", "git_stage", "git_commit"}:
+        return f"Using {name.replace('_', ' ')} in {_resolve_path(args.get('path', '.'))}"
+    if name == "web_search":
+        return f"Searching the web for {args.get('query', '')!r}"
+    if name == "fetch_webpage":
+        return f"Reading webpage {args.get('url', '')}"
     if name == "run_command":
         command = " ".join(str(args.get("command", "")).split())
         if len(command) > 100:
@@ -115,6 +166,14 @@ def _tool(name, args, cancel_event=None):
     if name == "read_file":
         path = _resolve_path(args["path"])
         text = path.read_text(encoding="utf-8")
+        if args.get("start_line") is not None or args.get("end_line") is not None:
+            lines = text.splitlines()
+            start = max(1, int(args.get("start_line", 1)))
+            end = max(start, int(args.get("end_line", start + 199)))
+            text = "\n".join(
+                f"{number}: {line}"
+                for number, line in enumerate(lines[start - 1:end], start)
+            )
         return text[:100_000] + ("\n… [file truncated at 100,000 characters]" if len(text) > 100_000 else "")
     if name == "write_file":
         path = _resolve_path(args["path"])
@@ -142,6 +201,95 @@ def _tool(name, args, cancel_event=None):
                 except (OSError, UnicodeError):
                     continue
             return "\n".join(matches) or "No matches."
+    if name == "find_files":
+        root = _resolve_path(args.get("path", "."))
+        pattern = args.get("pattern") or "*"
+        excludes = {".git", ".venv", "node_modules", "__pycache__", "dist", "build"}
+        try:
+            result = subprocess.run(
+                ["rg", "--files", "--hidden", "--glob", "!.git/**", "--glob", "!.venv/**",
+                 "--glob", "!node_modules/**", "--glob", "!**/__pycache__/**", "--glob", pattern, str(root)],
+                text=True, capture_output=True, timeout=30,
+            )
+            files = result.stdout.splitlines()
+        except FileNotFoundError:
+            files = []
+            for file_path in root.rglob("*"):
+                if not file_path.is_file() or any(part in excludes for part in file_path.parts):
+                    continue
+                if file_path.match(pattern) or file_path.name == pattern:
+                    files.append(str(file_path))
+                    if len(files) >= 200:
+                        break
+        return "\n".join(files[:200]) or "No files found."
+    if name == "edit_file":
+        path = _resolve_path(args["path"])
+        content = path.read_text(encoding="utf-8")
+        old_text = args["old_text"]
+        if not old_text:
+            raise ValueError("old_text cannot be empty.")
+        matches = content.count(old_text)
+        if not matches:
+            raise ValueError("The exact old_text was not found; file was not changed.")
+        if matches > 1 and not args.get("replace_all"):
+            raise ValueError(f"old_text matched {matches} times; provide a more specific snippet or set replace_all=true.")
+        updated = content.replace(old_text, args["new_text"], -1 if args.get("replace_all") else 1)
+        path.write_text(updated, encoding="utf-8")
+        return f"Updated {path} ({matches if args.get('replace_all') else 1} replacement(s))."
+    if name in {"git_status", "git_diff", "git_log", "git_show", "git_branch", "git_stage", "git_commit"}:
+        cwd = _resolve_path(args.get("path", "."))
+        if name == "git_status":
+            command = ["git", "status", "--short", "--branch", "--untracked-files=all"]
+        elif name == "git_diff":
+            command = ["git", "diff", "--no-ext-diff"]
+            if args.get("staged"):
+                command.append("--cached")
+        elif name == "git_log":
+            try:
+                limit = max(1, min(int(args.get("limit", 10)), 30))
+            except (TypeError, ValueError):
+                limit = 10
+            command = ["git", "log", f"-{limit}", "--oneline", "--decorate"]
+        elif name == "git_show":
+            ref = args.get("ref") or "HEAD"
+            if ref.startswith("-"):
+                raise ValueError("Git refs must not start with a hyphen.")
+            command = ["git", "show", "--no-ext-diff", "--format=fuller", "--stat", "--patch", ref]
+        elif name == "git_branch":
+            action = args["action"]
+            if action not in {"list", "create", "switch"}:
+                raise ValueError("Git branch action must be list, create, or switch.")
+            if action == "list":
+                command = ["git", "branch", "--all", "--no-color"]
+            else:
+                branch_name = (args.get("name") or "").strip()
+                if not branch_name or branch_name.startswith("-"):
+                    raise ValueError("A valid branch name is required.")
+                command = ["git", "switch", "-c", branch_name] if action == "create" else ["git", "switch", branch_name]
+        elif name == "git_stage":
+            paths = args.get("paths") or []
+            if not paths:
+                raise ValueError("Provide at least one path to stage.")
+            command = ["git", "add", "--", *paths]
+        elif name == "git_commit":
+            message = (args.get("message") or "").strip()
+            if not message:
+                raise ValueError("A commit message is required.")
+            command = ["git", "commit", "-m", message]
+        result = subprocess.run(command, cwd=cwd, text=True, capture_output=True, timeout=30)
+        output = result.stdout or result.stderr
+        return output[:30_000] or ("No changes." if name == "git_diff" else "Done.")
+    if name == "web_search":
+        result = web_search.search(args["query"], max_results=args.get("max_results", 5))
+        if not result.get("ok"):
+            return result.get("error") or "Web search returned no results."
+        return "\n\n".join(
+            f"{item['title']}\n{item['url']}\n{item.get('snippet', '')}"
+            for item in result["results"]
+        )[:20_000]
+    if name == "fetch_webpage":
+        result = web_search.fetch_page_text(args["url"])
+        return result.get("text") if result.get("ok") else result.get("error", "Could not read webpage.")
     if name == "run_command":
         cwd = _resolve_path(args["cwd"]) if args.get("cwd") else Path.cwd()
         flags = subprocess.CREATE_NEW_PROCESS_GROUP if os.name == "nt" else 0
@@ -515,7 +663,7 @@ def _interactive(agent):
                             transcript.append(("error", str(error)))
                 elif prompt == "/tools":
                     with events_lock:
-                        transcript.append(("status", "Tools: list_directory · read_file · write_file · search_files · run_command"))
+                        transcript.append(("status", "Tools: list_directory · find_files · search_files · read_file · write_file · edit_file · git_status · git_diff · git_log · git_show · git_branch · git_stage · git_commit · web_search · fetch_webpage · run_command"))
                 elif prompt == "/models":
                     try:
                         with urlrequest.urlopen(agent.base_url.rstrip("/") + "/api/tags", timeout=4) as response:
@@ -610,7 +758,7 @@ def main(argv=None):
                 print(f"Could not change directory: {error}")
             continue
         if prompt == "/tools":
-            print("Tools: list_directory · read_file · write_file · search_files · run_command")
+            print("Tools: list_directory · find_files · search_files · read_file · write_file · edit_file · git_status · git_diff · git_log · git_show · git_branch · git_stage · git_commit · web_search · fetch_webpage · run_command")
             continue
         if prompt == "/models":
             try:

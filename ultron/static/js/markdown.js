@@ -1,7 +1,7 @@
 /* Small, safe Markdown subset for locally generated assistant messages. */
 
 (() => {
-  const inlinePattern = /(`[^`]+`|\*\*[^*]+\*\*|__[^_]+__|\*[^*]+\*|_[^_]+_|~~[^~]+~~|\+\+[^+]+\+\+|\[[^\]]+\]\(https?:\/\/[^)\s]+\))/g;
+  const inlinePattern = /(`[^`]+`|\*\*[^*]+\*\*|__[^_]+__|\*[^*]+\*|_[^_]+_|~~[^~]+~~|\+\+[^+]+\+\+|\[[^\]]+\]\((?:https?:\/\/|\/)[^)\s]+\))/g;
   const blockPattern = /^(#{1,6}\s|```|>\s?|(?:[-*+]\s|\d+\.\s)|(?:---+|___+|\*\*\*+)$|:::(?:left|center|right)$|\s*\|.*\|\s*$)/;
 
   const languageAliases = {
@@ -136,7 +136,7 @@
         node = document.createElement("u");
         node.textContent = token.slice(2, -2);
       } else {
-        const parts = token.match(/^\[([^\]]+)\]\((https?:\/\/[^)\s]+)\)$/);
+        const parts = token.match(/^\[([^\]]+)\]\(((?:https?:\/\/|\/)[^)\s]+)\)$/);
         if (parts) {
           node = document.createElement("a");
           node.textContent = parts[1];

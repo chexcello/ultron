@@ -55,8 +55,15 @@ To launch the terminal agent for a project, first change into that project direc
 ultron-agent
 ```
 
-The agent starts in the current directory. Use `/models` to list installed models, `/model NAME` to switch models, and `/help` to see the available commands.
+The agent starts in the current directory and can find, read, and edit files, run project commands, search the web, and inspect Git status, diffs, branches, commits, and history. It can stage or commit changes when you ask. Use `/models` to list installed models, `/model NAME` to switch models, and `/help` to see the available commands.
 
 ## Local data and privacy
 
 Ultron stores its database in `instance/ultron.db` and serves the web app on `127.0.0.1:5000`. Chat inference runs through your configured Ollama server. Web search is optional; when enabled, search queries go to DuckDuckGo.
+
+Both the web chat and terminal agent can explore project files, edit text, run project commands, search the web, and use Git tools. In the web chat, file paths and Git operations are scoped to `ULTRON_WORKSPACE_ROOT`, which defaults to the Ultron repository. `run_command` starts in that directory and runs with the app user's normal permissions. To use another project in the web app, set `ULTRON_WORKSPACE_ROOT` before launching Ultron:
+
+```bash
+export ULTRON_WORKSPACE_ROOT="$HOME/Projects/my-app"
+ultron
+```
