@@ -60,13 +60,15 @@ The agent starts in the current directory and can find, read, and edit files, ru
 
 ## Local data and privacy
 
-Ultron stores its database in `instance/ultron.db` and serves the web app on `127.0.0.1:5000`. Chat inference runs through your configured Ollama server. Web search is optional; when enabled, search queries go to DuckDuckGo.
+Ultron stores its database in the installed Ultron copy's `instance/ultron.db` and serves the web app on `127.0.0.1:5000`. The selected project workspace is separate from this app data directory. Chat inference runs through your configured Ollama server. Web search is optional; when enabled, search queries go to DuckDuckGo.
 
-The web app is the focused workspace assistant. Its file and Git tools are limited to the directory you were in when you launched `ultron`; it cannot run shell commands or browse other locations on your computer. You can override its workspace directory with `ULTRON_WORKSPACE_ROOT` before launch:
+The web app is the focused workspace assistant. Its file and Git tools are limited to one workspace directory on the machine running the web server. When you start it with `ultron`, `./run.sh`, or `run.bat`, that directory defaults to the directory you were in when you launched it. For example, to work in a project:
 
 ```bash
-export ULTRON_WORKSPACE_ROOT="$HOME/Projects/my-app"
+cd "$HOME/Projects/my-app"
 ultron
 ```
 
-`ultron-agent` is the local terminal agent. It runs commands on your computer and can work with local paths beyond the current project when you ask. Start it from a project directory when you want it to inspect or change that project. Both tools run as your normal user account, so the terminal agent has broader access to files and commands than the web app.
+Set `ULTRON_WORKSPACE_ROOT` before launch to choose a different workspace directory; this overrides the launch directory. If you start Flask directly instead of using a launcher, the default workspace is the Ultron repository. The web app cannot run shell commands or browse outside its selected workspace.
+
+`ultron-agent` is the local terminal agent. It starts in the directory from which you run `ultron-agent`, can work with other local paths when asked, and runs shell commands on the computer. It asks before running shell commands or changing Git state. Both programs run as your normal user account; the web app's file and Git tools are workspace-scoped, while the terminal agent has broader local access.
