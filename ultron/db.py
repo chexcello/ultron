@@ -66,6 +66,11 @@ def init_db():
         "ON documents (folder_id, updated_at DESC)"
     )
 
+    # Older databases may hold a broken research index trigger; drop it before
+    # inserting reports. _setup_workspace_fts recreates it correctly below.
+    for action in ("insert", "update"):
+        db.execute(f"DROP TRIGGER IF EXISTS fts_research_reports_{action}")
+
     # Move reports created by the earlier Documents-based research flow into
     # the dedicated research library. Match the exact generated link so normal
     # user documents with a similar title are left alone.
@@ -137,6 +142,8 @@ def _setup_workspace_fts(db):
             new_content_expr = "new.description || ' ' || new.notes"
         elif table == "notes":
             new_content_expr = "new.content || ' ' || new.labels"
+        elif table == "research_reports":
+            new_content_expr = "new.prompt || ' ' || new.content"
         else:
             new_content_expr = f"new.{content_expr}"
         insert_sql = (
