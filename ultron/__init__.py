@@ -16,9 +16,6 @@ def create_app(test_config=None):
     app.config.from_mapping(
         SECRET_KEY=os.environ.get("ULTRON_SECRET_KEY", "ultron-local-development-key"),
         DATABASE=os.path.join(app.instance_path, "ultron.db"),
-        ULTRON_WORKSPACE_ROOT=os.environ.get(
-            "ULTRON_WORKSPACE_ROOT", os.path.dirname(app.root_path)
-        ),
         MAX_CONTENT_LENGTH=16 * 1024 * 1024,
         APP_VERSION=APP_VERSION,
         DEFAULT_SETTINGS=DEFAULT_SETTINGS,
