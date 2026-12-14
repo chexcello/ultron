@@ -67,6 +67,27 @@ def init_db():
         "ON documents (folder_id, updated_at DESC)"
     )
 
+    # Move reports created by the earlier Documents-based research flow into
+    # the dedicated research library. Match the exact generated link so normal
+    # user documents with a similar title are left alone.
+    legacy_reports = db.execute(
+        "SELECT d.id, d.title, d.content, d.created_at, m.id AS message_id "
+        "FROM documents d JOIN messages m ON m.role = 'assistant' "
+        "AND instr(m.content, '/document-editor?doc=' || d.id || '&preview=1') > 0 "
+        "WHERE d.title LIKE 'Research: %' GROUP BY d.id"
+    ).fetchall()
+    for report in legacy_reports:
+        cursor = db.execute(
+            "INSERT INTO research_reports (title, prompt, content, created_at) VALUES (?, ?, ?, ?)",
+            (report["title"][10:] or "Research report", report["title"][10:], report["content"], report["created_at"]),
+        )
+        report_id = cursor.lastrowid
+        db.execute(
+            "UPDATE messages SET content = ? WHERE id = ?",
+            (f"Research report moved to the Deep Research library: [Open report](/research?report={report_id})", report["message_id"]),
+        )
+        db.execute("DELETE FROM documents WHERE id = ?", (report["id"],))
+
     for key, value in DEFAULT_SETTINGS.items():
         db.execute(
             "INSERT INTO settings (key, value) VALUES (?, ?) ON CONFLICT(key) DO NOTHING",

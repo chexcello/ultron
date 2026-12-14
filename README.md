@@ -5,6 +5,7 @@ Ultron is a local AI workspace for chat, notes, documents, calendar, and persona
 ## What you can do
 
 - Chat with a local Ollama model, search the web when you ask, and use tools to work with your workspace.
+- Use the dedicated Deep Research tab to gather web sources, generate a cited report, and keep it in the research library.
 - Create and edit notes and documents, including importing and exporting common text formats and Word files.
 - Keep events, preferences, and useful memories in one local workspace.
 - Run the terminal agent in a project directory to inspect and edit files or run commands.

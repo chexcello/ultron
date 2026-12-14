@@ -880,23 +880,47 @@ body[data-page="chat"] .main {
   color: var(--text-faint);
 }
 
-.deep-research-toggle {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  width: fit-content;
-  margin-top: 9px;
-  color: var(--text-muted);
-  font-size: 11px;
-  cursor: pointer;
-}
+.research-page { display: grid; grid-template-columns: 240px minmax(0, 1fr); gap: 18px; width: min(1180px, 100%); margin: 0 auto; padding: 10px 28px 48px; }
+.research-library { align-self: start; border: 1px solid var(--line); background: var(--panel); }
+.research-library__head { display: flex; align-items: center; justify-content: space-between; padding: 15px; border-bottom: 1px solid var(--line); }
+.research-library__head>span:last-child { color: var(--text-faint); font-size: 9px; }
+.research-library__list { display: grid; max-height: 65vh; overflow-y: auto; }
+.research-library__item { display: block; width: 100%; padding: 12px 15px; border-bottom: 1px solid var(--line); color: var(--text-dim); text-align: left; cursor: pointer; }
+.research-library__item:hover, .research-library__item.is-active { background: var(--accent-soft); color: var(--text); }
+.research-library__item strong { display: block; overflow: hidden; font-size: 10px; font-weight: 500; text-overflow: ellipsis; white-space: nowrap; }
+.research-library__item time { display: block; margin-top: 4px; color: var(--text-faint); font-size: 8px; }
+.research-library__empty { padding: 0 15px 14px; color: var(--text-faint); font-size: 9px; line-height: 1.6; }
+.research-main { min-width: 0; }
+.research-prompt, .research-result { border: 1px solid var(--line); background: var(--panel); }
+.research-prompt { padding: 22px; }
+.research-prompt label { display: block; margin-bottom: 10px; color: var(--text); font-size: 13px; }
+.research-prompt textarea { display: block; width: 100%; min-height: 130px; resize: vertical; padding: 14px; border: 1px solid var(--line-strong); background: var(--bg-soft); color: var(--text); font: inherit; line-height: 1.7; }
+.research-prompt textarea:focus { outline: none; border-color: var(--accent); }
+.research-prompt__footer { display: flex; align-items: center; justify-content: space-between; gap: 16px; margin-top: 14px; color: var(--text-faint); font-size: 10px; }
+.research-prompt__footer .btn { display: inline-flex; align-items: center; gap: 8px; }
+.research-result { margin-top: 20px; padding: 22px; }
+.research-result__head { display: flex; justify-content: space-between; align-items: flex-start; gap: 16px; padding-bottom: 14px; border-bottom: 1px solid var(--line); }
+.research-result__actions { display: flex; gap: 7px; }
+.research-result__head h2 { margin: 6px 0 0; font-size: 19px; line-height: 1.45; overflow-wrap: anywhere; }
+.research-status { color: var(--text-muted); font-size: 11px; }
+.research-report { color: var(--text); line-height: 1.75; overflow-wrap: anywhere; }
+.research-report h1, .research-report h2, .research-report h3 { margin: 1.5em 0 .5em; line-height: 1.35; }
+.research-report h1:first-child, .research-report h2:first-child, .research-report h3:first-child { margin-top: .7em; }
+.research-report p, .research-report ul, .research-report ol { margin: .7em 0; }
+.research-report a { color: var(--accent-bright); text-decoration: underline; text-underline-offset: 3px; }
+.research-report a:hover { color: var(--text); }
+.research-report blockquote { margin: 1em 0; padding-left: 14px; border-left: 2px solid var(--accent); color: var(--text-muted); }
+.research-report table { display: block; max-width: 100%; overflow-x: auto; border-collapse: collapse; }
+.research-report th, .research-report td { padding: 8px 10px; border: 1px solid var(--line-strong); text-align: left; }
+.research-report pre { overflow-x: auto; padding: 12px; background: var(--bg-soft); }
+.research-report code { font-size: .9em; }
+.research-report[hidden], .research-result[hidden] { display: none; }
 
-.deep-research-toggle input { accent-color: var(--accent-bright); }
-.deep-research-toggle__hint { color: var(--text-faint); }
-
-@media (max-width: 600px) {
-  .deep-research-toggle { flex-wrap: wrap; }
-  .deep-research-toggle__hint { flex-basis: 100%; margin-left: 24px; }
+@media (max-width: 760px) {
+  .research-page { grid-template-columns: 1fr; padding: 4px 14px 28px; }
+  .research-library__list { max-height: 210px; }
+  .research-prompt, .research-result { padding: 16px; }
+  .research-prompt__footer { align-items: flex-start; flex-direction: column; }
 }
 
 .chat-rail-scrim {

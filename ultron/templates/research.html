@@ -1,0 +1,44 @@
+{% extends "base.html" %}
+{% from "components/icons.html" import icon %}
+
+{% block content %}
+<section class="page-head research-head">
+  <div>
+    <span class="label label--muted">WORKSPACE / RESEARCH</span>
+    <h1 class="page-head__title">Deep Research<span class="accent">.</span></h1>
+    <p class="page-head__desc">Ask a question. Ultron searches the web, reads sources, and prepares a cited Markdown report with {{ model }}.</p>
+  </div>
+</section>
+
+<section class="research-page" id="research-app" data-model="{{ model }}">
+  <aside class="research-library" aria-label="Saved research reports">
+    <div class="research-library__head"><span class="label label--muted">SAVED RESEARCH</span><span id="research-count">0</span></div>
+    <div class="research-library__list" id="research-list" role="list"></div>
+    <p class="research-library__empty" id="research-list-empty">Reports you save will appear here.</p>
+  </aside>
+  <div class="research-main">
+    <form class="research-prompt" id="research-form">
+      <label for="research-question">What do you want to research?</label>
+      <textarea id="research-question" maxlength="20000" rows="5" required placeholder="Ask a focused question. For example: What are the current approaches to home battery recycling, and how do their tradeoffs compare?"></textarea>
+      <div class="research-prompt__footer">
+        <span>Uses web search. Finished reports are saved here.</span>
+        <button class="btn btn--primary" type="submit" id="research-submit">{{ icon('search', 15) }} Start research</button>
+      </div>
+    </form>
+
+    <section class="research-result" id="research-result" aria-label="Research report" hidden>
+      <div class="research-result__head">
+        <div><span class="label label--muted">RESEARCH REPORT</span><h2 id="research-title">Working on your question</h2></div>
+        <div class="research-result__actions"><button class="btn btn--small" type="button" id="research-new" hidden>New research</button><button class="btn btn--small" type="button" id="research-delete" hidden>Delete</button><button class="btn btn--small" type="button" id="research-stop" hidden>Stop</button></div>
+      </div>
+      <p class="research-status" id="research-status" role="status" aria-live="polite">Preparing research…</p>
+      <article class="research-report is-markdown" id="research-report"></article>
+    </section>
+  </div>
+</section>
+{% endblock %}
+
+{% block scripts %}
+<script src="{{ url_for('static', filename='js/markdown.js', v=2) }}" defer></script>
+<script src="{{ url_for('static', filename='js/research.js', v=3) }}" defer></script>
+{% endblock %}
