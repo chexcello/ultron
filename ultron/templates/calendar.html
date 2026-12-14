@@ -49,7 +49,7 @@
           </div>
           <div class="cal-events">
             {% for event in day.events[:3] %}
-            <button class="cal-event cal-event--{{ event.category }}" type="button" data-event-id="{{ event.id }}" title="{{ event.title }} · {{ event.start_at|time }}">
+            <button class="cal-event" type="button" data-event-id="{{ event.id }}" title="{{ event.title }} · {{ event.start_at|time }}">
               <span class="cal-event__time">{{ event.start_at|time }}</span>
               <span class="cal-event__title">{{ event.title }}</span>
             </button>
@@ -72,7 +72,7 @@
       </button>
       <div class="calendar-week-day__events">
         {% for event in day.events %}
-        <button class="cal-event cal-event--{{ event.category }}" type="button" data-event-id="{{ event.id }}" title="{{ event.title }} · {{ event.description }}">
+        <button class="cal-event" type="button" data-event-id="{{ event.id }}" title="{{ event.title }} · {{ event.description }}">
           <span class="cal-event__time">{{ event.start_at|time }}</span><span class="cal-event__title">{{ event.title }}</span>
         </button>
         {% else %}<span class="calendar-no-events">Clear</span>{% endfor %}
@@ -85,9 +85,9 @@
     <div class="calendar-day-view__head"><span class="label label--muted">{{ selected_date.strftime('%A').upper() }}</span><span>{{ selected_date.strftime('%d %B %Y') }}</span></div>
     <div class="calendar-day-schedule">
       {% for event in weeks[0][0].events %}
-      <button class="schedule-event cal-event--{{ event.category }}" type="button" data-event-id="{{ event.id }}">
+      <button class="schedule-event" type="button" data-event-id="{{ event.id }}">
         <span class="schedule-event__time">{{ event.start_at|time }}{% if event.end_at %}–{{ event.end_at|time }}{% endif %}</span>
-        <span class="schedule-event__main"><strong>{{ event.title }}</strong><span>{{ event.category|capitalize }}{% if event.description %} · {{ event.description }}{% endif %}</span></span>
+        <span class="schedule-event__main"><strong>{{ event.title }}</strong>{% if event.description %}<span>{{ event.description }}</span>{% endif %}</span>
         {{ icon('edit', 14) }}
       </button>
       {% else %}<div class="calendar-day-empty">No events scheduled for this day.</div>{% endfor %}
@@ -128,12 +128,6 @@
       <div class="field">
         <label for="event-description">Description <span class="label-optional">optional</span></label>
         <textarea id="event-description" rows="3" maxlength="2000" placeholder="Details, links, context…"></textarea>
-      </div>
-      <div class="field">
-        <label for="event-category">Category</label>
-        <select id="event-category">
-          {% for category in event_categories %}<option value="{{ category }}">{{ category|capitalize }}</option>{% endfor %}
-        </select>
       </div>
       <p class="form-error" id="event-error" role="alert" hidden></p>
     </div>

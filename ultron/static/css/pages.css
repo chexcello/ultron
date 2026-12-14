@@ -1523,10 +1523,6 @@ body[data-page="chat"] .main {
   text-overflow: ellipsis;
 }
 
-.cal-event--work { border-left: 2px solid var(--accent); }
-.cal-event--study { border-left: 2px solid #78a7c0; }
-.cal-event--personal { border-left: 2px solid #90ae78; }
-.cal-event--health { border-left: 2px solid #d59a70; }
 
 .calendar-week-grid {
   display: grid;

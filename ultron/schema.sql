@@ -100,7 +100,6 @@ CREATE TABLE IF NOT EXISTS events (
     description TEXT NOT NULL DEFAULT '',
     start_at TEXT NOT NULL,
     end_at TEXT,
-    category TEXT NOT NULL DEFAULT 'general',
     created_at TEXT NOT NULL
 );
 

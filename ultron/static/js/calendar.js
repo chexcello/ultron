@@ -12,7 +12,6 @@
   const startInput = document.getElementById("event-start");
   const endInput = document.getElementById("event-end");
   const descriptionInput = document.getElementById("event-description");
-  const categoryInput = document.getElementById("event-category");
   const dialogTitle = document.getElementById("event-dialog-title");
   const deleteBtn = document.getElementById("event-delete");
   const saveBtn = document.getElementById("event-save");
@@ -38,7 +37,6 @@
     dateInput.value = date || today;
     startInput.value = "09:00";
     endInput.value = "10:00";
-    categoryInput.value = "general";
     deleteBtn.hidden = true;
     showError("");
     Ultron.openDialog(dialog);
@@ -56,7 +54,6 @@
       startInput.value = event.start_at.slice(11, 16);
       endInput.value = event.end_at ? event.end_at.slice(11, 16) : "";
       descriptionInput.value = event.description || "";
-      categoryInput.value = event.category || "general";
       deleteBtn.hidden = false;
       showError("");
       Ultron.openDialog(dialog);
@@ -101,7 +98,6 @@
       start_time: startInput.value,
       end_time: endInput.value,
       description: descriptionInput.value,
-      category: categoryInput.value,
     };
 
     saveBtn.disabled = true;

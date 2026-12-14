@@ -139,10 +139,10 @@ def _resolve(db, source, item_id, title, content):
         if not row: return None
         href, updated = f"/documents?folder={item_id}", row["created_at"]
     elif source == "event":
-        row = db.execute("SELECT start_at AS updated_at,end_at,category FROM events WHERE id=?", (item_id,)).fetchone()
+        row = db.execute("SELECT start_at AS updated_at,end_at FROM events WHERE id=?", (item_id,)).fetchone()
         if not row: return None
         href, updated = f"/calendar?view=day&date={row['updated_at'][:10]}&event={item_id}", row["updated_at"]
-        metadata = {"start_at": row["updated_at"], "end_at": row["end_at"], "category": row["category"]}
+        metadata = {"start_at": row["updated_at"], "end_at": row["end_at"]}
     elif source == "memory":
         row = db.execute("SELECT updated_at,active,approved FROM memories WHERE id=?", (item_id,)).fetchone()
         if not row: return None

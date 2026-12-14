@@ -8,7 +8,7 @@ import subprocess
 from datetime import datetime, timedelta
 from pathlib import Path
 
-from ..constants import EVENT_CATEGORIES, MEMORY_CATEGORIES, NOTE_COLORS
+from ..constants import MEMORY_CATEGORIES, NOTE_COLORS
 from ..helpers import now_str
 from . import web_search
 from .memory import relevant_memories, save_memory as save_memory_entry
@@ -237,11 +237,18 @@ def _read_calendar_events(db, arguments):
     rows = db.execute(
         f"SELECT * FROM events {where} ORDER BY start_at ASC LIMIT 100", params
     ).fetchall()
-    return {"events": [_row_dict(row) for row in rows]}
+    return {"events": [_event_dict(row) for row in rows]}
+
+
+def _event_dict(row):
+    event = _row_dict(row)
+    if event:
+        event.pop("category", None)
+    return event
 
 
 def _create_calendar_event(db, arguments):
-    allowed = {"title", "date", "start_time", "end_time", "description", "category"}
+    allowed = {"title", "date", "start_time", "end_time", "description"}
     args = _arguments(arguments, allowed, {"title", "date"})
     title = _text(args["title"], "Event title", 200, required=True)
     day = _date(args["date"], "Event date")
@@ -249,26 +256,22 @@ def _create_calendar_event(db, arguments):
     start = _time(args.get("start_time"), "Start time", fallback="09:00")
     end = _time(args.get("end_time"), "End time")
     description = _text(args.get("description", ""), "Event description", 2000)
-    category = args.get("category", "general")
-    if category not in EVENT_CATEGORIES:
-        raise ToolError("Invalid event category.")
     cursor = db.execute(
-        """INSERT INTO events (title, description, start_at, end_at, category, created_at)
-           VALUES (?, ?, ?, ?, ?, ?)""",
+        """INSERT INTO events (title, description, start_at, end_at, created_at)
+           VALUES (?, ?, ?, ?, ?)""",
         (
             title,
             description,
             f"{day} {start}:00",
             f"{day} {end}:00" if end else None,
-            category,
             now_str(),
         ),
     )
-    return {"event": _row_dict(db.execute("SELECT * FROM events WHERE id = ?", (cursor.lastrowid,)).fetchone())}
+    return {"event": _event_dict(db.execute("SELECT * FROM events WHERE id = ?", (cursor.lastrowid,)).fetchone())}
 
 
 def _update_calendar_event(db, arguments):
-    allowed = {"id", "title", "date", "start_time", "end_time", "description", "category"}
+    allowed = {"id", "title", "date", "start_time", "end_time", "description"}
     args = _arguments(arguments, allowed, {"id"})
     event_id = args["id"]
     if isinstance(event_id, bool) or not isinstance(event_id, int):
@@ -290,14 +293,11 @@ def _update_calendar_event(db, arguments):
         raise ToolError("End time must use HH:MM.")
     title = _text(args.get("title", row["title"]), "Event title", 200, required=True)
     description = _text(args.get("description", row["description"]), "Event description", 2000)
-    category = args.get("category", row["category"])
-    if category not in EVENT_CATEGORIES:
-        raise ToolError("Invalid event category.")
     db.execute(
-        "UPDATE events SET title = ?, description = ?, start_at = ?, end_at = ?, category = ? WHERE id = ?",
-        (title, description, f"{day} {start_time}:00", f"{day} {end_time}:00" if end_time else None, category, event_id),
+        "UPDATE events SET title = ?, description = ?, start_at = ?, end_at = ? WHERE id = ?",
+        (title, description, f"{day} {start_time}:00", f"{day} {end_time}:00" if end_time else None, event_id),
     )
-    return {"event": _row_dict(db.execute("SELECT * FROM events WHERE id = ?", (event_id,)).fetchone())}
+    return {"event": _event_dict(db.execute("SELECT * FROM events WHERE id = ?", (event_id,)).fetchone())}
 
 
 def _delete_calendar_event(db, arguments):
@@ -309,7 +309,7 @@ def _delete_calendar_event(db, arguments):
     if row is None:
         raise ToolError("Calendar event not found.")
     db.execute("DELETE FROM events WHERE id = ?", (event_id,))
-    return {"deleted_event": _row_dict(row)}
+    return {"deleted_event": _event_dict(row)}
 
 
 def _read_memory(db, arguments):
@@ -492,6 +492,150 @@ def _restore_note(db, arguments):
     if not cursor.rowcount:
         raise ToolError("Trashed note not found.")
     return {"restored": True, "note": _note_dict(db.execute("SELECT * FROM notes WHERE id=?", (note_id,)).fetchone())}
+
+
+def _experience_dict(row):
+    item = _row_dict(row)
+    if item:
+        for key, fallback in (("execution_steps", "[]"), ("tools_used", "[]"), ("parameters", "{}")):
+            try:
+                item[key] = json.loads(item.get(key) or fallback)
+            except (TypeError, json.JSONDecodeError):
+                item[key] = json.loads(fallback)
+    return item
+
+
+def _read_experiences(db, arguments):
+    args = _arguments(arguments, {"query", "include_archived", "limit"})
+    query = _text(args.get("query", ""), "Experience search", 500)
+    include_archived = args.get("include_archived", False)
+    if not isinstance(include_archived, bool):
+        raise ToolError("include_archived must be true or false.")
+    try:
+        limit = min(max(int(args.get("limit", 10)), 1), 30)
+    except (TypeError, ValueError):
+        limit = 10
+    clauses, params = [], []
+    if not include_archived:
+        clauses.append("archived=0")
+    if query:
+        needle = f"%{query.casefold()}%"
+        clauses.append("(lower(title) LIKE ? OR lower(original_request) LIKE ? OR lower(successful_methods) LIKE ?)")
+        params.extend((needle, needle, needle))
+    where = " WHERE " + " AND ".join(clauses) if clauses else ""
+    rows = db.execute(
+        "SELECT * FROM experiences" + where + " ORDER BY successful_uses DESC, last_used_at DESC, id DESC LIMIT ?",
+        (*params, limit),
+    ).fetchall()
+    return {"experiences": [_experience_dict(row) for row in rows]}
+
+
+def _read_learning_history(db, arguments):
+    args = _arguments(arguments, {"query", "limit"})
+    query = _text(args.get("query", ""), "History search", 500)
+    try:
+        limit = min(max(int(args.get("limit", 15)), 1), 50)
+    except (TypeError, ValueError):
+        limit = 15
+    if query:
+        needle = f"%{query.casefold()}%"
+        rows = db.execute(
+            "SELECT * FROM learning_history WHERE lower(title) LIKE ? OR lower(details) LIKE ? ORDER BY id DESC LIMIT ?",
+            (needle, needle, limit),
+        ).fetchall()
+    else:
+        rows = db.execute("SELECT * FROM learning_history ORDER BY id DESC LIMIT ?", (limit,)).fetchall()
+    return {"history": [_row_dict(row) for row in rows]}
+
+
+def _create_experience(db, arguments):
+    from .learning import CATEGORIES
+
+    args = _arguments(arguments, {
+        "title", "category", "original_request", "task_description", "execution_steps",
+        "tools_used", "successful_methods", "mistakes_solutions", "parameters",
+    }, {"title", "original_request", "successful_methods"})
+    title = _text(args["title"], "Experience title", 160, required=True)
+    original_request = _text(args["original_request"], "Original request", 2000, required=True)
+    category = args.get("category", "general productivity")
+    if category not in CATEGORIES:
+        raise ToolError("Choose a valid Evolution category.")
+    steps = args.get("execution_steps", [])
+    tools = args.get("tools_used", [])
+    parameters = args.get("parameters", {})
+    if not isinstance(steps, list) or any(not isinstance(item, str) for item in steps):
+        raise ToolError("execution_steps must be a list of text steps.")
+    if not isinstance(tools, list) or any(not isinstance(item, str) for item in tools):
+        raise ToolError("tools_used must be a list of tool names.")
+    if not isinstance(parameters, dict):
+        raise ToolError("parameters must be an object.")
+    methods = _text(args["successful_methods"], "Successful method", 4000, required=True)
+    timestamp = now_str()
+    cursor = db.execute(
+        """INSERT INTO experiences(title,category,original_request,task_description,execution_steps,tools_used,
+           successful_methods,mistakes_solutions,parameters,confidence,successful_uses,created_at,updated_at)
+           VALUES(?,?,?,?,?,?,?,?,?,0.5,0,?,?)""",
+        (title, category, original_request, _text(args.get("task_description", ""), "Task description", 2000),
+         json.dumps(steps, ensure_ascii=False), json.dumps(tools, ensure_ascii=False), methods,
+         _text(args.get("mistakes_solutions", ""), "Issues and solutions", 4000),
+         json.dumps(parameters, ensure_ascii=False), timestamp, timestamp),
+    )
+    db.execute("INSERT INTO learning_history(record_type,title,details,created_at) VALUES('experience_created',?,?,?)", (title, "Added from an explicit assistant request.", timestamp))
+    return {"created": True, "experience": _experience_dict(db.execute("SELECT * FROM experiences WHERE id=?", (cursor.lastrowid,)).fetchone())}
+
+
+def _update_experience(db, arguments):
+    from .learning import CATEGORIES
+
+    allowed = {"id", "title", "category", "original_request", "task_description", "execution_steps", "tools_used", "successful_methods", "mistakes_solutions", "parameters", "archived"}
+    args = _arguments(arguments, allowed, {"id"})
+    item_id = args["id"]
+    if isinstance(item_id, bool) or not isinstance(item_id, int):
+        raise ToolError("Experience id must be an integer.")
+    row = db.execute("SELECT * FROM experiences WHERE id=?", (item_id,)).fetchone()
+    if row is None:
+        raise ToolError("Experience not found.")
+    text_fields = {"title": (160, True), "original_request": (2000, True), "task_description": (2000, False), "successful_methods": (4000, False), "mistakes_solutions": (4000, False)}
+    updates = {}
+    for key, (maximum, required) in text_fields.items():
+        if key in args:
+            updates[key] = _text(args[key], key.replace("_", " "), maximum, required=required)
+    if "category" in args:
+        if args["category"] not in CATEGORIES:
+            raise ToolError("Choose a valid Evolution category.")
+        updates["category"] = args["category"]
+    for key in ("execution_steps", "tools_used"):
+        if key in args:
+            if not isinstance(args[key], list) or any(not isinstance(item, str) for item in args[key]):
+                raise ToolError(f"{key} must be a list of text values.")
+            updates[key] = json.dumps(args[key], ensure_ascii=False)
+    if "parameters" in args:
+        if not isinstance(args["parameters"], dict):
+            raise ToolError("parameters must be an object.")
+        updates["parameters"] = json.dumps(args["parameters"], ensure_ascii=False)
+    if "archived" in args:
+        if not isinstance(args["archived"], bool):
+            raise ToolError("archived must be true or false.")
+        updates["archived"] = int(args["archived"])
+    if not updates:
+        raise ToolError("Provide at least one experience field to update.")
+    updates["updated_at"] = now_str()
+    db.execute("UPDATE experiences SET " + ",".join(f"{column}=?" for column in updates) + " WHERE id=?", (*updates.values(), item_id))
+    db.execute("INSERT INTO learning_history(record_type,title,details,created_at) VALUES('experience_updated',?,?,?)", (updates.get("title", row["title"]), "Experience updated with an explicit assistant request.", now_str()))
+    return {"updated": True, "experience": _experience_dict(db.execute("SELECT * FROM experiences WHERE id=?", (item_id,)).fetchone())}
+
+
+def _delete_experience(db, arguments):
+    args = _arguments(arguments, {"id"}, {"id"})
+    item_id = args["id"]
+    if isinstance(item_id, bool) or not isinstance(item_id, int):
+        raise ToolError("Experience id must be an integer.")
+    row = db.execute("SELECT title FROM experiences WHERE id=?", (item_id,)).fetchone()
+    if row is None:
+        raise ToolError("Experience not found.")
+    db.execute("DELETE FROM experiences WHERE id=?", (item_id,))
+    db.execute("INSERT INTO learning_history(record_type,title,details,created_at) VALUES('experience_deleted',?,?,?)", (row["title"], "Experience deleted by explicit request.", now_str()))
+    return {"deleted": True, "id": item_id, "title": row["title"]}
 
 
 def _create_task(db, arguments):
@@ -905,6 +1049,11 @@ _TOOL_HANDLERS = {
     "update_note": _update_note,
     "delete_note": _delete_note,
     "restore_note": _restore_note,
+    "read_experiences": _read_experiences,
+    "read_learning_history": _read_learning_history,
+    "create_experience": _create_experience,
+    "update_experience": _update_experience,
+    "delete_experience": _delete_experience,
 }
 
 
@@ -1060,6 +1209,10 @@ def parse_tool_call(text, fallback_query=None):
         "trash_note": "delete_note",
         "remove_note": "delete_note",
         "untrash_note": "restore_note",
+        "list_experiences": "read_experiences",
+        "search_experiences": "read_experiences",
+        "read_evolution": "read_experiences",
+        "evolution_history": "read_learning_history",
         "list_events": "read_calendar_events",
         "get_events": "read_calendar_events",
         "list_calendar_events": "read_calendar_events",

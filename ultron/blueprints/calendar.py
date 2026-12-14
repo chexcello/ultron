@@ -5,7 +5,6 @@ from datetime import date, datetime, timedelta
 
 from flask import Blueprint, jsonify, render_template, request
 
-from ..constants import EVENT_CATEGORIES
 from ..db import get_db
 from ..helpers import now_str
 
@@ -48,7 +47,10 @@ def _time_value(value, fallback=None):
 
 
 def _serialize(row):
-    return dict(row) if row is not None else None
+    event = dict(row) if row is not None else None
+    if event:
+        event.pop("category", None)
+    return event
 
 
 @bp.get("/calendar")
@@ -137,7 +139,6 @@ def index():
         next_href=next_href,
         today_href=today_href,
         today_value=today.isoformat(),
-        event_categories=EVENT_CATEGORIES,
         open_event_id=request.args.get("event", type=int),
     )
 
@@ -147,7 +148,7 @@ def api_list():
     rows = get_db().execute(
         "SELECT * FROM events ORDER BY start_at ASC, id ASC"
     ).fetchall()
-    return jsonify(events=[dict(row) for row in rows])
+    return jsonify(events=[_serialize(row) for row in rows])
 
 
 @bp.get("/api/events/<int:event_id>")
@@ -158,7 +159,7 @@ def api_get(event_id):
     return jsonify(event=_serialize(row))
 
 
-def _validated_payload(default_category="general"):
+def _validated_payload():
     data = request.get_json(silent=True) or {}
     title = (data.get("title") or "").strip()
     if not title:
@@ -182,17 +183,12 @@ def _validated_payload(default_category="general"):
     description = (data.get("description") or "").strip()
     if len(description) > 2000:
         raise ValueError("Event description is too long.")
-    category = (data.get("category") or default_category).strip()
-    if category not in EVENT_CATEGORIES:
-        raise ValueError("Choose a valid event category.")
-
     return {
         "title": title,
         "date": day,
         "start_at": f"{day} {start_time}:00",
         "end_at": f"{day} {end_time}:00" if end_time else None,
         "description": description,
-        "category": category,
     }
 
 
@@ -206,15 +202,14 @@ def api_create():
     db = get_db()
     cursor = db.execute(
         """
-        INSERT INTO events (title, description, start_at, end_at, category, created_at)
-        VALUES (?, ?, ?, ?, ?, ?)
+        INSERT INTO events (title, description, start_at, end_at, created_at)
+        VALUES (?, ?, ?, ?, ?)
         """,
         (
             payload["title"],
             payload["description"],
             payload["start_at"],
             payload["end_at"],
-            payload["category"],
             now_str(),
         ),
     )
@@ -231,14 +226,14 @@ def api_update(event_id):
         return jsonify(error="Event not found."), 404
 
     try:
-        payload = _validated_payload(row["category"])
+        payload = _validated_payload()
     except ValueError as error:
         return jsonify(error=str(error)), 400
 
     db.execute(
         """
         UPDATE events
-        SET title = ?, description = ?, start_at = ?, end_at = ?, category = ?
+        SET title = ?, description = ?, start_at = ?, end_at = ?
         WHERE id = ?
         """,
         (
@@ -246,7 +241,6 @@ def api_update(event_id):
             payload["description"],
             payload["start_at"],
             payload["end_at"],
-            payload["category"],
             event_id,
         ),
     )

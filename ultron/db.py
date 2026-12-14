@@ -46,7 +46,6 @@ def init_db():
             "file_type": "TEXT NOT NULL DEFAULT ''",
         },
         "messages": {"document_id": "INTEGER REFERENCES documents(id) ON DELETE SET NULL"},
-        "events": {"category": "TEXT NOT NULL DEFAULT 'general'"},
         "tasks": {
             "category": "TEXT NOT NULL DEFAULT 'general'",
             "due_time": "TEXT",

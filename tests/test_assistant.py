@@ -730,10 +730,9 @@ class ProductivityWorkspaceTests(unittest.TestCase):
                 "title": "Study session",
                 "date": "2026-11-08",
                 "start_time": "16:00",
-                "category": "study",
             },
         ).get_json()["event"]
-        self.assertEqual(event["category"], "study")
+        self.assertNotIn("category", event)
 
         task = self.client.post(
             "/api/tasks", json={"title": "Practice", "category": "study"}
