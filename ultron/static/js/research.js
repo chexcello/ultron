@@ -60,6 +60,22 @@
     else report.textContent = text;
   };
 
+  // While streaming, move the report's opening "# Heading" into the header so
+  // the page shows one title, matching how the finished report is saved.
+  const showStreamingReport = (text) => {
+    const match = text.match(/^\s*#[ \t]+([^\n]+?)[ \t#]*\n/);
+    if (match) {
+      const heading = match[1].replace(/[*_`]+/g, "").trim();
+      if (heading) {
+        title.textContent = heading;
+        showReport(text.slice(match[0].length).replace(/^\n+/, ""));
+        return;
+      }
+    }
+    if (/^\s*#[ \t]/.test(text) && !text.includes("\n")) return;
+    showReport(text);
+  };
+
   form.addEventListener("submit", async (event) => {
     event.preventDefault();
     if (controller) return;
@@ -70,7 +86,7 @@
     submit.disabled = true;
     stop.hidden = false;
     result.hidden = false;
-    title.textContent = prompt.length > 80 ? `${prompt.slice(0, 79)}…` : prompt;
+    title.textContent = "Researching…";
     status.textContent = "Starting research…";
     report.replaceChildren();
     let received = "";
@@ -113,13 +129,14 @@
           if (eventName === "status") status.textContent = data.message || "Researching…";
           if (eventName === "token") {
             received += data.token || "";
-            showReport(received);
+            showStreamingReport(received);
           }
           if (eventName === "error") throw new Error(data.error || "Research failed.");
           if (eventName === "done") {
             completed = true;
             received = data.content || received;
             currentReportId = data.report_id;
+            if (data.title) title.textContent = data.title;
             showReport(received);
             status.textContent = "Report saved in Deep Research.";
             deleteButton.hidden = false;
