@@ -156,21 +156,6 @@ def _experience_mutation_requested(tool_name, text):
     return bool(re.search(actions[tool_name], normalized))
 
 
-def _parse_month_day(value, today):
-    for format_string in ("%B %d, %Y", "%B %d %Y", "%b %d, %Y", "%b %d %Y"):
-        try:
-            return datetime.strptime(value, format_string).date()
-        except ValueError:
-            continue
-    for format_string in ("%B %d", "%b %d"):
-        try:
-            parsed = datetime.strptime(value, format_string).date().replace(year=today.year)
-            return parsed if parsed >= today else parsed.replace(year=today.year + 1)
-        except ValueError:
-            continue
-    raise ValueError("Date could not be interpreted")
-
-
 def _format_web_search_result(query, result):
     """Render search results directly so a local model cannot block the search."""
     if result.get("error"):

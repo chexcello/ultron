@@ -12,7 +12,7 @@ from ultron import create_app
 from ultron.blueprints import chat as chat_blueprint
 from ultron.blueprints import documents as documents_blueprint
 from ultron.services import ollama
-from ultron.services.document_files import make_docx, read_knowledge_file
+from ultron.services.document_files import read_knowledge_file
 from ultron.services.workspace_search import retrieve_context, search_workspace
 from ultron.services.workspace_tools import (
     ToolError,
@@ -192,17 +192,15 @@ class GlobalWorkspaceTests(unittest.TestCase):
         self.client.post("/api/tasks", json={"title": "Review Python networking", "due_date": date.today().isoformat()})
         self.client.post("/api/events", json={"title": "Python review", "date": date.today().isoformat(), "description": "Discuss Python networking"})
         self.client.post("/api/memories", json={"content": "Python networking is part of the systems course", "category": "fact"})
-        imported = self.client.post("/api/knowledge/import", data={"file": (io.BytesIO(b"Python networking textbook excerpt"), "course.txt")}, content_type="multipart/form-data")
-        self.assertEqual(imported.status_code, 201)
         project = self.client.post("/api/projects", json={"name": "Python lab", "description": "Networking exercises"}).get_json()["project"]
         self.client.post(f"/api/projects/{project['id']}/links", json={"type": "document", "id": document["id"]})
         result = self.client.get("/api/search?q=Python").get_json()
         self.assertTrue(result["fts"])
-        self.assertTrue({"document", "conversation", "task", "event", "memory", "knowledge", "project"}.issubset({item["type"] for item in result["results"]}))
+        self.assertTrue({"document", "conversation", "task", "event", "memory", "project"}.issubset({item["type"] for item in result["results"]}))
         self.assertTrue(all(item["href"].startswith("/") and item["snippet"] for item in result["results"]))
-        filtered = self.client.get("/api/search?q=Python&type=knowledge").get_json()["results"]
+        filtered = self.client.get("/api/search?q=Python&type=documents").get_json()["results"]
         self.assertTrue(filtered)
-        self.assertEqual({item["type"] for item in filtered}, {"knowledge"})
+        self.assertEqual({item["type"] for item in filtered}, {"document"})
 
     def test_first_boot_indexes_existing_workspace_content(self):
         database = Path(self.temporary.name) / "existing.db"
@@ -243,37 +241,6 @@ class GlobalWorkspaceTests(unittest.TestCase):
         self.assertEqual(results["results"][0]["title"], "Field notes")
         connection.close()
 
-    def test_knowledge_text_docx_duplicate_and_preview(self):
-        collection = self.client.post("/api/knowledge/collections", json={"name": "Networking"}).get_json()["collection"]
-        txt = self.client.post("/api/knowledge/import", data={"collection_id": str(collection["id"]), "file": (io.BytesIO(b"A concise networking guide"), "guide.txt")}, content_type="multipart/form-data")
-        self.assertEqual(txt.status_code, 201)
-        file_id = txt.get_json()["file"]["id"]
-        self.assertIn("networking", self.client.get(f"/api/knowledge/{file_id}").get_json()["file"]["content"])
-        self.assertEqual(self.client.get(f"/api/knowledge/{file_id}").get_json()["file"]["collection_id"], collection["id"])
-        duplicate = self.client.post("/api/knowledge/import", data={"file": (io.BytesIO(b"A concise networking guide"), "copy.txt")}, content_type="multipart/form-data")
-        self.assertEqual(duplicate.status_code, 409)
-        docx = make_docx("DOCX networking notes")
-        imported = self.client.post("/api/knowledge/import", data={"file": (io.BytesIO(docx), "notes.docx")}, content_type="multipart/form-data")
-        self.assertEqual(imported.status_code, 201)
-        self.assertIn("networking", self.client.get(f"/api/knowledge/{imported.get_json()['file']['id']}").get_json()["file"]["content"])
-        self.assertIn("DOCX networking", read_knowledge_file("sample.docx", docx))
-
-    def test_chat_receives_relevant_knowledge_with_a_source_link(self):
-        imported = self.client.post("/api/knowledge/import", data={"file": (io.BytesIO(b"TCP handshakes synchronize the client and server before data transfer."), "networking-textbook.txt")}, content_type="multipart/form-data")
-        file_id = imported.get_json()["file"]["id"]
-        conversation = self.client.post("/api/conversations", json={"first_message": "Summarize my networking textbook about TCP handshakes"}).get_json()
-        self.assertEqual(conversation["model"], "gemma3:1b")
-        captured = []
-        def fake_stream_chat(**kwargs):
-            captured.extend(kwargs["messages"])
-            yield "TCP handshakes synchronize both sides before data is sent."
-        with patch("ultron.blueprints.chat.ollama.stream_chat", fake_stream_chat):
-            response = self.client.post(f"/api/conversations/{conversation['id']}/stream", json={}, buffered=True)
-        self.assertEqual(response.status_code, 200)
-        user_prompt = next(message["content"] for message in captured if message["role"] == "user")
-        self.assertIn("TCP handshakes synchronize", user_prompt)
-        self.assertIn(f"/knowledge?file={file_id}", user_prompt)
-
     def test_pdf_text_extraction_when_a_lightweight_extractor_exists(self):
         import shutil
         if not shutil.which("pdftotext"):
@@ -304,13 +271,10 @@ class GlobalWorkspaceTests(unittest.TestCase):
         doc = self.client.post("/api/documents", json={"title": "Router notes", "content": "Configure the home network router safely."}).get_json()["document"]
         self.client.post(f"/api/projects/{project['id']}/links", json={"type": "document", "id": doc["id"]})
         conversation = self.client.post("/api/conversations", json={"first_message": "Home network router setup"}).get_json()
-        knowledge = self.client.post("/api/knowledge/import", data={"file": (io.BytesIO(b"Home network configuration guide"), "network-guide.txt")}, content_type="multipart/form-data").get_json()["file"]
         self.client.post(f"/api/projects/{project['id']}/links", json={"type": "conversation", "id": conversation["id"]})
-        self.client.post(f"/api/projects/{project['id']}/links", json={"type": "knowledge", "id": knowledge["id"]})
         details = self.client.get(f"/api/projects/{project['id']}").get_json()["project"]
         self.assertEqual(len(details["tasks"]), 1)
         self.assertEqual(len(details["documents"]), 1)
-        self.assertEqual(len(details["knowledge_files"]), 1)
         self.assertEqual(len(details["conversations"]), 1)
         with self.app.app_context():
             from ultron.db import get_db
@@ -349,13 +313,12 @@ class GlobalWorkspaceTests(unittest.TestCase):
 
     def test_workspace_navigation_pages_render(self):
         project = self.client.post("/api/projects", json={"name": "UI project"}).get_json()["project"]
-        imported = self.client.post("/api/knowledge/import", data={"file": (io.BytesIO(b"Previewable networking text"), "preview.txt")}, content_type="multipart/form-data").get_json()["file"]
-        for route in ("/search?q=networking", "/knowledge", f"/knowledge?file={imported['id']}", "/projects", f"/projects?project={project['id']}", "/tasks"):
+        for route in ("/search?q=networking", "/documents", "/projects", f"/projects?project={project['id']}", "/tasks"):
             response = self.client.get(route)
             self.assertEqual(response.status_code, 200, route)
         sidebar = self.client.get("/search").get_data(as_text=True)
-        self.assertIn("Knowledge Base", sidebar)
-        self.assertIn("Projects", sidebar)
+        self.assertIn("Library", sidebar)
+        self.assertIn("Document Editor", sidebar)
 
 
 class LiveOllamaIntegrationTests(unittest.TestCase):
@@ -380,52 +343,58 @@ class LiveOllamaIntegrationTests(unittest.TestCase):
         self.assertIn("integration notes", tasks[0]["title"].casefold())
         self.assertEqual(tasks[0]["due_date"], "2026-12-12")
 class ChatBehaviorTests(unittest.TestCase):
-    def test_clear_calendar_request_saves_without_model_tool_call(self):
+    def test_calendar_requests_save_events_through_the_model_tool(self):
         temporary = tempfile.TemporaryDirectory()
         self.addCleanup(temporary.cleanup)
         app = create_app(
-            {"TESTING": True, "DATABASE": str(Path(temporary.name) / "direct-calendar.db")}
+            {"TESTING": True, "DATABASE": str(Path(temporary.name) / "model-calendar.db")}
         )
         client = app.test_client()
-        day = (date.today() + timedelta(days=1)).isoformat()
-        conversation = client.post(
-            "/api/conversations",
-            json={"first_message": "Add a dentist appointment to my calendar tomorrow."},
-        ).get_json()
-
-        with patch.object(chat_blueprint.ollama, "stream_chat", side_effect=AssertionError("model should not be needed")):
-            response = client.post(
-                f"/api/conversations/{conversation['id']}/stream", json={}, buffered=True
-            )
-
-        events = client.get("/api/events").get_json()["events"]
-        self.assertEqual(len(events), 1)
-        self.assertEqual(events[0]["title"], "Dentist appointment")
-        self.assertEqual(events[0]["start_at"], f"{day} 09:00:00")
-        self.assertIn("Added “Dentist appointment” to your calendar", response.get_data(as_text=True))
-
-    def test_day_first_month_date_calendar_request(self):
-        temporary = tempfile.TemporaryDirectory()
-        self.addCleanup(temporary.cleanup)
-        app = create_app(
-            {"TESTING": True, "DATABASE": str(Path(temporary.name) / "day-first-calendar.db")}
+        tomorrow = (date.today() + timedelta(days=1)).isoformat()
+        scenarios = (
+            (
+                "Add a dentist appointment to my calendar tomorrow.",
+                "Dentist appointment",
+                f"{tomorrow} 09:00:00",
+            ),
+            (
+                "Add Competition Results Announcements on my calendar on 15 November 2026 at 18:00.",
+                "Competition Results Announcements",
+                "2026-11-15 18:00:00",
+            ),
         )
-        client = app.test_client()
-        conversation = client.post(
-            "/api/conversations",
-            json={"first_message": "Add Competition Results Announcements on my calendar on 15 November 2026 at 18:00."},
-        ).get_json()
+        for prompt, title, start_at in scenarios:
+            conversation = client.post(
+                "/api/conversations", json={"first_message": prompt}
+            ).get_json()
+            calls = []
 
-        with patch.object(chat_blueprint.ollama, "stream_chat", side_effect=AssertionError("model should not be needed")):
-            response = client.post(
-                f"/api/conversations/{conversation['id']}/stream", json={}, buffered=True
-            )
+            def fake_stream_chat(_title=title, _start_at=start_at, **kwargs):
+                calls.append(kwargs["messages"])
+                if len(calls) == 1:
+                    yield json.dumps({
+                        "ultron_tool": "create_calendar_event",
+                        "arguments": {
+                            "title": _title,
+                            "date": _start_at[:10],
+                            "start_time": _start_at[11:16],
+                        },
+                    })
+                else:
+                    yield f"Added {_title} to your calendar."
+
+            with patch.object(chat_blueprint.ollama, "stream_chat", fake_stream_chat):
+                response = client.post(
+                    f"/api/conversations/{conversation['id']}/stream", json={}, buffered=True
+                )
+            self.assertEqual(response.status_code, 200)
+            self.assertIn(f"Added {title} to your calendar.", response.get_data(as_text=True))
 
         events = client.get("/api/events").get_json()["events"]
-        self.assertEqual(len(events), 1)
-        self.assertEqual(events[0]["title"], "Competition Results Announcements")
-        self.assertEqual(events[0]["start_at"], "2026-11-15 18:00:00")
-        self.assertIn("Added “Competition Results Announcements” to your calendar", response.get_data(as_text=True))
+        self.assertEqual(
+            {event["title"]: event["start_at"] for event in events},
+            {title: start_at for _, title, start_at in scenarios},
+        )
 
     def test_plain_language_task_request_is_saved_without_model_tool_json(self):
         temporary = tempfile.TemporaryDirectory()
@@ -676,17 +645,24 @@ class ProductivityWorkspaceTests(unittest.TestCase):
     def tearDown(self):
         self.temporary.cleanup()
 
-    def test_task_time_triggers_reminder_at_its_due_time(self):
-        due_time = (datetime.now() - timedelta(minutes=1)).strftime("%H:%M")
+    def test_event_reminder_is_scheduled_before_its_start_time(self):
+        start = (datetime.now() + timedelta(minutes=5)).replace(second=0, microsecond=0)
         created = self.client.post(
-            "/api/tasks",
-            json={"title": "Timed reminder", "due_date": date.today().isoformat(), "due_time": due_time},
-        ).get_json()["task"]
+            "/api/events",
+            json={
+                "title": "Timed event",
+                "date": start.date().isoformat(),
+                "start_time": start.strftime("%H:%M"),
+            },
+        ).get_json()["event"]
 
         notifications = self.client.get("/api/notifications").get_json()["notifications"]
-        reminder = next(item for item in notifications if item["source_type"] == "task")
+        reminder = next(item for item in notifications if item["source_type"] == "event")
         self.assertEqual(reminder["source_id"], created["id"])
-        self.assertEqual(reminder["due_at"], f"{created['due_date']} {due_time}:00")
+        self.assertEqual(
+            reminder["due_at"],
+            (start - timedelta(minutes=10)).strftime("%Y-%m-%d %H:%M:%S"),
+        )
 
     def test_document_folder_search_and_ai_suggestion_do_not_overwrite(self):
         folder = self.client.post(
