@@ -32,6 +32,7 @@
       button.dataset.reportId = item.id;
       const name = document.createElement("strong");
       name.textContent = item.title;
+      button.title = item.title;
       const date = document.createElement("time");
       date.textContent = item.created_at;
       button.append(name, date);

@@ -881,11 +881,11 @@ body[data-page="chat"] .main {
 }
 
 .research-page { display: grid; grid-template-columns: 240px minmax(0, 1fr); gap: 18px; width: min(1180px, 100%); margin: 0 auto; padding: 10px 28px 48px; }
-.research-library { align-self: start; border: 1px solid var(--line); background: var(--panel); }
+.research-library { align-self: start; min-width: 0; border: 1px solid var(--line); background: var(--panel); }
 .research-library__head { display: flex; align-items: center; justify-content: space-between; padding: 15px; border-bottom: 1px solid var(--line); }
 .research-library__head>span:last-child { color: var(--text-faint); font-size: 9px; }
-.research-library__list { display: grid; max-height: 65vh; overflow-y: auto; }
-.research-library__item { display: block; width: 100%; padding: 12px 15px; border-bottom: 1px solid var(--line); color: var(--text-dim); text-align: left; cursor: pointer; }
+.research-library__list { display: grid; grid-template-columns: minmax(0, 1fr); max-height: 65vh; overflow-x: hidden; overflow-y: auto; }
+.research-library__item { display: block; width: 100%; min-width: 0; padding: 12px 15px; border-bottom: 1px solid var(--line); color: var(--text-dim); text-align: left; cursor: pointer; }
 .research-library__item:hover, .research-library__item.is-active { background: var(--accent-soft); color: var(--text); }
 .research-library__item strong { display: block; overflow: hidden; font-size: 10px; font-weight: 500; text-overflow: ellipsis; white-space: nowrap; }
 .research-library__item time { display: block; margin-top: 4px; color: var(--text-faint); font-size: 8px; }
@@ -920,7 +920,7 @@ body[data-page="chat"] .main {
 .research-report[hidden], .research-result[hidden] { display: none; }
 
 @media (max-width: 760px) {
-  .research-page { grid-template-columns: 1fr; padding: 4px 14px 28px; }
+  .research-page { grid-template-columns: minmax(0, 1fr); padding: 4px 14px 28px; }
   .research-library__list { max-height: 210px; }
   .research-prompt, .research-result { padding: 16px; }
   .research-prompt__footer { align-items: flex-start; flex-direction: column; }
