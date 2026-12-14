@@ -47,6 +47,7 @@ TABLES = (
     "learning_history",
     "project_documents",
     "project_conversations",
+    "research_reports",
 )
 
 
