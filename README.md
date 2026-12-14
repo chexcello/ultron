@@ -1,53 +1,62 @@
 # ultron
 
-Ultron is a local AI workspace for chat, notes, documents, calendar, and personal memory. It runs on Flask, SQLite, and [Ollama](https://ollama.com); your workspace data stays on your machine.
+Ultron is a local AI workspace for chat, notes, documents, calendar, and personal memory. It runs with Flask, SQLite, and [Ollama](https://ollama.com), keeping workspace data on your machine.
+
+## What you can do
+
+- Chat with a local Ollama model, search the web when you ask, and use tools to work with your workspace.
+- Create and edit notes and documents, including importing and exporting common text formats and Word files.
+- Keep events, preferences, and useful memories in one local workspace.
+- Run the terminal agent in a project directory to inspect and edit files or run commands.
 
 ## Install
 
-On Linux or macOS, run:
+### Linux and macOS
+
+Run this one-line installer:
 
 ```bash
 curl -fsSL https://raw.githubusercontent.com/excellogalihs/ultron/main/install.sh | bash
 ```
 
-This installs Ultron in `~/ultron` and adds two commands to your Bash, Zsh, or Fish config:
+It clones the repository into `~/ultron` and adds `ultron` and `ultron-agent` commands to your Bash, Zsh, or Fish configuration. Open a new terminal or source the config file named by the installer.
 
-- `ultron` starts the web app.
-- `ultron-agent` starts the terminal agent in the current project directory.
+### Windows
 
-Open a new terminal (or source the config file named by the installer) to use the commands.
+Clone the repository, then run `run.bat` from Command Prompt or PowerShell. The first launch creates a virtual environment and installs Ultron’s Python dependencies.
 
-## Requirements
+## Requirements and model
 
 - Python 3.10 or newer
-- Ollama installed, with a model pulled locally
+- Ollama installed
+- A local model pulled through Ollama
 
-For example:
-
-```bash
-ollama pull gemma3:1b
-```
-
-The launch scripts start `ollama serve` when needed. Ultron lists models installed in Ollama; choose the default in **Settings → AI engine**.
-
-## Run from a clone
-
-If you cloned the repo yourself, start the web app with:
+For the best overall experience, we recommend **`openbmb/minicpm5-2b`**:
 
 ```bash
-./run.sh
+ollama pull openbmb/minicpm5-2b
 ```
 
-On Windows, run `run.bat`. The first launch creates a virtual environment and installs Python dependencies. Then open <http://localhost:5000>.
+The launch scripts start `ollama serve` automatically on Linux and macOS when it isn’t already running. Ultron discovers models installed in Ollama; choose the default in **Settings → AI engine**. You can use any model available in your local Ollama installation.
 
-To use the terminal agent in a project, change to that project and run:
+## Start Ultron
+
+After installing on Linux or macOS, start the web app with:
 
 ```bash
-~/ultron/run-agent.sh
+ultron
 ```
 
-The agent stays in the project directory. Use `/models` to list installed models, `/model NAME` to switch models, and `/help` to see the other commands.
+Or, from a cloned repository, run `./run.sh`. On Windows, run `run.bat`. Open <http://localhost:5000> in your browser.
 
-## Data
+To launch the terminal agent for a project, first change into that project directory, then run:
 
-Ultron stores its database in `instance/ultron.db` and serves the web app locally at `127.0.0.1:5000`. Workspace file tools are scoped to the active workspace.
+```bash
+ultron-agent
+```
+
+The agent starts in the current directory. Use `/models` to list installed models, `/model NAME` to switch models, and `/help` to see the available commands.
+
+## Local data and privacy
+
+Ultron stores its database in `instance/ultron.db` and serves the web app on `127.0.0.1:5000`. Chat inference runs through your configured Ollama server. Web search is optional; when enabled, search queries go to DuckDuckGo.
