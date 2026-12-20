@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-REPO_URL="https://github.com/excellogalihs/ultron.git"
+REPO_URL="https://github.com/chexcello/ultron.git"
 INSTALL_DIR="${ULTRON_INSTALL_DIR:-$HOME/ultron}"
 
 if ! command -v git >/dev/null 2>&1; then

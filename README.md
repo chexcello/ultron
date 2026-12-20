@@ -17,7 +17,7 @@ Ultron is a local AI workspace for chat, notes, documents, calendar, and persona
 Run this one-line installer:
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/excellogalihs/ultron/main/install.sh | bash
+curl -fsSL https://raw.githubusercontent.com/chexcello/ultron/main/install.sh | bash
 ```
 
 It clones the repository into `~/ultron` and adds `ultron` and `ultron-agent` commands to your Bash, Zsh, or Fish configuration. Open a new terminal or source the config file named by the installer.
