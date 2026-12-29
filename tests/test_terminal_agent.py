@@ -10,7 +10,7 @@ import tempfile
 import threading
 import time
 import unittest
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 from ultron import terminal_agent
 from ultron import terminal_tools
@@ -31,6 +31,16 @@ class ToolSchemaTests(unittest.TestCase):
         self.assertEqual(len(names), len(set(names)), "tool names must be unique")
         self.assertEqual(set(names), set(terminal_tools.TOOL_HANDLERS))
         self.assertEqual(set(names), set(terminal_tools.TOOL_NAMES))
+
+    def test_every_tool_dispatches_to_its_own_handler_individually(self):
+        for name in terminal_tools.TOOL_NAMES:
+            with self.subTest(tool=name):
+                handler = Mock(return_value=f"ran {name}")
+                with patch.dict(terminal_tools.TOOL_HANDLERS, {name: handler}):
+                    result = terminal_tools.execute_tool(name, {"probe": name})
+                self.assertEqual(result, f"ran {name}")
+                handler.assert_called_once()
+                self.assertEqual(handler.call_args.args[0], {"probe": name})
 
     def test_schemas_are_ollama_compatible(self):
         for tool in terminal_tools.TOOLS:
@@ -54,6 +64,19 @@ class ToolSchemaTests(unittest.TestCase):
     def test_unknown_tool_raises(self):
         with self.assertRaises(ValueError):
             terminal_tools.execute_tool("not_a_tool", {})
+
+    def test_git_commit_request_gets_only_required_workflow_tools(self):
+        names = {
+            tool["function"]["name"]
+            for tool in terminal_agent._tools_for_prompt("Commit the changes")
+        }
+        self.assertEqual(names, {"git_status", "git_diff", "git_stage", "git_commit"})
+
+        status_names = {
+            tool["function"]["name"]
+            for tool in terminal_agent._tools_for_prompt("Check the Git status of this directory")
+        }
+        self.assertEqual(status_names, {"git_status"})
 
 
 class ToolkitTestCase(unittest.TestCase):
@@ -229,6 +252,37 @@ class GitToolTests(ToolkitTestCase):
         self.call("git_commit", {"message": "denied"}, confirm=_deny)
         self.assertEqual(len(self.git("log", "--oneline").splitlines()), 2)
 
+    def test_remaining_git_tools(self):
+        self.assertEqual(self.call("git_remote"), "No remotes configured.")
+        self.write("new.txt", "new\n")
+        self.call("git_stage", {"paths": ["new.txt"]}, confirm=_approve)
+        self.call("git_unstage", {"paths": ["new.txt"]}, confirm=_approve)
+        with patch.object(terminal_tools, "_git", return_value="ok") as git_call:
+            self.assertEqual(self.call("git_fetch", {"remote": "origin", "prune": True}, confirm=_approve), "ok")
+            self.assertEqual(self.call("git_pull", {"remote": "origin", "branch": "main", "rebase": True}, confirm=_approve), "ok")
+            self.assertEqual(self.call("git_push", {"remote": "origin", "branch": "main", "force": True, "set_upstream": True}, confirm=_approve), "ok")
+            self.assertEqual(self.call("git_merge", {"branch": "feature", "no_ff": True, "message": "merge"}, confirm=_approve), "ok")
+        self.assertEqual(git_call.call_args_list[0].args[1], ["fetch", "--prune", "origin"])
+        self.assertEqual(git_call.call_args_list[1].args[1], ["pull", "--rebase", "origin", "main"])
+        self.assertEqual(git_call.call_args_list[2].args[1], ["push", "--force-with-lease", "-u", "origin", "main"])
+        self.assertEqual(git_call.call_args_list[3].args[1], ["merge", "--no-ff", "-m", "merge", "feature"])
+
+    def test_git_branch_and_tag_switch_delete_paths(self):
+        original = self.git("branch", "--show-current").strip()
+        self.call("git_branch", {"action": "create", "name": "temporary"}, confirm=_approve)
+        self.call("git_branch", {"action": "switch", "name": "temporary"}, confirm=_approve)
+        self.call("git_branch", {"action": "switch", "name": original}, confirm=_approve)
+        self.call("git_branch", {"action": "delete", "name": "temporary"}, confirm=_approve)
+        self.call("git_tag", {"action": "create", "name": "temporary-tag"}, confirm=_approve)
+        self.call("git_tag", {"action": "delete", "name": "temporary-tag"}, confirm=_approve)
+
+    def test_git_stash_show_apply_and_drop(self):
+        self.write("tracked.txt", "changed\n")
+        self.call("git_stash", {"action": "push", "message": "test stash"}, confirm=_approve)
+        self.assertIn("tracked.txt", self.call("git_stash", {"action": "show"}))
+        self.call("git_stash", {"action": "apply"}, confirm=_approve)
+        self.call("git_stash", {"action": "drop"}, confirm=_approve)
+
     def test_branch_stash_tag_and_blame(self):
         self.call("git_branch", {"action": "create", "name": "feature"}, confirm=_approve)
         self.assertIn("feature", self.call("git_branch", {"action": "list"}))
@@ -366,6 +420,51 @@ class WebToolTests(ToolkitTestCase):
         with self.assertRaises(ValueError):
             self.call("http_request", {"url": "ftp://example.com"})
 
+    def test_http_request_get_and_approval_for_post(self):
+        class FakeResponse:
+            status = 200
+            reason = "OK"
+            headers = {"Content-Type": "application/json"}
+
+            def read(self, amount=-1):
+                return b'{"ok":true}'
+
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *exc):
+                return False
+
+        with patch.object(terminal_tools.urlrequest, "urlopen", return_value=FakeResponse()) as open_url:
+            result = self.call("http_request", {"url": "https://example.com/api"})
+            denied = self.call(
+                "http_request", {"url": "https://example.com/api", "method": "POST", "json_body": {"ok": True}},
+                confirm=_deny,
+            )
+        self.assertIn("HTTP 200 OK", result)
+        self.assertIn('"ok":true', result)
+        self.assertIn("denied", denied)
+        open_url.assert_called_once()
+
+    def test_download_file_success(self):
+        class FakeResponse:
+            def __init__(self):
+                self.chunks = iter([b"downloaded", b""])
+
+            def read(self, amount=-1):
+                return next(self.chunks)
+
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *exc):
+                return False
+
+        with patch.object(terminal_tools.urlrequest, "urlopen", return_value=FakeResponse()):
+            result = self.call("download_file", {"url": "https://example.com/file", "path": "target.bin"})
+        self.assertIn("Downloaded", result)
+        self.assertEqual((self.root / "target.bin").read_bytes(), b"downloaded")
+
     def test_download_file_overwrites_only_with_approval(self):
         self.write("target.bin", "existing")
         with self.assertRaises(ValueError):
@@ -433,6 +532,33 @@ class AgentTests(unittest.TestCase):
         self.agent.messages.append({"role": "assistant", "content": "partial"})
         self.agent.discard_cancelled_turn()
         self.assertEqual(len(self.agent.messages), 1)
+
+    def test_repeated_tool_call_runs_once_then_forces_answer(self):
+        tool_call = {
+            "type": "function",
+            "function": {"name": "git_status", "arguments": {"path": str(self.root)}},
+        }
+        responses = [
+            {"message": {"content": "", "tool_calls": [tool_call]}},
+            {"message": {"content": "", "tool_calls": [tool_call]}},
+            {"message": {"content": "The working tree is clean.", "tool_calls": []}},
+        ]
+        tool_requests = []
+
+        def fake_request(*args, **kwargs):
+            tool_requests.append(kwargs.get("tools"))
+            return responses.pop(0)
+
+        with (
+            patch.object(terminal_agent, "_request", side_effect=fake_request),
+            patch.object(terminal_agent, "_tool", return_value="Working tree clean.") as run_tool,
+        ):
+            self.agent.ask("Check the Git status of this directory")
+
+        run_tool.assert_called_once()
+        self.assertEqual(len(tool_requests), 3)
+        self.assertEqual(tool_requests[-1], [])
+        self.assertIn("The working tree is clean.", self.agent.messages[-1]["content"])
 
     def test_local_commands(self):
         handled, kind, message, exit_now = terminal_agent._handle_local_command(

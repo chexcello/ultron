@@ -175,6 +175,10 @@ def _tools_for_prompt(prompt):
         requested = {"web_search"}
     elif words & {"fetch", "read", "open"} and words & {"url", "webpage", "page", "website"}:
         requested = {"fetch_webpage"}
+    elif "commit" in words and not (words & {"history", "log", "show", "list", "inspect"}):
+        # Committing may require checking, staging, reviewing the staged diff,
+        # then committing. Keep those steps available without the whole Git set.
+        requested = {"git_status", "git_diff", "git_stage", "git_commit"}
     elif "status" in words and "git" in words:
         requested = {"git_status"}
     elif "diff" in words and "git" in words:
@@ -503,6 +507,7 @@ class TerminalAgent:
         self.messages[0]["content"] = _system_prompt()
         self.messages.append({"role": "user", "content": prompt})
         request_tools = _tools_for_prompt(prompt)
+        completed_tools = {}
         for _ in range(self.max_rounds):
             self.emit("thinking", "")
             response = _request(
@@ -542,6 +547,7 @@ class TerminalAgent:
                 self.emit("end", "")
                 return
 
+            repeated_call = False
             for position, call in enumerate(clean_calls):
                 if self.cancel_event.is_set():
                     raise AgentCancelled()
@@ -553,18 +559,31 @@ class TerminalAgent:
                 elif not name:
                     result = "Tool error: the model returned a tool call without a name."
                 else:
-                    self.emit("tool", _tool_label(name, args))
-                    try:
-                        result = _tool(name, args, self.cancel_event, self.confirm_command)
-                    except AgentCancelled:
-                        raise
-                    except Exception as error:  # Return tool errors so the model can recover.
-                        result = f"Tool error ({type(error).__name__}): {error}"
+                    key = (name, json.dumps(args, sort_keys=True, ensure_ascii=False))
+                    if key in completed_tools:
+                        result = (
+                            "This exact tool call already ran during this turn. Its result was:\n"
+                            f"{completed_tools[key]}\nAnswer the user using that result; do not call it again."
+                        )
+                        repeated_call = True
+                    else:
+                        self.emit("tool", _tool_label(name, args))
+                        try:
+                            result = _tool(name, args, self.cancel_event, self.confirm_command)
+                        except AgentCancelled:
+                            raise
+                        except Exception as error:  # Return tool errors so the model can recover.
+                            result = f"Tool error ({type(error).__name__}): {error}"
+                        completed_tools[key] = str(result)
                 self.messages.append({
                     "role": "tool",
                     "tool_name": name or "unknown",
                     "content": str(result),
                 })
+            if repeated_call:
+                # Some Ollama models ignore a successful tool result and request
+                # the same operation repeatedly. Force the next round to answer.
+                request_tools = []
         raise RuntimeError(
             f"Tool loop limit reached after {self.max_rounds} rounds. Ask the agent to continue."
         )
