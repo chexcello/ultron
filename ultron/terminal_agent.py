@@ -1,7 +1,6 @@
 """Interactive local coding agent backed by Ollama's native tool calling."""
 
 import argparse
-import hashlib
 import json
 import os
 from pathlib import Path
@@ -138,7 +137,7 @@ def _friendly_ollama_error(message, model):
 DEFAULT_NUM_CTX = 16384
 DEFAULT_TEMPERATURE = 0.3
 DEFAULT_KEEP_ALIVE = "30m"
-REQUEST_TIMEOUT = 60
+REQUEST_TIMEOUT = 120
 
 
 def _prediction_limit(tools):
@@ -764,54 +763,6 @@ def _save_transcript(agent, raw_path=""):
     return f"Saved the transcript to {target}"
 
 
-def _session_directory(cwd=None):
-    project = str(Path(cwd or Path.cwd()).resolve())
-    key = hashlib.sha256(project.encode("utf-8")).hexdigest()[:20]
-    return Path.home() / ".local" / "state" / "ultron-agent" / "sessions" / key
-
-
-def _session_path(cwd, session_id):
-    return _session_directory(cwd) / f"{session_id}.json"
-
-
-def _load_session(cwd):
-    directory = _session_directory(cwd)
-    try:
-        candidates = sorted(directory.glob("*.json"), key=lambda path: path.stat().st_mtime, reverse=True)
-        for path in candidates:
-            try:
-                data = json.loads(path.read_text(encoding="utf-8"))
-            except (OSError, ValueError):
-                continue
-            if not isinstance(data, dict):
-                continue
-            if data.get("cwd") == str(Path(cwd).resolve()) and isinstance(data.get("messages"), list):
-                return path.stem, data
-    except OSError:
-        pass
-    return f"session-{time.time_ns()}", None
-
-
-def _persist_session(agent, cwd, session_id):
-    target = _session_path(cwd, session_id)
-    payload = {
-        "cwd": str(Path(cwd).resolve()),
-        "session_id": session_id,
-        "updated_at": time.strftime("%Y-%m-%dT%H:%M:%S"),
-        "model": agent.model,
-        "thinking": agent.thinking,
-        "messages": agent.messages,
-    }
-    try:
-        target.parent.mkdir(parents=True, exist_ok=True)
-        temporary = target.with_suffix(".json.tmp")
-        temporary.write_text(json.dumps(payload, ensure_ascii=False), encoding="utf-8")
-        temporary.replace(target)
-    except (OSError, TypeError, ValueError):
-        return False
-    return True
-
-
 def _handle_local_command(agent, prompt):
     """Handle a slash command.
 
@@ -903,24 +854,6 @@ def _interactive(agent):
     import curses
 
     transcript = []
-    session_id, saved_session = _load_session(Path.cwd())
-    if saved_session:
-        saved_messages = saved_session.get("messages")
-        if saved_messages and isinstance(saved_messages[0], dict) and saved_messages[0].get("role") == "system":
-            agent.messages = saved_messages
-            agent.messages[0]["content"] = _system_prompt()
-        if saved_session.get("model"):
-            agent.model = saved_session["model"]
-        agent.thinking = bool(saved_session.get("thinking", agent.thinking))
-        for message in agent.messages[1:]:
-            role = message.get("role")
-            content = message.get("content") or ""
-            if role == "user":
-                transcript.append(("user", content))
-            elif role == "assistant" and content:
-                transcript.append(("assistant", content))
-            elif role == "tool":
-                transcript.append(("tool", f"{message.get('tool_name', 'Tool')}: {content}"))
     events_lock = threading.Lock()
     worker = None
     approval = {"current": None}
@@ -980,7 +913,7 @@ def _interactive(agent):
     palette_restore = [None]
 
     def run(screen):
-        nonlocal worker, session_id
+        nonlocal worker
         worker_started = None
         try:
             curses.curs_set(1)
@@ -988,7 +921,7 @@ def _interactive(agent):
             pass
         curses.raw()
         screen.keypad(True)
-        screen.timeout(100)
+        screen.timeout(250)
         if curses.has_colors():
             curses.start_color()
             try:
@@ -1022,7 +955,6 @@ def _interactive(agent):
         history = []
         history_index = 0
         history_draft = ""
-        _persist_session(agent, Path.cwd(), session_id)
         closing = False
         while not closing:
             height, width = screen.getmaxyx()
@@ -1057,6 +989,8 @@ def _interactive(agent):
             for kind, text in snapshot:
                 if kind == "thinking":
                     continue
+                if kind == "user" and rows:
+                    rows.extend((("gap", "", ""), ("gap", "", "")))
                 in_code = False
                 for paragraph in str(text).splitlines() or [""]:
                     if kind == "assistant" and paragraph.lstrip().startswith("```"):
@@ -1140,7 +1074,7 @@ def _interactive(agent):
                     "Working through the code", "Checking the details",
                 )
                 phase = phases[(elapsed // 3) % len(phases)]
-                spinner = "|/-\\"[int(time.monotonic() * 8) % 4]
+                spinner = "|/-\\"[int(time.monotonic() * 4) % 4]
                 status = f"{spinner} {phase} · {elapsed}s · Ctrl+C to stop"
             else:
                 status = ""
@@ -1214,7 +1148,6 @@ def _interactive(agent):
                         "status",
                         f"Thinking is now {'on' if agent.thinking else 'off'}.",
                     ))
-                _persist_session(agent, Path.cwd(), session_id)
             elif key == "\x03":
                 if worker and worker.is_alive():
                     agent.cancel_current()
@@ -1235,40 +1168,13 @@ def _interactive(agent):
                 history.append(prompt)
                 history_index = len(history)
                 history_draft = ""
-                request_cwd = Path.cwd()
-                if prompt.startswith("/cwd "):
-                    _persist_session(agent, request_cwd, session_id)
                 handled, kind, message, should_exit = _handle_local_command(agent, prompt)
                 if should_exit:
                     closing = True
                 elif handled:
-                    if Path.cwd() != request_cwd:
-                        session_id, cwd_session = _load_session(Path.cwd())
-                        with events_lock:
-                            transcript.clear()
-                            if cwd_session:
-                                loaded_messages = cwd_session.get("messages")
-                                if cwd_session.get("model"):
-                                    agent.model = cwd_session["model"]
-                                agent.thinking = bool(cwd_session.get("thinking", agent.thinking))
-                                if loaded_messages and loaded_messages[0].get("role") == "system":
-                                    agent.messages = loaded_messages
-                                    agent.messages[0]["content"] = _system_prompt()
-                                    for saved_message in loaded_messages[1:]:
-                                        saved_role = saved_message.get("role")
-                                        saved_content = saved_message.get("content") or ""
-                                        if saved_role == "user":
-                                            transcript.append(("user", saved_content))
-                                        elif saved_role == "assistant" and saved_content:
-                                            transcript.append(("assistant", saved_content))
-                                        elif saved_role == "tool":
-                                            transcript.append(("tool", saved_content))
-                            else:
-                                agent.clear()
                     if message:
                         with events_lock:
                             transcript.append((kind, message))
-                    _persist_session(agent, Path.cwd(), session_id)
                 else:
                     with events_lock:
                         transcript.append(("user", prompt))
@@ -1283,8 +1189,6 @@ def _interactive(agent):
                             agent.emit("cancelled", "")
                         except Exception as error:
                             agent.emit("error", str(error))
-                        finally:
-                            _persist_session(agent, Path.cwd(), session_id)
 
                     worker = threading.Thread(target=work, daemon=True)
                     worker.start()
