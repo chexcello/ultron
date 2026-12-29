@@ -1103,7 +1103,7 @@ def _interactive(agent):
                 if kind == "user":
                     tools_since_user = False
                 elif kind == "assistant" and tools_since_user:
-                    rows.append(("gap", "", ""))
+                    rows.extend((("gap", "", ""), ("gap", "", "")))
                     tools_since_user = False
                 elif kind == "tool":
                     tools_since_user = True
