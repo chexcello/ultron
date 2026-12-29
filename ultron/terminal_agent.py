@@ -122,6 +122,105 @@ DEFAULT_NUM_CTX = 16384
 DEFAULT_TEMPERATURE = 0.3
 DEFAULT_KEEP_ALIVE = "30m"
 
+# Ollama re-processes the tool schemas on every chat round. Keep common coding
+# tools available, and only add specialist groups when the request points to
+# them. This cuts prompt-prefill work for both ordinary chat and focused tasks.
+_CORE_TOOL_NAMES = {
+    "list_directory", "tree", "read_file", "read_files", "write_file", "edit_file",
+    "search_files", "find_files", "git_status", "git_diff", "run_command",
+    "project_overview", "python_check", "run_tests", "undo_change",
+}
+_TOOL_GROUPS = {
+    "git": {"git_log", "git_show", "git_branch", "git_stage", "git_unstage", "git_commit",
+            "git_restore", "git_stash", "git_blame", "git_remote", "git_fetch", "git_pull",
+            "git_push", "git_tag", "git_merge"},
+    "web": {"web_search", "fetch_webpage", "http_request", "download_file"},
+    "system": {"start_process", "process_status", "process_list", "stop_process", "system_info",
+               "disk_usage", "environment_info", "which_command"},
+    "files": {"get_file_info", "checksum_file", "create_directory", "move_file", "copy_file",
+              "delete_file", "delete_directory", "diff_files"},
+    "project": {"find_todos", "code_stats"},
+}
+
+
+def _tools_for_prompt(prompt):
+    """Return a small, relevant schema set for this turn."""
+    text = (prompt or "").casefold()
+    words = set(text.replace("/", " ").replace("-", " ").split())
+
+    # Clear one-step requests use only their matching schema. Multi-step and
+    # ambiguous requests continue to get the broader category set below.
+    requested = set()
+    if words & {"make", "create"} and words & {"folder", "directory"}:
+        requested = {"create_directory"}
+    elif words & {"list", "show", "open"} and words & {"folder", "directory"}:
+        requested = {"list_directory", "tree"}
+    elif words & {"read", "open"} and words & {"file"}:
+        requested = {"read_file"}
+    elif words & {"delete", "remove"} and words & {"folder", "directory"}:
+        requested = {"delete_directory"}
+    elif words & {"delete", "remove"} and words & {"file", "files"}:
+        requested = {"delete_file"}
+    elif words & {"copy", "duplicate"} and words & {"file", "files"}:
+        requested = {"copy_file"}
+    elif words & {"move", "rename"} and words & {"file", "files"}:
+        requested = {"move_file"}
+    elif "checksum" in words and words & {"file", "files"}:
+        requested = {"checksum_file"}
+    elif words & {"info", "metadata", "details"} and words & {"file", "files"}:
+        requested = {"get_file_info"}
+    elif words & {"search", "find"} and words & {"file", "files"}:
+        requested = {"search_files"} if words & {"content", "text", "string", "pattern"} else {"find_files"}
+    elif "web" in words and words & {"search", "find", "research"}:
+        requested = {"web_search"}
+    elif words & {"fetch", "read", "open"} and words & {"url", "webpage", "page", "website"}:
+        requested = {"fetch_webpage"}
+    elif "status" in words and "git" in words:
+        requested = {"git_status"}
+    elif "diff" in words and "git" in words:
+        requested = {"git_diff"}
+    elif words & {"run", "execute"} and words & {"test", "tests", "suite"}:
+        requested = {"run_tests"}
+    elif words & {"overview", "summary"} and words & {"project", "repo", "repository"}:
+        requested = {"project_overview"}
+    elif "todos" in words or "todo" in words:
+        requested = {"find_todos"}
+    elif words & {"disk", "storage"} and words & {"usage", "space", "size"}:
+        requested = {"disk_usage"}
+    elif words & {"process", "processes"} and words & {"list", "show"}:
+        requested = {"process_list"}
+    elif "system" in words and words & {"info", "information", "details"}:
+        requested = {"system_info"}
+    if requested:
+        return [tool for tool in TOOLS if tool["function"]["name"] in requested]
+
+    # Ordinary questions and conversation do not need a local tool catalog.
+    action_words = {
+        "fix", "change", "edit", "write", "create", "build", "implement", "add", "remove",
+        "delete", "rename", "move", "copy", "read", "open", "show", "list", "find", "search",
+        "inspect", "investigate", "check", "test", "run", "execute", "install", "start", "stop", "debug",
+        "project", "file", "folder", "directory", "code", "repo", "repository", "git", "branch",
+        "commit", "stage", "push", "pull", "web", "website", "url", "http", "internet", "search",
+        "download", "process", "terminal", "command", "system", "disk", "environment", "todo",
+        "current", "latest", "recent", "news", "weather", "research",
+    }
+    if not (words & action_words):
+        return []
+
+    names = set(_CORE_TOOL_NAMES)
+    group_terms = {
+        "git": {"git", "branch", "commit", "stage", "push", "pull", "stash", "merge", "remote", "tag", "blame"},
+        "web": {"web", "website", "url", "http", "internet", "online", "research", "source", "download",
+                "current", "latest", "recent", "news", "weather"},
+        "system": {"process", "terminal", "command", "system", "disk", "environment", "executable"},
+        "files": {"file", "folder", "directory", "rename", "move", "copy", "delete", "checksum", "diff"},
+        "project": {"todo", "todos", "stats", "statistics", "overview"},
+    }
+    for group, terms in group_terms.items():
+        if words & terms:
+            names.update(_TOOL_GROUPS[group])
+    return [tool for tool in TOOLS if tool["function"]["name"] in names]
+
 
 def _num_ctx():
     raw = (os.environ.get("ULTRON_NUM_CTX") or "").strip()
@@ -157,7 +256,7 @@ def _default_thinking():
 
 def _request(
     base_url, model, messages, on_delta=None, cancel_event=None, set_response=None,
-    num_ctx=None, thinking=False,
+    num_ctx=None, thinking=False, tools=None,
 ):
     """Stream one Ollama chat turn, merging streamed tool-call fragments."""
     on_delta = on_delta or (lambda kind, text: None)
@@ -167,7 +266,7 @@ def _request(
     payload = {
         "model": model,
         "messages": messages,
-        "tools": TOOLS,
+        "tools": TOOLS if tools is None else tools,
         "stream": True,
         "think": bool(thinking),
         "keep_alive": _keep_alive(),
@@ -403,12 +502,13 @@ class TerminalAgent:
         # The user may have changed directories with /cwd since the last turn.
         self.messages[0]["content"] = _system_prompt()
         self.messages.append({"role": "user", "content": prompt})
+        request_tools = _tools_for_prompt(prompt)
         for _ in range(self.max_rounds):
             self.emit("thinking", "")
             response = _request(
                 self.base_url, self.model, self.messages, self.emit,
                 self.cancel_event, self.set_response, num_ctx=getattr(self, "num_ctx", None),
-                thinking=self.thinking,
+                thinking=self.thinking, tools=request_tools,
             )
             message = response.get("message") or {}
             raw_calls = message.get("tool_calls") or []
