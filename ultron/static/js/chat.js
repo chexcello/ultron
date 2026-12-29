@@ -16,6 +16,7 @@
   const attachmentRemove = document.getElementById("chat-attachment-remove");
   const sendBtn = document.getElementById("chat-send");
   const stopBtn = document.getElementById("chat-stop");
+  const thinkingBtn = document.getElementById("composer-thinking");
   const titleEl = document.getElementById("chat-title");
   const deleteBtn = document.getElementById("delete-conversation");
   const renameBtn = document.getElementById("rename-conversation");
@@ -37,6 +38,16 @@
   let activeController = null;
   let pendingAttachment = null;
   let uploadingAttachment = false;
+  let thinkingEnabled = app.dataset.thinking === "1";
+
+  const syncThinkingButton = () => {
+    if (!thinkingBtn) return;
+    thinkingBtn.setAttribute("aria-pressed", thinkingEnabled ? "true" : "false");
+    thinkingBtn.title = thinkingEnabled
+      ? "Model thinking is on (slower, deeper reasoning). Click to turn off."
+      : "Model thinking is off (faster). Click to turn on.";
+  };
+  syncThinkingButton();
 
   const autoResize = () => {
     input.style.height = "auto";
@@ -382,7 +393,11 @@
           "Content-Type": "application/json",
           Accept: "text/event-stream",
         },
-        body: JSON.stringify({ ...(content ? { content } : {}), document_id: documentId }),
+        body: JSON.stringify({
+          ...(content ? { content } : {}),
+          document_id: documentId,
+          thinking: thinkingEnabled,
+        }),
       });
 
       if (!response.ok) {
@@ -461,6 +476,19 @@
     attachmentChip.hidden = true;
     attachmentInput.value = "";
     await startStream(content, documentId);
+  });
+
+  thinkingBtn?.addEventListener("click", async () => {
+    const enabled = !thinkingEnabled;
+    thinkingEnabled = enabled;
+    syncThinkingButton();
+    try {
+      await Ultron.api("/api/settings/thinking", { method: "POST", body: { enabled } });
+    } catch (error) {
+      thinkingEnabled = !enabled;
+      syncThinkingButton();
+      Ultron.toast(error.message || "Could not save the thinking setting.", "error");
+    }
   });
 
   attachButton?.addEventListener("click", () => attachmentInput.click());

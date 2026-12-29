@@ -26,6 +26,7 @@ DEFAULT_SETTINGS = {
     "accent": "violet",
     "font": "jetbrains",
     "web_search_enabled": "1",
+    "thinking_enabled": "0",
     "event_reminder_minutes": "10",
     "chat_send_key": "enter",
 }

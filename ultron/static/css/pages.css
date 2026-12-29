@@ -880,6 +880,34 @@ body[data-page="chat"] .main {
   color: var(--text-faint);
 }
 
+.composer__thinking {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 3px 8px;
+  border: 1px solid var(--line-strong);
+  border-radius: 999px;
+  background: transparent;
+  color: var(--text-muted);
+  font: inherit;
+  letter-spacing: 0.04em;
+  cursor: pointer;
+  transition: color 120ms ease, border-color 120ms ease, background-color 120ms ease;
+}
+
+.composer__thinking:hover {
+  color: var(--text);
+  border-color: var(--accent-line);
+}
+
+.composer__thinking[aria-pressed="true"] {
+  background: var(--accent-soft);
+  border-color: var(--accent-line);
+  color: var(--accent-bright);
+}
+
+.composer__thinking svg { display: block; }
+
 .research-page { display: grid; grid-template-columns: 240px minmax(0, 1fr); gap: 18px; width: min(1180px, 100%); margin: 0 auto; padding: 10px 28px 48px; }
 .research-library { align-self: start; min-width: 0; border: 1px solid var(--line); background: var(--panel); }
 .research-library__head { display: flex; align-items: center; justify-content: space-between; padding: 15px; border-bottom: 1px solid var(--line); }
@@ -2494,7 +2522,7 @@ body[data-page="chat"] .main {
     padding: 10px 12px 9px;
   }
 
-  .composer__meta span:first-child {
+  .composer__meta-left > span:first-child {
     display: none;
   }
 

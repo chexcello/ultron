@@ -103,7 +103,62 @@ def _installed_models(base_url):
 # Ollama request handling
 # ---------------------------------------------------------------------------
 
-def _request(base_url, model, messages, on_delta=None, cancel_event=None, set_response=None):
+def _friendly_ollama_error(message, model):
+    text = (message or "").strip()
+    lowered = text.lower()
+    if "exceeds the available context size" in lowered or (
+        "context" in lowered and "tokens" in lowered and "exceed" in lowered
+    ):
+        return (
+            f"{text}\n"
+            "The terminal agent needs a larger model context than Ollama is using. "
+            "Try again after restarting the agent, or set a larger context with "
+            "ULTRON_NUM_CTX=16384 (or higher). "
+            f"You can also use a smaller model or run: ollama run {model} (check its context settings)."
+        )
+    return text
+
+DEFAULT_NUM_CTX = 16384
+DEFAULT_TEMPERATURE = 0.3
+DEFAULT_KEEP_ALIVE = "30m"
+
+
+def _num_ctx():
+    raw = (os.environ.get("ULTRON_NUM_CTX") or "").strip()
+    if not raw:
+        return DEFAULT_NUM_CTX
+    try:
+        value = int(raw)
+    except ValueError:
+        return DEFAULT_NUM_CTX
+    return max(2048, value)
+
+
+def _temperature():
+    raw = (os.environ.get("ULTRON_TEMPERATURE") or "").strip()
+    try:
+        return max(0.0, min(2.0, float(raw))) if raw else DEFAULT_TEMPERATURE
+    except ValueError:
+        return DEFAULT_TEMPERATURE
+
+
+def _keep_alive():
+    return (os.environ.get("ULTRON_KEEP_ALIVE") or DEFAULT_KEEP_ALIVE).strip() or DEFAULT_KEEP_ALIVE
+
+
+def _default_thinking():
+    raw = (os.environ.get("ULTRON_THINK") or "").strip().casefold()
+    if raw in {"1", "true", "yes", "on"}:
+        return True
+    if raw in {"0", "false", "no", "off"}:
+        return False
+    return False
+
+
+def _request(
+    base_url, model, messages, on_delta=None, cancel_event=None, set_response=None,
+    num_ctx=None, thinking=False,
+):
     """Stream one Ollama chat turn, merging streamed tool-call fragments."""
     on_delta = on_delta or (lambda kind, text: None)
     cancel_event = cancel_event or threading.Event()
@@ -114,7 +169,9 @@ def _request(base_url, model, messages, on_delta=None, cancel_event=None, set_re
         "messages": messages,
         "tools": TOOLS,
         "stream": True,
-        "think": True,
+        "think": bool(thinking),
+        "keep_alive": _keep_alive(),
+        "options": {"num_ctx": num_ctx or _num_ctx(), "temperature": _temperature()},
     }
 
     def open_response(include_thinking):
@@ -140,10 +197,15 @@ def _request(base_url, model, messages, on_delta=None, cancel_event=None, set_re
                 except HTTPError as fallback_error:
                     fallback_detail = fallback_error.read().decode("utf-8", "replace").strip()
                     raise RuntimeError(
-                        fallback_detail or f"Ollama returned HTTP {fallback_error.code}."
+                        _friendly_ollama_error(
+                            fallback_detail or f"Ollama returned HTTP {fallback_error.code}.",
+                            model,
+                        )
                     ) from fallback_error
             else:
-                raise RuntimeError(detail or f"Ollama returned HTTP {error.code}.") from error
+                raise RuntimeError(
+                    _friendly_ollama_error(detail or f"Ollama returned HTTP {error.code}.", model)
+                ) from error
     except URLError as error:
         raise URLError(f"Cannot reach Ollama at {base_url}: {error.reason}") from error
 
@@ -166,7 +228,7 @@ def _request(base_url, model, messages, on_delta=None, cancel_event=None, set_re
             except ValueError:
                 continue
             if event.get("error"):
-                raise RuntimeError(str(event["error"]))
+                raise RuntimeError(_friendly_ollama_error(str(event["error"]), model))
             message = event.get("message") or {}
             thinking = message.get("thinking") or ""
             content = message.get("content") or ""
@@ -274,6 +336,7 @@ class TerminalAgent:
         self.model = model
         self.on_event = on_event
         self.max_rounds = max_rounds
+        self.thinking = _default_thinking()
         self.confirm_command = None
         self.messages = [{"role": "system", "content": _system_prompt()}]
         self.cancel_event = threading.Event()
@@ -344,7 +407,8 @@ class TerminalAgent:
             self.emit("thinking", "")
             response = _request(
                 self.base_url, self.model, self.messages, self.emit,
-                self.cancel_event, self.set_response,
+                self.cancel_event, self.set_response, num_ctx=getattr(self, "num_ctx", None),
+                thinking=self.thinking,
             )
             message = response.get("message") or {}
             raw_calls = message.get("tool_calls") or []
@@ -424,7 +488,7 @@ def _style(text, code):
 
 def _command_help_short():
     return (
-        "/model NAME · /models · /cwd PATH · /tools · /status · /undo · "
+        "/model NAME · /think [on|off] · /models · /cwd PATH · /tools · /status · /undo · "
         "/save [PATH] · /compact [N] · /clear · /help · /quit"
     )
 
@@ -433,6 +497,7 @@ def _command_help_block():
     return "\n".join((
         "Commands:",
         "  /model NAME   switch the Ollama model",
+        "  /think [on|off] toggle model thinking (slower, deeper reasoning; F2 in the TUI)",
         "  /models       list installed models",
         "  /cwd PATH     change the working directory",
         "  /tools        list the available tools",
@@ -482,12 +547,24 @@ def _handle_local_command(agent, prompt):
         return True, "status", _command_help_block(), False
     if text == "/tools":
         return True, "status", f"Tools ({len(TOOLS)}): {tools_summary()}", False
+    if text == "/think" or text.startswith("/think "):
+        arg = text.split(None, 1)[1].strip().casefold() if " " in text else ""
+        if arg in {"on", "1", "true", "yes"}:
+            agent.thinking = True
+        elif arg in {"off", "0", "false", "no"}:
+            agent.thinking = False
+        elif arg:
+            return True, "error", "Usage: /think [on|off]", False
+        else:
+            agent.thinking = not agent.thinking
+        return True, "status", f"Thinking is now {'on' if agent.thinking else 'off'}.", False
     if text == "/models":
         models = _installed_models(agent.base_url)
         return True, "status", "Installed models: " + (" · ".join(models) if models else "none found"), False
     if text == "/status":
         return True, "status", "\n".join((
             f"Model: {agent.model}",
+            f"Thinking: {'on' if agent.thinking else 'off'}",
             f"Ollama: {agent.base_url}",
             f"Working directory: {Path.cwd()}",
             f"Tools: {len(TOOLS)}",
@@ -641,13 +718,21 @@ def _interactive(agent):
                     status_row = max(3, height - 3)
                     input_row = max(4, height - 2)
                     screen.addnstr(0, header_left, "ULTRON AGENT", max(1, width - header_left), brand)
-                    screen.addnstr(1, header_left, f"{agent.model} · {Path.cwd()}", max(1, width - header_left), curses.A_DIM)
+                    screen.addnstr(
+                        1, header_left,
+                        f"{agent.model} · Thinking {'ON' if agent.thinking else 'OFF'} (F2) · {Path.cwd()}",
+                        max(1, width - header_left), curses.A_DIM,
+                    )
                 else:
                     conversation_top = 4
                     status_row = height - 4
                     input_row = height - 2
                     screen.addnstr(1, header_left, "ULTRON AGENT", max(1, width - header_left), brand)
-                    screen.addnstr(2, header_left, f"{agent.model}  ·  {Path.cwd()}", max(1, width - header_left), curses.A_DIM)
+                    screen.addnstr(
+                        2, header_left,
+                        f"{agent.model}  ·  Thinking {'ON' if agent.thinking else 'OFF'} (F2)  ·  {Path.cwd()}",
+                        max(1, width - header_left), curses.A_DIM,
+                    )
                     screen.hline(3, 1, curses.ACS_HLINE, max(1, width - 2))
             except curses.error:
                 pass
@@ -786,7 +871,14 @@ def _interactive(agent):
                         with events_lock:
                             transcript.append(("status", "Permission denied. The action was not run."))
                 continue
-            if key == "\x03":
+            if key == curses.KEY_F2:
+                agent.thinking = not agent.thinking
+                with events_lock:
+                    transcript.append((
+                        "status",
+                        f"Thinking is now {'on' if agent.thinking else 'off'}.",
+                    ))
+            elif key == "\x03":
                 if worker and worker.is_alive():
                     agent.cancel_current()
                     with events_lock:
@@ -922,7 +1014,7 @@ def _run_prompt(agent, prompt):
 
 
 def _run_repl(agent):
-    print(_style(" ultron", "1;35") + f"  {agent.model} · {Path.cwd()}")
+    print(_style(" ultron", "1;35") + f"  {agent.model} · Thinking {'on' if agent.thinking else 'off'} · {Path.cwd()}")
     print("Commands: " + _command_help_short())
     while True:
         try:
@@ -970,6 +1062,10 @@ def main(argv=None):
     parser.add_argument("--cwd", help="Change to this directory before starting.")
     parser.add_argument("-p", "--prompt", help="Run one prompt and exit.")
     parser.add_argument("--list-tools", action="store_true", help="List tools and exit.")
+    parser.add_argument("--think", dest="thinking", action="store_true", default=None,
+                        help="Enable model thinking (slower, deeper reasoning).")
+    parser.add_argument("--no-think", dest="thinking", action="store_false",
+                        help="Disable model thinking (faster; default).")
     parser.add_argument("--no-color", action="store_true", help="Disable ANSI colors.")
     parser.add_argument("--version", action="version", version=f"ultron-agent {APP_VERSION}")
     args = parser.parse_args(argv)
@@ -993,6 +1089,8 @@ def main(argv=None):
     if not model_was_explicit and installed and model not in installed:
         model = installed[0]
     agent = TerminalAgent(base_url, model)
+    if args.thinking is not None:
+        agent.thinking = args.thinking
     if args.prompt is not None:
         return _run_prompt(agent, args.prompt)
 

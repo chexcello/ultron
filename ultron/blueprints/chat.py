@@ -22,13 +22,14 @@ from flask import (
 
 from ..constants import DEFAULT_MODEL, MAX_CHAT_ATTACHMENT_LENGTH
 from ..db import get_db
-from ..helpers import get_settings, now_str
+from ..helpers import clear_settings_cache, get_settings, now_str
 from ..services import ollama, web_search, workspace_tools
 from ..services.learning import retrieve_experiences, retrieve_failures, record_success
 from ..services.memory import memory_context
 from ..services.memory_extraction import extract_explicit_memories
 from ..services.workspace_search import retrieve_context
 from ..services.research_titles import split_report_title
+from .settings import _upsert
 
 bp = Blueprint("chat", __name__)
 
@@ -252,6 +253,7 @@ def _render_page(conversation_id=None):
         conversation=conversation,
         messages=messages,
         default_model=DEFAULT_MODEL,
+        settings=settings,
     )
 
 
@@ -370,7 +372,10 @@ def api_run_research():
         yield _sse("status", {"message": f"Writing the report with {model}…"})
         report = ""
         try:
-            for token in ollama.stream_chat(base_url=base_url, model=model, messages=messages, temperature=_temperature(), include_thinking=False):
+            for token in ollama.stream_chat(
+                base_url=base_url, model=model, messages=messages,
+                temperature=_temperature(), include_thinking=False, think=False,
+            ):
                 if isinstance(token, str) and token:
                     report += token
                     yield _sse("token", {"token": token})
@@ -720,16 +725,30 @@ def _persist_reply(database_path, conversation_id, reply, finished_at, document_
         connection.close()
 
 
+@bp.post("/api/settings/thinking")
+def api_set_thinking():
+    data = request.get_json(silent=True) or {}
+    enabled = bool(data.get("enabled"))
+    db = get_db()
+    _upsert(db, "thinking_enabled", "1" if enabled else "0")
+    db.commit()
+    clear_settings_cache()
+    return jsonify(ok=True, enabled=enabled)
+
+
 @bp.post("/api/conversations/<int:conversation_id>/stream")
 def api_stream_reply(conversation_id):
     data = request.get_json(silent=True) or {}
     content = (data.get("content") or "").strip()
     requested_document_id = data.get("document_id")
+    settings = get_settings()
+    thinking = data.get("thinking")
+    if not isinstance(thinking, bool):
+        thinking = settings.get("thinking_enabled", "0") == "1"
     db = get_db()
     conversation = _get_conversation(db, conversation_id)
     if conversation is None:
         return jsonify(error="Conversation not found."), 404
-    settings = get_settings()
 
     if content and len(content) > MAX_MESSAGE_LENGTH:
         return jsonify(error="Message is too long."), 400
@@ -916,6 +935,7 @@ def api_stream_reply(conversation_id):
                     messages=model_messages,
                     temperature=temperature,
                     include_thinking=True,
+                    think=thinking,
                 ):
                     if isinstance(token, dict) and token.get("type") == "thinking":
                         yield _sse("thinking", {"text": token.get("text", "")})

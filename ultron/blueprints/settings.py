@@ -158,6 +158,7 @@ def save():
         chat_send_key = DEFAULT_SETTINGS["chat_send_key"]
 
     web_search_enabled = "1" if form.get("web_search_enabled") == "1" else "0"
+    thinking_enabled = "1" if form.get("thinking_enabled") == "1" else "0"
     try:
         event_reminder_minutes = int(form.get("event_reminder_minutes", get_settings().get("event_reminder_minutes", "10")))
     except (TypeError, ValueError):
@@ -188,6 +189,7 @@ def save():
     _upsert(db, "font", font)
     _upsert(db, "chat_send_key", chat_send_key)
     _upsert(db, "web_search_enabled", web_search_enabled)
+    _upsert(db, "thinking_enabled", thinking_enabled)
     _upsert(db, "event_reminder_minutes", event_reminder_minutes)
     db.commit()
     clear_settings_cache()

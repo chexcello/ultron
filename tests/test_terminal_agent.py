@@ -464,6 +464,48 @@ class AgentTests(unittest.TestCase):
         )
         self.assertTrue(exit_now)
 
+    def test_think_command_toggles_state(self):
+        self.assertFalse(self.agent.thinking)
+        handled, kind, message, _ = terminal_agent._handle_local_command(self.agent, "/think")
+        self.assertTrue(handled)
+        self.assertEqual(kind, "status")
+        self.assertTrue(self.agent.thinking)
+        self.assertIn("on", message)
+
+        _, kind, _, _ = terminal_agent._handle_local_command(self.agent, "/think off")
+        self.assertEqual(kind, "status")
+        self.assertFalse(self.agent.thinking)
+
+        _, kind, _, _ = terminal_agent._handle_local_command(self.agent, "/think maybe")
+        self.assertEqual(kind, "error")
+
+    def test_request_includes_thinking_temperature_and_keep_alive(self):
+        class FakeResponse:
+            def __iter__(self):
+                return iter([b'{"message":{"content":"ok"},"done":true}\n'])
+
+            def close(self):
+                pass
+
+        captured = []
+
+        def fake_urlopen(request, timeout=None):
+            captured.append(json.loads(request.data))
+            return FakeResponse()
+
+        with patch.object(terminal_agent.urlrequest, "urlopen", side_effect=fake_urlopen):
+            terminal_agent._request(
+                "http://localhost:11434", "test-model",
+                [{"role": "user", "content": "hi"}], thinking=False,
+            )
+            terminal_agent._request(
+                "http://localhost:11434", "test-model",
+                [{"role": "user", "content": "hi"}], thinking=True,
+            )
+        self.assertEqual([item["think"] for item in captured], [False, True])
+        self.assertEqual(captured[0]["options"]["temperature"], 0.3)
+        self.assertEqual(captured[0]["keep_alive"], "30m")
+
     def test_cwd_command_changes_directory(self):
         target = self.root / "sub"
         target.mkdir()

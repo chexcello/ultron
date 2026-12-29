@@ -26,6 +26,9 @@ ultron_start_ollama() {
   fi
 
   echo "[ultron] Starting Ollama server..."
+  export OLLAMA_KEEP_ALIVE="${OLLAMA_KEEP_ALIVE:-30m}"
+  export OLLAMA_NUM_PARALLEL="${OLLAMA_NUM_PARALLEL:-1}"
+  export OLLAMA_VULKAN="${OLLAMA_VULKAN:-1}"
   local log_dir="${XDG_CACHE_HOME:-$HOME/.cache}/ultron"
   mkdir -p "$log_dir"
   nohup ollama serve >> "$log_dir/ollama.log" 2>&1 </dev/null &

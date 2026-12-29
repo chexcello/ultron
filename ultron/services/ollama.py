@@ -97,15 +97,13 @@ def status(base_url):
         }
 
 
-def stream_chat(base_url, model, messages, temperature=0.7, timeout=300, include_thinking=False):
-    """Yield answer chunks, and optionally separate reasoning chunks."""
-    payload = {
-        "model": model,
-        "messages": messages,
-        "stream": True,
-        "think": True,
-        "options": {"temperature": temperature},
-    }
+# Keep runner options identical to the terminal agent so switching between the
+# web UI and the agent does not reload the model and evict its prompt cache.
+DEFAULT_NUM_CTX = 16384
+DEFAULT_KEEP_ALIVE = "30m"
+
+
+def _open_chat_stream(base_url, payload, timeout):
     request = urlrequest.Request(
         f"{normalize_base_url(base_url)}/api/chat",
         data=json.dumps(payload).encode("utf-8"),
@@ -115,9 +113,46 @@ def stream_chat(base_url, model, messages, temperature=0.7, timeout=300, include
         },
         method="POST",
     )
+    return urlrequest.urlopen(request, timeout=timeout)
+
+
+def stream_chat(base_url, model, messages, temperature=0.7, timeout=300, include_thinking=False, think=True):
+    """Yield answer chunks, and optionally separate reasoning chunks."""
+    payload = {
+        "model": model,
+        "messages": messages,
+        "stream": True,
+        "options": {"temperature": temperature},
+    }
+    if think is not None:
+        payload["think"] = bool(think)
 
     try:
-        with urlrequest.urlopen(request, timeout=timeout) as response:
+        try:
+            response = _open_chat_stream(base_url, payload, timeout)
+        except HTTPError as error:
+            detail = error.read().decode("utf-8", "replace").strip()
+            if "think" in detail.casefold() and "support" in detail.casefold() and "think" in payload:
+                fallback = dict(payload)
+                fallback.pop("think")
+                try:
+                    response = _open_chat_stream(base_url, fallback, timeout)
+                except HTTPError as fallback_error:
+                    fallback_detail = fallback_error.read().decode("utf-8", "replace")
+                    try:
+                        fallback_detail = json.loads(fallback_detail).get("error", "")
+                    except ValueError:
+                        fallback_detail = ""
+                    raise OllamaError(
+                        _friendly_error(fallback_detail or f"Ollama HTTP {fallback_error.code}.", model)
+                    ) from fallback_error
+            else:
+                try:
+                    detail = json.loads(detail).get("error", "")
+                except ValueError:
+                    pass
+                raise OllamaError(_friendly_error(detail or f"Ollama HTTP {error.code}.", model)) from error
+        with response:
             for raw_line in response:
                 line = raw_line.decode("utf-8", "replace").strip()
                 if not line:

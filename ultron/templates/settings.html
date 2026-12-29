@@ -87,6 +87,13 @@
         </span>
         <input class="switch-input" type="checkbox" id="web_search_enabled" name="web_search_enabled" value="1"{% if settings.web_search_enabled == '1' %} checked{% endif %}>
       </label>
+      <label class="switch-row" for="thinking_enabled">
+        <span class="switch-row__copy">
+          <span class="switch-row__title">Model thinking</span>
+          <span class="switch-row__desc">Let the model reason before answering. Slower, but can help with complex problems. You can also toggle this at the chat input.</span>
+        </span>
+        <input class="switch-input" type="checkbox" id="thinking_enabled" name="thinking_enabled" value="1"{% if settings.thinking_enabled == '1' %} checked{% endif %}>
+      </label>
       <div class="field" style="margin-top: 12px;">
         <label for="event_reminder_minutes">Calendar reminders</label>
         <select id="event_reminder_minutes" name="event_reminder_minutes">
