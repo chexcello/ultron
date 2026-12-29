@@ -10,6 +10,7 @@ import sys
 import textwrap
 import threading
 import time
+import xml.etree.ElementTree as ET
 from urllib import request as urlrequest
 from urllib.error import HTTPError, URLError
 
@@ -313,6 +314,58 @@ def _default_thinking():
     return False
 
 
+def _legacy_function_calls(content, tools):
+    """Convert XML-style function markup used by some Ollama models."""
+    available = TOOLS if tools is None else tools
+    schemas = {
+        tool["function"]["name"]: tool["function"].get("parameters", {})
+        for tool in available
+    }
+    try:
+        root = ET.fromstring(f"<root>{content.strip()}</root>")
+    except (ET.ParseError, AttributeError):
+        return []
+    calls = []
+    children = [child for child in root if isinstance(child.tag, str)]
+    if not children or (root.text and root.text.strip()):
+        return []
+    for function in children:
+        if function.tag != "function" or (function.tail and function.tail.strip()):
+            return []
+        name = function.attrib.get("name", "")
+        if name not in schemas:
+            return []
+        properties = schemas[name].get("properties", {})
+        arguments = {}
+        for parameter in function:
+            if parameter.tag != "param":
+                return []
+            parameter_name = parameter.attrib.get("name", "")
+            if parameter_name not in properties:
+                return []
+            raw_value = "".join(parameter.itertext()).strip()
+            value_type = properties[parameter_name].get("type")
+            try:
+                if value_type == "integer":
+                    value = int(float(raw_value))
+                elif value_type == "number":
+                    value = float(raw_value)
+                elif value_type == "boolean":
+                    value = raw_value.casefold() in {"true", "1", "yes"}
+                elif value_type in {"object", "array"}:
+                    value = json.loads(raw_value)
+                else:
+                    value = raw_value
+            except (TypeError, ValueError, json.JSONDecodeError):
+                return []
+            arguments[parameter_name] = value
+        calls.append({
+            "type": "function",
+            "function": {"name": name, "arguments": arguments},
+        })
+    return calls
+
+
 def _request(
     base_url, model, messages, on_delta=None, cancel_event=None, set_response=None,
     num_ctx=None, thinking=False, tools=None,
@@ -376,6 +429,28 @@ def _request(
     content_parts = []
     thinking_parts = []
     tool_calls = {}
+    assistant_stream_mode = "undecided"
+    assistant_pending = ""
+
+    def stream_assistant_text(chunk):
+        nonlocal assistant_stream_mode, assistant_pending
+        if assistant_stream_mode == "text":
+            on_delta("assistant", chunk)
+            return
+        if assistant_stream_mode == "markup":
+            return
+        assistant_pending += chunk
+        candidate = assistant_pending.lstrip()
+        markers = ("<function", "<tool_call")
+        if candidate and any(marker.startswith(candidate) for marker in markers):
+            return
+        if any(candidate.startswith(marker) for marker in markers):
+            assistant_stream_mode = "markup"
+            return
+        assistant_stream_mode = "text"
+        on_delta("assistant", assistant_pending)
+        assistant_pending = ""
+
     try:
         if cancel_event.is_set():
             raise AgentCancelled()
@@ -399,7 +474,7 @@ def _request(
                 on_delta("reasoning", thinking)
             if content:
                 content_parts.append(content)
-                on_delta("assistant", content)
+                stream_assistant_text(content)
             streamed_calls = message.get("tool_calls") or []
             for position, call in enumerate(streamed_calls):
                 if not isinstance(call, dict):
@@ -484,12 +559,47 @@ def _request(
             "type": "function",
             "function": {"name": function.get("name", ""), "arguments": arguments or {}},
         })
+    full_content = "".join(content_parts)
+    if not calls:
+        calls = _legacy_function_calls(full_content, tools)
+    if calls and assistant_stream_mode == "undecided":
+        assistant_stream_mode = "markup"
+    if assistant_stream_mode == "undecided":
+        assistant_stream_mode = "text"
+        if assistant_pending:
+            on_delta("assistant", assistant_pending)
+    elif assistant_stream_mode == "markup" and not calls:
+        on_delta("assistant", full_content)
     return {"message": {
         "role": "assistant",
-        "content": "".join(content_parts),
+        "content": "" if calls and (not tool_calls or assistant_stream_mode == "markup") else full_content,
         "thinking": "".join(thinking_parts),
         "tool_calls": calls,
     }}
+
+
+def _preload_model(base_url, model):
+    """Load the selected Ollama model while the user is in the TUI."""
+    payload = {
+        "model": model,
+        "messages": [],
+        "stream": False,
+        "keep_alive": _keep_alive(),
+        "options": {"num_ctx": _num_ctx()},
+    }
+    request = urlrequest.Request(
+        f"{base_url.rstrip('/')}/api/chat",
+        data=json.dumps(payload).encode("utf-8"),
+        headers={"Content-Type": "application/json", "Accept": "application/json"},
+        method="POST",
+    )
+    try:
+        with urlrequest.urlopen(request, timeout=30) as response:
+            response.read()
+    except (HTTPError, URLError, TimeoutError, OSError, ValueError):
+        # Keep startup responsive when Ollama is unavailable. The first real
+        # request will report the connection error through the normal path.
+        return
 
 
 class TerminalAgent:
@@ -986,9 +1096,17 @@ def _interactive(agent):
                 snapshot = list(transcript)
                 approval_request = approval["current"]
             rows = []
+            tools_since_user = False
             for kind, text in snapshot:
                 if kind == "thinking":
                     continue
+                if kind == "user":
+                    tools_since_user = False
+                elif kind == "assistant" and tools_since_user:
+                    rows.append(("gap", "", ""))
+                    tools_since_user = False
+                elif kind == "tool":
+                    tools_since_user = True
                 if kind == "user" and rows:
                     rows.extend((("gap", "", ""), ("gap", "", "")))
                 in_code = False
@@ -1380,6 +1498,12 @@ def main(argv=None):
             curses = None
         if curses:
             try:
+                threading.Thread(
+                    target=_preload_model,
+                    args=(base_url, model),
+                    name="ultron-model-preload",
+                    daemon=True,
+                ).start()
                 _interactive(agent)
                 return 0
             except (curses.error, OSError):
