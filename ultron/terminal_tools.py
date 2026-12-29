@@ -6,6 +6,7 @@ tool explicitly accepts another root.  Tools never import the interactive UI so
 they can be exercised directly from tests.
 """
 
+import ast
 import difflib
 import fnmatch
 import hashlib
@@ -106,8 +107,24 @@ class _ToolContext:
         self.confirm_command = confirm_command
 
 
+def _clean_path_text(raw):
+    value = str(raw or ".").strip()
+    if len(value) >= 2 and value[-1] in ".,;:!?" and value[-2] in {"'", '"'}:
+        value = value[:-1]
+    if len(value) >= 2 and value[0] == value[-1] and value[0] in {"'", '"'}:
+        value = value[1:-1]
+    else:
+        for quote in ("'", '"'):
+            if value.endswith(quote) and value.count(quote) % 2:
+                value = value[:-1]
+            if value.startswith(quote) and value.count(quote) % 2:
+                value = value[1:]
+    return value or "."
+
+
 def _resolve_path(raw):
-    return Path(os.path.expandvars(os.path.expanduser(raw or "."))).resolve()
+    value = _clean_path_text(raw)
+    return Path(os.path.expandvars(os.path.expanduser(value))).resolve()
 
 
 def _confirm_command(command, cwd, callback=None):
@@ -160,6 +177,17 @@ def _arg_list(args, key):
     if value is None:
         return []
     if isinstance(value, str):
+        text = value.strip()
+        if text.startswith("[") and text.endswith("]"):
+            try:
+                parsed = json.loads(text)
+            except ValueError:
+                try:
+                    parsed = ast.literal_eval(text)
+                except (ValueError, SyntaxError):
+                    parsed = None
+            if isinstance(parsed, (list, tuple)):
+                return [str(item) for item in parsed if str(item).strip()]
         return [part.strip() for part in value.split(",") if part.strip()]
     if isinstance(value, (list, tuple)):
         return [str(item) for item in value if str(item).strip()]
@@ -1107,7 +1135,7 @@ def _tool_git_blame(args, ctx):
     raw_file = _arg_text(args, "file").strip()
     if not raw_file:
         raise ValueError("A file path is required for git_blame.")
-    file_path = Path(raw_file)
+    file_path = Path(_clean_path_text(raw_file))
     if not file_path.is_absolute():
         file_path = cwd / file_path
     if not file_path.exists():

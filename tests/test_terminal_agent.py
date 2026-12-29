@@ -78,6 +78,40 @@ class ToolSchemaTests(unittest.TestCase):
         }
         self.assertEqual(status_names, {"git_status"})
 
+    def test_generation_limits_leave_room_for_long_tool_arguments(self):
+        write_tool = next(tool for tool in terminal_tools.TOOLS if tool["function"]["name"] == "write_file")
+        status_tool = next(tool for tool in terminal_tools.TOOLS if tool["function"]["name"] == "git_status")
+        commit_tools = [
+            tool for tool in terminal_tools.TOOLS
+            if tool["function"]["name"] in {"git_status", "git_diff", "git_stage", "git_commit"}
+        ]
+        system_info_tool = next(
+            tool for tool in terminal_tools.TOOLS
+            if tool["function"]["name"] == "system_info"
+        )
+        self.assertEqual(terminal_agent._prediction_limit([status_tool]), 128)
+        self.assertEqual(terminal_agent._prediction_limit([write_tool]), 4096)
+        self.assertEqual(terminal_agent._prediction_limit(commit_tools), 256)
+        self.assertEqual(terminal_agent._prediction_limit([system_info_tool]), 256)
+        self.assertEqual(terminal_agent._prediction_limit([]), 512)
+
+    def test_fast_commit_request_extracts_message_and_skips_complex_requests(self):
+        self.assertEqual(
+            terminal_agent._fast_commit_message(
+                'Commit all current changes with the message "fix startup"'
+            ),
+            "fix startup",
+        )
+        self.assertEqual(
+            terminal_agent._fast_commit_message("Commit these changes"),
+            "Update project files",
+        )
+        self.assertIsNone(
+            terminal_agent._fast_commit_message(
+                'Commit all current changes after tests pass with message "fix startup"'
+            )
+        )
+
 
 class ToolkitTestCase(unittest.TestCase):
     def setUp(self):
@@ -101,6 +135,13 @@ class ToolkitTestCase(unittest.TestCase):
 
 
 class FileToolTests(ToolkitTestCase):
+    def test_model_path_and_array_string_arguments_are_normalized(self):
+        self.assertEqual(terminal_tools._resolve_path('."'), self.root)
+        self.assertEqual(terminal_tools._clean_path_text('."'), ".")
+        self.assertEqual(terminal_tools._clean_path_text('.".'), ".")
+        self.assertEqual(terminal_tools._arg_list({"paths": "['probe.txt']"}, "paths"), ["probe.txt"])
+        self.assertEqual(terminal_tools._arg_list({"paths": '["a.txt", "b.txt"]'}, "paths"), ["a.txt", "b.txt"])
+
     def test_list_directory_and_tree(self):
         self.write("src/app.py", "print('hi')\n")
         self.write(".hidden", "secret\n")
@@ -282,6 +323,51 @@ class GitToolTests(ToolkitTestCase):
         self.assertIn("tracked.txt", self.call("git_stash", {"action": "show"}))
         self.call("git_stash", {"action": "apply"}, confirm=_approve)
         self.call("git_stash", {"action": "drop"}, confirm=_approve)
+
+    def test_explicit_all_commit_runs_without_model_round_trips(self):
+        self.write("tracked.txt", "updated\n")
+        events = []
+        agent = terminal_agent.TerminalAgent(
+            "http://localhost:11434", "test-model",
+            on_event=lambda kind, text: events.append((kind, text)),
+        )
+        agent.confirm_command = _approve
+        with patch.object(terminal_agent, "_request") as request:
+            agent.ask('Commit all current changes with the message "fast path test"')
+
+        request.assert_not_called()
+        self.assertEqual(
+            [text.split(" in ")[0] for kind, text in events if kind == "tool"],
+            ["Using git status", "Using git stage", "Using git diff", "Using git commit"],
+        )
+        self.assertIn("fast path test", self.git("log", "-1", "--pretty=%s"))
+        self.assertEqual(self.git("status", "--porcelain").strip(), "")
+
+    def test_explicit_all_commit_stops_when_stage_is_denied(self):
+        self.write("tracked.txt", "updated\n")
+        events = []
+        agent = terminal_agent.TerminalAgent(
+            "http://localhost:11434", "test-model",
+            on_event=lambda kind, text: events.append((kind, text)),
+        )
+        agent.confirm_command = _deny
+        with patch.object(terminal_agent, "_request") as request:
+            agent.ask('Commit all current changes with the message "denied test"')
+
+        request.assert_not_called()
+        self.assertIn("cancelled", agent.messages[-1]["content"].casefold())
+        self.assertEqual(len(self.git("log", "--oneline").splitlines()), 1)
+        self.assertIn("M tracked.txt", self.git("status", "--short"))
+
+    def test_commit_changes_without_message_uses_fast_fallback(self):
+        self.write("tracked.txt", "updated\n")
+        agent = terminal_agent.TerminalAgent("http://localhost:11434", "test-model")
+        agent.confirm_command = _approve
+        with patch.object(terminal_agent, "_request") as request:
+            agent.ask("Commit these changes")
+        request.assert_not_called()
+        self.assertIn("Update project files", self.git("log", "-1", "--pretty=%s"))
+        self.assertEqual(self.git("status", "--porcelain").strip(), "")
 
     def test_branch_stash_tag_and_blame(self):
         self.call("git_branch", {"action": "create", "name": "feature"}, confirm=_approve)
@@ -560,6 +646,32 @@ class AgentTests(unittest.TestCase):
         self.assertEqual(tool_requests[-1], [])
         self.assertIn("The working tree is clean.", self.agent.messages[-1]["content"])
 
+    def test_successful_commit_is_not_repeated_with_different_defaults(self):
+        responses = [
+            {"message": {"content": "", "tool_calls": [{
+                "function": {"name": "git_commit", "arguments": {"message": "finish"}},
+            }]}},
+            {"message": {"content": "", "tool_calls": [{
+                "function": {"name": "git_commit", "arguments": {"message": "finish", "path": "."}},
+            }]}},
+            {"message": {"content": "Committed the changes.", "tool_calls": []}},
+        ]
+        tools_sent = []
+
+        def fake_request(*args, **kwargs):
+            tools_sent.append(kwargs.get("tools"))
+            return responses.pop(0)
+
+        with (
+            patch.object(terminal_agent, "_request", side_effect=fake_request),
+            patch.object(terminal_agent, "_tool", return_value="[main abc123] finish") as run_tool,
+        ):
+            self.agent.ask("Commit all current changes after reviewing the staged diff")
+
+        run_tool.assert_called_once()
+        self.assertEqual(len(tools_sent), 3)
+        self.assertEqual(tools_sent[-1], [])
+
     def test_local_commands(self):
         handled, kind, message, exit_now = terminal_agent._handle_local_command(
             self.agent, "/status"
@@ -630,6 +742,7 @@ class AgentTests(unittest.TestCase):
             )
         self.assertEqual([item["think"] for item in captured], [False, True])
         self.assertEqual(captured[0]["options"]["temperature"], 0.3)
+        self.assertEqual(captured[0]["options"]["num_predict"], 4096)
         self.assertEqual(captured[0]["keep_alive"], "30m")
 
     def test_cwd_command_changes_directory(self):

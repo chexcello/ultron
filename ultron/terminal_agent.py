@@ -1,9 +1,11 @@
 """Interactive local coding agent backed by Ollama's native tool calling."""
 
 import argparse
+import hashlib
 import json
 import os
 from pathlib import Path
+import re
 import sqlite3
 import sys
 import textwrap
@@ -38,6 +40,17 @@ consistent indentation. Do not minify or compress code. When showing code in you
 fenced code blocks with the correct language label."""
 
 
+ULTRON_WORDMARK = (
+    "██╗   ██╗██╗  ████████╗██████╗  ██████╗ ███╗   ██╗",
+    "██║   ██║██║  ╚══██╔══╝██╔══██╗██╔═══██╗████╗  ██║",
+    "██║   ██║██║     ██║   ██████╔╝██║   ██║██╔██╗ ██║",
+    "██║   ██║██║     ██║   ██╔══██╗██║   ██║██║╚██╗██║",
+    "╚██████╔╝███████╗██║   ██║  ██║╚██████╔╝██║ ╚████║",
+    " ╚═════╝ ╚══════╝╚═╝   ╚═╝  ╚═╝ ╚═════╝ ╚═╝  ╚═══╝",
+    "                                                  ",
+)
+
+
 def _system_prompt():
     return (
         f"{SYSTEM_PROMPT}\n\n"
@@ -49,6 +62,10 @@ def _system_prompt():
         "Deleting files or directories, running shell commands, starting background processes, and "
         "changing Git state all require the user's approval through the tool confirmation prompt. "
         "If the user denies approval, do not retry that action or claim it ran. "
+        "For a requested commit, check status, then stage the requested changes once. If the user "
+        "asks to commit all/current changes, call git_stage with all=true. Then inspect the staged "
+        "diff once and call git_commit once. After a successful commit, report the result without "
+        "repeating Git calls. "
         "Use web_search for current facts when the user asks for research, fetch_webpage to read a "
         "specific page, and http_request for APIs. Do not stage, commit, push, pull, or switch "
         "branches unless asked. Before committing, inspect the staged diff and avoid including "
@@ -121,6 +138,45 @@ def _friendly_ollama_error(message, model):
 DEFAULT_NUM_CTX = 16384
 DEFAULT_TEMPERATURE = 0.3
 DEFAULT_KEEP_ALIVE = "30m"
+REQUEST_TIMEOUT = 60
+
+
+def _prediction_limit(tools):
+    """Bound runaway generations while leaving room for code-writing calls."""
+    available = TOOLS if tools is None else tools
+    names = {tool["function"]["name"] for tool in available}
+    if not names:
+        return 512
+    if names & {"write_file", "edit_file"}:
+        return 4096
+    if names & {"git_stage", "git_commit", "system_info"}:
+        return 256
+    if names & {"http_request", "download_file", "run_command", "start_process", "run_tests"}:
+        return 1024
+    return 128
+
+
+def _fast_commit_message(prompt):
+    match = re.search(
+        r"(?:with\s+(?:the\s+)?message|message|as)\s*[:=]?\s*(['\"])(.+?)\1",
+        prompt or "", re.IGNORECASE,
+    )
+    scope = (prompt or "")
+    if match:
+        scope = scope[:match.start()] + scope[match.end():]
+    text = scope.casefold()
+    words = set(text.replace("/", " ").replace("-", " ").split())
+    if "commit" not in words or not (words & {"change", "changes", "all", "everything"}):
+        return None
+    if words & {
+        "test", "tests", "run", "verify", "only", "except", "if", "after", "before",
+        "then", "but", "without", "unless", "selected", "specific", "push", "pull",
+        "branch", "file", "files", "path", "paths",
+    }:
+        return None
+    if "/" in scope or "\\" in scope:
+        return None
+    return match.group(2).strip() if match and match.group(2).strip() else "Update project files"
 
 # Ollama re-processes the tool schemas on every chat round. Keep common coding
 # tools available, and only add specialist groups when the request points to
@@ -274,7 +330,11 @@ def _request(
         "stream": True,
         "think": bool(thinking),
         "keep_alive": _keep_alive(),
-        "options": {"num_ctx": num_ctx or _num_ctx(), "temperature": _temperature()},
+        "options": {
+            "num_ctx": num_ctx or _num_ctx(),
+            "temperature": _temperature(),
+            "num_predict": _prediction_limit(tools),
+        },
     }
 
     def open_response(include_thinking):
@@ -287,7 +347,7 @@ def _request(
             headers={"Content-Type": "application/json", "Accept": "application/x-ndjson"},
             method="POST",
         )
-        return urlrequest.urlopen(request, timeout=600)
+        return urlrequest.urlopen(request, timeout=REQUEST_TIMEOUT)
 
     try:
         try:
@@ -506,8 +566,11 @@ class TerminalAgent:
         # The user may have changed directories with /cwd since the last turn.
         self.messages[0]["content"] = _system_prompt()
         self.messages.append({"role": "user", "content": prompt})
+        if self._try_explicit_all_commit(prompt):
+            return
         request_tools = _tools_for_prompt(prompt)
         completed_tools = {}
+        successful_commit_result = None
         for _ in range(self.max_rounds):
             self.emit("thinking", "")
             response = _request(
@@ -560,10 +623,17 @@ class TerminalAgent:
                     result = "Tool error: the model returned a tool call without a name."
                 else:
                     key = (name, json.dumps(args, sort_keys=True, ensure_ascii=False))
-                    if key in completed_tools:
+                    if key in completed_tools or (
+                        name == "git_commit" and successful_commit_result is not None
+                    ):
+                        prior_result = (
+                            successful_commit_result
+                            if name == "git_commit" and successful_commit_result is not None
+                            else completed_tools[key]
+                        )
                         result = (
                             "This exact tool call already ran during this turn. Its result was:\n"
-                            f"{completed_tools[key]}\nAnswer the user using that result; do not call it again."
+                            f"{prior_result}\nAnswer the user using that result; do not call it again."
                         )
                         repeated_call = True
                     else:
@@ -575,6 +645,8 @@ class TerminalAgent:
                         except Exception as error:  # Return tool errors so the model can recover.
                             result = f"Tool error ({type(error).__name__}): {error}"
                         completed_tools[key] = str(result)
+                        if name == "git_commit" and not str(result).startswith(("Tool error", "Command not run")):
+                            successful_commit_result = str(result)
                 self.messages.append({
                     "role": "tool",
                     "tool_name": name or "unknown",
@@ -587,6 +659,47 @@ class TerminalAgent:
         raise RuntimeError(
             f"Tool loop limit reached after {self.max_rounds} rounds. Ask the agent to continue."
         )
+
+    def _try_explicit_all_commit(self, prompt):
+        message = _fast_commit_message(prompt)
+        if message is None:
+            return False
+
+        self.emit("thinking", "")
+
+        def finish(text):
+            self.messages.append({"role": "assistant", "content": text})
+            self.emit("assistant", text)
+            self.emit("end", "")
+            return True
+
+        def run(name, args):
+            if self.cancel_event.is_set():
+                raise AgentCancelled()
+            self.emit("tool", _tool_label(name, args))
+            return _tool(name, args, self.cancel_event, self.confirm_command)
+
+        try:
+            status = run("git_status", {})
+            if status == "Working tree clean.":
+                return finish("The working tree is clean; there is nothing to commit.")
+
+            staged = run("git_stage", {"all": True})
+            if "denied" in str(staged).casefold() or "cancelled" in str(staged).casefold():
+                return finish(f"Commit cancelled: {staged}")
+
+            staged_diff = run("git_diff", {"staged": True})
+            if staged_diff == "No changes.":
+                return finish("No staged changes were found, so nothing was committed.")
+
+            result = run("git_commit", {"message": message})
+            if str(result).startswith("Command not run:"):
+                return finish(f"Commit cancelled: {result}")
+            return finish(f"Committed all current changes with message '{message}'.\n{result}")
+        except AgentCancelled:
+            raise
+        except Exception as error:
+            return finish(f"Commit failed ({type(error).__name__}): {error}")
 
 
 # ---------------------------------------------------------------------------
@@ -649,6 +762,54 @@ def _save_transcript(agent, raw_path=""):
     except OSError as error:
         return f"Error: could not save the transcript: {error}"
     return f"Saved the transcript to {target}"
+
+
+def _session_directory(cwd=None):
+    project = str(Path(cwd or Path.cwd()).resolve())
+    key = hashlib.sha256(project.encode("utf-8")).hexdigest()[:20]
+    return Path.home() / ".local" / "state" / "ultron-agent" / "sessions" / key
+
+
+def _session_path(cwd, session_id):
+    return _session_directory(cwd) / f"{session_id}.json"
+
+
+def _load_session(cwd):
+    directory = _session_directory(cwd)
+    try:
+        candidates = sorted(directory.glob("*.json"), key=lambda path: path.stat().st_mtime, reverse=True)
+        for path in candidates:
+            try:
+                data = json.loads(path.read_text(encoding="utf-8"))
+            except (OSError, ValueError):
+                continue
+            if not isinstance(data, dict):
+                continue
+            if data.get("cwd") == str(Path(cwd).resolve()) and isinstance(data.get("messages"), list):
+                return path.stem, data
+    except OSError:
+        pass
+    return f"session-{time.time_ns()}", None
+
+
+def _persist_session(agent, cwd, session_id):
+    target = _session_path(cwd, session_id)
+    payload = {
+        "cwd": str(Path(cwd).resolve()),
+        "session_id": session_id,
+        "updated_at": time.strftime("%Y-%m-%dT%H:%M:%S"),
+        "model": agent.model,
+        "thinking": agent.thinking,
+        "messages": agent.messages,
+    }
+    try:
+        target.parent.mkdir(parents=True, exist_ok=True)
+        temporary = target.with_suffix(".json.tmp")
+        temporary.write_text(json.dumps(payload, ensure_ascii=False), encoding="utf-8")
+        temporary.replace(target)
+    except (OSError, TypeError, ValueError):
+        return False
+    return True
 
 
 def _handle_local_command(agent, prompt):
@@ -742,6 +903,24 @@ def _interactive(agent):
     import curses
 
     transcript = []
+    session_id, saved_session = _load_session(Path.cwd())
+    if saved_session:
+        saved_messages = saved_session.get("messages")
+        if saved_messages and isinstance(saved_messages[0], dict) and saved_messages[0].get("role") == "system":
+            agent.messages = saved_messages
+            agent.messages[0]["content"] = _system_prompt()
+        if saved_session.get("model"):
+            agent.model = saved_session["model"]
+        agent.thinking = bool(saved_session.get("thinking", agent.thinking))
+        for message in agent.messages[1:]:
+            role = message.get("role")
+            content = message.get("content") or ""
+            if role == "user":
+                transcript.append(("user", content))
+            elif role == "assistant" and content:
+                transcript.append(("assistant", content))
+            elif role == "tool":
+                transcript.append(("tool", f"{message.get('tool_name', 'Tool')}: {content}"))
     events_lock = threading.Lock()
     worker = None
     approval = {"current": None}
@@ -798,11 +977,13 @@ def _interactive(agent):
 
     agent.confirm_command = confirm_command
 
+    palette_restore = [None]
+
     def run(screen):
-        nonlocal worker
+        nonlocal worker, session_id
         worker_started = None
         try:
-            curses.curs_set(0)
+            curses.curs_set(1)
         except curses.error:
             pass
         curses.raw()
@@ -815,6 +996,25 @@ def _interactive(agent):
                 curses.init_pair(1, curses.COLOR_CYAN, -1)
                 curses.init_pair(2, curses.COLOR_GREEN, -1)
                 curses.init_pair(3, curses.COLOR_MAGENTA, -1)
+                if curses.COLORS >= 256:
+                    background_color = 239
+                    if curses.can_change_color():
+                        try:
+                            palette_restore[0] = curses.color_content(255)
+                            curses.init_color(
+                                255,
+                                round(71 * 1000 / 255),
+                                round(76 * 1000 / 255),
+                                round(86 * 1000 / 255),
+                            )
+                            background_color = 255
+                        except curses.error:
+                            palette_restore[0] = None
+                    curses.init_pair(5, 254, background_color)
+                    curses.init_pair(6, 110, background_color)
+                else:
+                    curses.init_pair(5, curses.COLOR_WHITE, curses.COLOR_BLACK)
+                    curses.init_pair(6, curses.COLOR_CYAN, curses.COLOR_BLACK)
             except curses.error:
                 pass
         line = ""
@@ -822,37 +1022,32 @@ def _interactive(agent):
         history = []
         history_index = 0
         history_draft = ""
+        _persist_session(agent, Path.cwd(), session_id)
         closing = False
         while not closing:
             height, width = screen.getmaxyx()
             screen.erase()
-            if height >= 8 and width >= 12:
-                screen.border()
-            compact = height < 14 or width < 40
+            compact = height < 14 or width < 58
+            main_width = max(1, width - 2)
+            content_left = 3 if main_width >= 12 else 1
             brand = curses.color_pair(1) | curses.A_BOLD if curses.has_colors() else curses.A_BOLD
-            header_left = 2 if width >= 6 else 0
+            muted = curses.A_DIM
+            conversation_top = 2
+            composer_top = max(conversation_top + 1, height - 6)
+            status_row = max(conversation_top, composer_top - 2)
+            input_row = min(height - 1, composer_top + 1)
             try:
-                if compact:
-                    conversation_top = 2
-                    status_row = max(3, height - 3)
-                    input_row = max(4, height - 2)
-                    screen.addnstr(0, header_left, "ULTRON AGENT", max(1, width - header_left), brand)
-                    screen.addnstr(
-                        1, header_left,
-                        f"{agent.model} · Thinking {'ON' if agent.thinking else 'OFF'} (F2) · {Path.cwd()}",
-                        max(1, width - header_left), curses.A_DIM,
-                    )
-                else:
-                    conversation_top = 4
-                    status_row = height - 4
-                    input_row = height - 2
-                    screen.addnstr(1, header_left, "ULTRON AGENT", max(1, width - header_left), brand)
-                    screen.addnstr(
-                        2, header_left,
-                        f"{agent.model}  ·  Thinking {'ON' if agent.thinking else 'OFF'} (F2)  ·  {Path.cwd()}",
-                        max(1, width - header_left), curses.A_DIM,
-                    )
-                    screen.hline(3, 1, curses.ACS_HLINE, max(1, width - 2))
+                if height > 0 and width > 0:
+                    header_left = 2 if width > 4 else 0
+                    screen.addnstr(0, header_left, "ULTRON AGENT", max(1, width - header_left - 1), brand)
+                    model_label = f"{agent.model} · Thinking {'on' if agent.thinking else 'off'} (F2)"
+                    path_label = str(Path.cwd())
+                    model_x = header_left + len("ULTRON AGENT") + 3
+                    model_space = max(1, width - model_x - min(len(path_label) + 3, width // 2) - 2)
+                    screen.addnstr(0, model_x, model_label, model_space, muted)
+                    path_x = max(model_x + model_space + 2, width - len(path_label) - 2)
+                    if path_x < width - 1:
+                        screen.addnstr(0, path_x, path_label, max(1, width - path_x - 1), muted)
             except curses.error:
                 pass
             with events_lock:
@@ -862,12 +1057,6 @@ def _interactive(agent):
             for kind, text in snapshot:
                 if kind == "thinking":
                     continue
-                label = {
-                    "user": "YOU", "assistant": "ULTRON", "tool": "TOOL",
-                    "status": "STATUS", "error": "ERROR", "reasoning": "THINKING",
-                    "permission": "PERMISSION",
-                }.get(kind, "ULTRON")
-                rows.append(("top", kind, label))
                 in_code = False
                 for paragraph in str(text).splitlines() or [""]:
                     if kind == "assistant" and paragraph.lstrip().startswith("```"):
@@ -877,15 +1066,42 @@ def _interactive(agent):
                         wrapped = [paragraph]
                     else:
                         wrapped = textwrap.wrap(
-                            paragraph, max(8, width - 8),
+                            paragraph, max(8, main_width - content_left - 2),
                             replace_whitespace=False, drop_whitespace=False,
                         ) or [""]
-                    rows.extend(("body", kind, part) for part in wrapped)
-                rows.append(("bottom", kind, ""))
+                    if kind == "user":
+                        rows.append(("padding", kind, ""))
+                        rows.extend(("body", kind, part) for part in wrapped)
+                        rows.append(("padding", kind, ""))
+                    else:
+                        rows.extend(("body", kind, part) for part in wrapped)
             visible = max(1, status_row - conversation_top - 1)
-            box_width = max(1, width - 4)
-            right_edge = width - 3
-            for row, (row_type, kind, content) in enumerate(rows[-visible:], start=conversation_top):
+            start_row = conversation_top
+            empty_state = not rows
+            if empty_state:
+                composer_top = max(3, min(height - 5, (height - 3) // 2 + 4))
+                status_row = max(conversation_top, composer_top - 2)
+                input_row = min(height - 1, composer_top + 1)
+            if empty_state and height > 15 and main_width > 64:
+                logo = ULTRON_WORDMARK
+                logo_width = len(logo[0])
+                logo_x = max(content_left, (main_width - logo_width) // 2)
+                logo_y = max(conversation_top, composer_top - len(logo) - 2)
+                for offset, logo_line in enumerate(logo):
+                    if logo_y + offset < status_row:
+                        try:
+                            screen.addnstr(logo_y + offset, logo_x, logo_line, max(1, main_width - logo_x - 1), brand)
+                        except curses.error:
+                            pass
+                hint = "Ask anything · Enter to send · /help for commands"
+                try:
+                    screen.addnstr(min(status_row - 1, logo_y + len(logo)),
+                                   max(content_left, (main_width - len(hint)) // 2), hint,
+                                   max(1, main_width - content_left - 1), muted)
+                except curses.error:
+                    pass
+            for index, (row_type, kind, content) in enumerate(rows[-visible:]):
+                row = start_row + index
                 if row >= status_row:
                     break
                 if kind in {"thinking", "reasoning", "tool", "status"}:
@@ -899,28 +1115,21 @@ def _interactive(agent):
                 else:
                     attr = curses.A_NORMAL
                 try:
-                    if width >= 12:
-                        if row_type == "top":
-                            screen.addch(row, 2, curses.ACS_ULCORNER, attr)
-                            screen.hline(row, 3, curses.ACS_HLINE, max(1, box_width - 2), attr)
-                            screen.addch(row, right_edge, curses.ACS_URCORNER, attr)
-                            screen.addnstr(row, 4, f" {content} ", max(1, box_width - 4), attr | curses.A_BOLD)
-                        elif row_type == "bottom":
-                            screen.addch(row, 2, curses.ACS_LLCORNER, attr)
-                            screen.hline(row, 3, curses.ACS_HLINE, max(1, box_width - 2), attr)
-                            screen.addch(row, right_edge, curses.ACS_LRCORNER, attr)
-                        else:
-                            screen.addch(row, 2, curses.ACS_VLINE, attr)
-                            screen.addnstr(row, 4, content, max(1, width - 8), attr)
-                            screen.addch(row, right_edge, curses.ACS_VLINE, attr)
+                    if row_type in {"padding", "body"} and kind == "user":
+                        left_edge = max(0, content_left - 1)
+                        right_edge = max(left_edge, main_width - 2)
+                        card_attr = curses.color_pair(5) if curses.has_colors() else curses.A_REVERSE
+                        edge_attr = curses.color_pair(6) | curses.A_BOLD if curses.has_colors() else curses.A_BOLD
+                        screen.addnstr(row, left_edge, " " * (right_edge - left_edge + 1),
+                                       right_edge - left_edge + 1, card_attr)
+                        screen.addstr(row, left_edge, "┃", edge_attr)
+                        if row_type == "body":
+                            screen.addnstr(row, left_edge + 2, content,
+                                           max(1, right_edge - left_edge - 1), card_attr | curses.A_BOLD)
                     else:
-                        screen.addnstr(row, 0, content, max(1, width - 1), attr)
+                        screen.addnstr(row, content_left, content, max(1, main_width - content_left - 1), attr)
                 except curses.error:
                     pass
-            if height >= 8 and width >= 12:
-                screen.hline(status_row - 1, 1, curses.ACS_HLINE, max(1, width - 2))
-                if not compact:
-                    screen.hline(height - 3, 1, curses.ACS_HLINE, max(1, width - 2))
             if approval_request:
                 status = "Approval required · Y to allow · N to deny · Ctrl+C to cancel"
             elif worker and worker.is_alive():
@@ -933,33 +1142,40 @@ def _interactive(agent):
                 spinner = "|/-\\"[int(time.monotonic() * 8) % 4]
                 status = f"{spinner} {phase} · {elapsed}s · Ctrl+C to stop"
             else:
-                status = "Enter to send · /help for commands"
+                status = ""
             try:
-                screen.addnstr(
-                    status_row, 2 if not compact else 1, status,
-                    max(1, width - (4 if not compact else 2)), curses.A_DIM,
-                )
+                if status:
+                    screen.addnstr(status_row, content_left, status, max(1, main_width - content_left - 1), muted)
                 if approval_request:
                     approval_prompt = "Approve? [y/N]"
                     screen.addnstr(
-                        input_row, 2 if not compact else 1, approval_prompt,
-                        max(1, width - (4 if not compact else 2)), curses.A_BOLD,
+                        input_row, content_left, approval_prompt,
+                        max(1, main_width - content_left - 1), curses.A_BOLD,
                     )
-                    cursor_x = min(width - 2, (2 if not compact else 1) + len(approval_prompt))
-                elif input_row != status_row:
-                    input_left = 2 if not compact else 1
-                    available = max(1, width - input_left - 4)
+                    cursor_x = min(main_width - 1, content_left + len(approval_prompt))
+                else:
+                    box_x = content_left
+                    box_width = max(1, min(main_width - content_left - 1, width - content_left - 1))
+                    input_left = box_x + 2
+                    available = max(1, box_width - 3)
                     start = max(0, cursor - available + 1)
                     visible_input = line[start:start + available]
-                    screen.addnstr(
-                        input_row, input_left, "> " + visible_input,
-                        max(1, width - input_left - 1), curses.A_BOLD,
-                    )
-                    cursor_x = min(width - 2, input_left + 2 + (cursor - start))
-                else:
-                    visible_input = line[-max(1, width - 4):]
-                    cursor_x = min(width - 2, 2 + len(visible_input))
-                screen.addch(input_row, cursor_x, curses.ACS_VLINE, brand)
+                    card_attr = curses.color_pair(5) if curses.has_colors() else curses.A_REVERSE
+                    edge_attr = curses.color_pair(6) | curses.A_BOLD if curses.has_colors() else curses.A_BOLD
+                    for fill_row in range(composer_top, min(height, composer_top + 3)):
+                        screen.addnstr(fill_row, box_x, " " * box_width, box_width, card_attr)
+                        screen.addstr(fill_row, box_x, "┃", edge_attr)
+                    if not line:
+                        screen.addnstr(input_row, input_left, "Ask anything…", max(1, box_width - 3), card_attr | muted)
+                    else:
+                        screen.addnstr(input_row, input_left, visible_input,
+                                       max(1, box_width - 3), card_attr | curses.A_BOLD)
+                    cursor_x = min(box_x + box_width - 1, input_left + cursor - start)
+                    screen.addnstr(min(height - 1, composer_top + 3), box_x + 1, "Build · Ultron Agent",
+                                   max(1, box_width - 1), muted)
+                footer = f"{Path.cwd()}   ·   F2 thinking   ·   /clear new conversation   ·   Ctrl+C stop/exit"
+                screen.addnstr(height - 1, content_left, footer, max(1, main_width - content_left - 1), muted)
+                screen.move(input_row, max(0, min(width - 1, cursor_x)))
             except curses.error:
                 pass
             screen.refresh()
@@ -997,6 +1213,7 @@ def _interactive(agent):
                         "status",
                         f"Thinking is now {'on' if agent.thinking else 'off'}.",
                     ))
+                _persist_session(agent, Path.cwd(), session_id)
             elif key == "\x03":
                 if worker and worker.is_alive():
                     agent.cancel_current()
@@ -1017,13 +1234,40 @@ def _interactive(agent):
                 history.append(prompt)
                 history_index = len(history)
                 history_draft = ""
+                request_cwd = Path.cwd()
+                if prompt.startswith("/cwd "):
+                    _persist_session(agent, request_cwd, session_id)
                 handled, kind, message, should_exit = _handle_local_command(agent, prompt)
                 if should_exit:
                     closing = True
                 elif handled:
+                    if Path.cwd() != request_cwd:
+                        session_id, cwd_session = _load_session(Path.cwd())
+                        with events_lock:
+                            transcript.clear()
+                            if cwd_session:
+                                loaded_messages = cwd_session.get("messages")
+                                if cwd_session.get("model"):
+                                    agent.model = cwd_session["model"]
+                                agent.thinking = bool(cwd_session.get("thinking", agent.thinking))
+                                if loaded_messages and loaded_messages[0].get("role") == "system":
+                                    agent.messages = loaded_messages
+                                    agent.messages[0]["content"] = _system_prompt()
+                                    for saved_message in loaded_messages[1:]:
+                                        saved_role = saved_message.get("role")
+                                        saved_content = saved_message.get("content") or ""
+                                        if saved_role == "user":
+                                            transcript.append(("user", saved_content))
+                                        elif saved_role == "assistant" and saved_content:
+                                            transcript.append(("assistant", saved_content))
+                                        elif saved_role == "tool":
+                                            transcript.append(("tool", saved_content))
+                            else:
+                                agent.clear()
                     if message:
                         with events_lock:
                             transcript.append((kind, message))
+                    _persist_session(agent, Path.cwd(), session_id)
                 else:
                     with events_lock:
                         transcript.append(("user", prompt))
@@ -1038,6 +1282,8 @@ def _interactive(agent):
                             agent.emit("cancelled", "")
                         except Exception as error:
                             agent.emit("error", str(error))
+                        finally:
+                            _persist_session(agent, Path.cwd(), session_id)
 
                     worker = threading.Thread(target=work, daemon=True)
                     worker.start()
@@ -1091,7 +1337,14 @@ def _interactive(agent):
             agent.cancel_current()
             worker.join(timeout=2)
 
-    curses.wrapper(run)
+    try:
+        curses.wrapper(run)
+    finally:
+        if palette_restore[0] is not None:
+            try:
+                curses.init_color(255, *palette_restore[0])
+            except curses.error:
+                pass
 
 
 # ---------------------------------------------------------------------------
@@ -1133,7 +1386,9 @@ def _run_prompt(agent, prompt):
 
 
 def _run_repl(agent):
-    print(_style(" ultron", "1;35") + f"  {agent.model} · Thinking {'on' if agent.thinking else 'off'} · {Path.cwd()}")
+    for art_line in ULTRON_WORDMARK:
+        print(_style(art_line, "1;35"))
+    print(f"{agent.model} · Thinking {'on' if agent.thinking else 'off'} · {Path.cwd()}")
     print("Commands: " + _command_help_short())
     while True:
         try:
