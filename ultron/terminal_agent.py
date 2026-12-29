@@ -1073,6 +1073,7 @@ def _interactive(agent):
                         rows.append(("padding", kind, ""))
                         rows.extend(("body", kind, part) for part in wrapped)
                         rows.append(("padding", kind, ""))
+                        rows.extend((("gap", "", ""), ("gap", "", "")))
                     else:
                         rows.extend(("body", kind, part) for part in wrapped)
             visible = max(1, status_row - conversation_top - 1)
