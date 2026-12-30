@@ -1289,7 +1289,7 @@ body[data-page="chat"] .main {
   border-bottom: 1px solid var(--line);
 }
 
-.doc-assistant__head h2 { margin-top: 5px; font-size: 12px; font-weight: 500; }
+.doc-assistant__head h2 { margin-top: 5px; font-size: 12px; font-weight: 500; white-space: nowrap; }
 .doc-assistant__model { color: var(--text-muted); font-size: 8px; white-space: nowrap; }
 .doc-assistant .field { margin: 0; }
 .doc-assistant .field textarea { min-height: 66px; }
