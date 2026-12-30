@@ -89,11 +89,13 @@ class ToolSchemaTests(unittest.TestCase):
             tool for tool in terminal_tools.TOOLS
             if tool["function"]["name"] == "system_info"
         )
-        self.assertEqual(terminal_agent._prediction_limit([status_tool]), 128)
+        self.assertEqual(terminal_agent._prediction_limit([status_tool]), 1024)
         self.assertEqual(terminal_agent._prediction_limit([write_tool]), 4096)
-        self.assertEqual(terminal_agent._prediction_limit(commit_tools), 256)
-        self.assertEqual(terminal_agent._prediction_limit([system_info_tool]), 256)
-        self.assertEqual(terminal_agent._prediction_limit([]), 512)
+        self.assertEqual(terminal_agent._prediction_limit(commit_tools), 1024)
+        self.assertEqual(terminal_agent._prediction_limit([system_info_tool]), 1024)
+        self.assertEqual(terminal_agent._prediction_limit([]), 2048)
+        # Reasoning tokens share the budget, so thinking mode gets more room.
+        self.assertEqual(terminal_agent._prediction_limit([status_tool], thinking=True), 3072)
 
     def test_fast_commit_request_extracts_message_and_skips_complex_requests(self):
         self.assertEqual(
@@ -771,6 +773,145 @@ class AgentTests(unittest.TestCase):
                 "http://localhost:11434", "test", [{"role": "user", "content": "hi"}],
                 cancel_event=cancel_event,
             )
+
+    def test_tui_puts_two_blank_lines_between_text_and_tools(self):
+        snapshot = [
+            ("user", "make a calculator"),
+            ("thinking", ""),
+            ("assistant", "I'll create a calculator. Let me check the project.\n"),
+            ("tool", "Reviewing project /home/me"),
+            ("tool", "Exploring /home/me"),
+        ]
+        rows = terminal_agent._transcript_rows(snapshot, 200)
+        tail = [(row_type, content) for row_type, _, content in rows[-5:]]
+        self.assertEqual(tail, [
+            ("body", "I'll create a calculator. Let me check the project."),
+            ("gap", ""),
+            ("gap", ""),
+            ("body", "Reviewing project /home/me"),
+            ("body", "Exploring /home/me"),
+        ])
+
+    def test_plain_output_puts_two_blank_lines_between_text_and_tools(self):
+        output = []
+
+        def fake_print(*args, end="\n", flush=False):
+            output.append("".join(str(arg) for arg in args) + end)
+
+        with (
+            patch("builtins.print", side_effect=fake_print),
+            patch.object(terminal_agent.time, "sleep"),
+            patch.object(terminal_agent, "_color_enabled", return_value=False),
+        ):
+            self.agent.emit("assistant", "Let me check the project.\n\n")
+            self.agent.emit("tool", "Reviewing project /home/me")
+            self.agent.emit("tool", "Exploring /home/me")
+        self.assertEqual(
+            "".join(output),
+            "Let me check the project.\n\n\n› Reviewing project /home/me\n› Exploring /home/me\n",
+        )
+
+    def test_reply_that_announces_a_step_is_continued(self):
+        tool_call = {"type": "function", "function": {"name": "list_directory", "arguments": {"path": "."}}}
+        responses = [
+            {"message": {"content": "I'll create a calculator. Let me first check the project directory.", "tool_calls": []}},
+            {"message": {"content": "", "tool_calls": [tool_call]}},
+            {"message": {"content": "Created calc.py.", "tool_calls": []}},
+        ]
+
+        def fake_request(*args, **kwargs):
+            return responses.pop(0)
+
+        with (
+            patch.object(terminal_agent, "_request", side_effect=fake_request),
+            patch.object(terminal_agent, "_tool", return_value="calc.py") as run_tool,
+        ):
+            self.agent.ask("Create a simple calculator app in Python")
+
+        run_tool.assert_called_once()
+        self.assertFalse(responses)
+        self.assertEqual(self.agent.messages[-1]["content"], "Created calc.py.")
+        nudges = [m for m in self.agent.messages if m["role"] == "user" and m["content"].startswith("Continue.")]
+        self.assertEqual(len(nudges), 1)
+
+    def test_reply_cut_off_by_token_limit_is_continued(self):
+        responses = [
+            {"message": {"content": "Here is the first half", "tool_calls": []}, "done_reason": "length"},
+            {"message": {"content": " and the second half.", "tool_calls": []}, "done_reason": "stop"},
+        ]
+        with patch.object(terminal_agent, "_request", side_effect=lambda *a, **k: responses.pop(0)):
+            self.agent.ask("Explain the project code")
+        self.assertFalse(responses)
+        self.assertEqual(self.agent.messages[-1]["content"], " and the second half.")
+
+    def test_finished_replies_and_questions_are_not_continued(self):
+        for content in (
+            "Done. Let me know if you want any changes.",
+            "Should I use Tkinter or a command-line interface?",
+            "I created calc.py and ran it successfully.",
+        ):
+            with self.subTest(content=content):
+                calls = []
+
+                def fake_request(*args, **kwargs):
+                    calls.append(1)
+                    return {"message": {"content": content, "tool_calls": []}}
+
+                with patch.object(terminal_agent, "_request", side_effect=fake_request):
+                    self.agent.ask("Create a simple calculator app in Python")
+                self.assertEqual(len(calls), 1)
+
+    def test_continuation_nudges_are_bounded(self):
+        calls = []
+
+        def fake_request(*args, **kwargs):
+            calls.append(1)
+            return {"message": {"content": "Let me check the files.", "tool_calls": []}}
+
+        with patch.object(terminal_agent, "_request", side_effect=fake_request):
+            self.agent.ask("Fix the bug in this project")
+        self.assertEqual(len(calls), 1 + terminal_agent.MAX_CONTINUE_NUDGES)
+
+    def test_tool_markup_after_prose_is_parsed(self):
+        content = (
+            "Let me check the project first.\n"
+            '<function name="list_directory"><param name="path">.</param></function>'
+        )
+        calls = terminal_agent._legacy_function_calls(content, None)
+        self.assertEqual(calls[0]["function"], {"name": "list_directory", "arguments": {"path": "."}})
+
+        qwen = 'Let me look.\n<tool_call>\n{"name": "read_file", "arguments": {"path": "a.py"}}\n</tool_call>'
+        calls = terminal_agent._legacy_function_calls(qwen, None)
+        self.assertEqual(calls[0]["function"], {"name": "read_file", "arguments": {"path": "a.py"}})
+
+        self.assertEqual(terminal_agent._legacy_function_calls("No tools needed.", None), [])
+
+    def test_request_keeps_prose_before_tool_markup(self):
+        events = [
+            {"message": {"content": "Let me check the project first.\n"}},
+            {"message": {"content": '<tool_call>{"name": "list_directory", "arguments": {"path": "."}}</tool_call>'}},
+            {"done": True, "done_reason": "stop"},
+        ]
+
+        class FakeResponse:
+            def __iter__(self):
+                for event in events:
+                    yield (json.dumps(event) + "\n").encode("utf-8")
+
+            def close(self):
+                pass
+
+        deltas = []
+        with patch.object(terminal_agent.urlrequest, "urlopen", return_value=FakeResponse()):
+            response = terminal_agent._request(
+                "http://localhost:11434", "test", [{"role": "user", "content": "hi"}],
+                lambda kind, text: deltas.append((kind, text)),
+            )
+        self.assertEqual(response["message"]["content"], "Let me check the project first.")
+        self.assertEqual(response["message"]["tool_calls"][0]["function"]["name"], "list_directory")
+        self.assertEqual(response["done_reason"], "stop")
+        shown = "".join(text for kind, text in deltas if kind == "assistant")
+        self.assertNotIn("tool_call", shown)
 
     def test_request_merges_streamed_tool_calls(self):
         events = [

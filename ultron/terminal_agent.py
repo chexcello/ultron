@@ -178,19 +178,25 @@ DEFAULT_KEEP_ALIVE = "30m"
 REQUEST_TIMEOUT = 120
 
 
-def _prediction_limit(tools):
-    """Bound runaway generations while leaving room for code-writing calls."""
+def _prediction_limit(tools, thinking=False):
+    """Bound runaway generations while leaving room for code-writing calls.
+
+    The limits must also fit a short explanation before a tool call ("Let me
+    check the project first..."), otherwise the model is cut off mid-sentence
+    and never reaches the call. Reasoning tokens count against the same
+    budget, so thinking mode gets extra room.
+    """
     available = TOOLS if tools is None else tools
     names = {tool["function"]["name"] for tool in available}
     if not names:
-        return 512
-    if names & {"write_file", "edit_file"}:
-        return 4096
-    if names & {"git_stage", "git_commit", "system_info"}:
-        return 256
-    if names & {"http_request", "download_file", "run_command", "start_process", "run_tests"}:
-        return 1024
-    return 128
+        limit = 2048
+    elif names & {"write_file", "edit_file"}:
+        limit = 4096
+    else:
+        limit = 1024
+    if thinking:
+        limit += 2048
+    return limit
 
 
 def _fast_commit_message(prompt):
@@ -361,13 +367,64 @@ def _default_thinking():
     return False
 
 
+_TOOL_MARKUP_START = re.compile(r"<\s*(?:function|tool_call)\b", re.IGNORECASE)
+
+
+def _split_tool_markup(content):
+    """Split model text into (prose, markup) at the first tool-call tag."""
+    content = content or ""
+    match = _TOOL_MARKUP_START.search(content)
+    if not match:
+        return content, ""
+    return content[:match.start()], content[match.start():]
+
+
+def _json_tool_calls(markup, schemas):
+    """Parse Hermes/Qwen style <tool_call>{"name": ..., "arguments": {...}}</tool_call> blocks."""
+    blocks = re.findall(r"<\s*tool_call\s*>(.*?)<\s*/\s*tool_call\s*>", markup, re.IGNORECASE | re.DOTALL)
+    if not blocks:
+        return []
+    leftover = re.sub(r"<\s*tool_call\s*>.*?<\s*/\s*tool_call\s*>", "", markup, flags=re.IGNORECASE | re.DOTALL)
+    if leftover.strip():
+        return []
+    calls = []
+    for block in blocks:
+        try:
+            payload = json.loads(block.strip())
+        except ValueError:
+            return []
+        if not isinstance(payload, dict):
+            return []
+        name = payload.get("name") or (payload.get("function") or {}).get("name") or ""
+        arguments = payload.get("arguments", payload.get("parameters", {}))
+        if isinstance(arguments, str):
+            try:
+                arguments = json.loads(arguments) if arguments.strip() else {}
+            except ValueError:
+                return []
+        if name not in schemas or not isinstance(arguments, dict):
+            return []
+        calls.append({"type": "function", "function": {"name": name, "arguments": arguments}})
+    return calls
+
+
 def _legacy_function_calls(content, tools):
-    """Convert XML-style function markup used by some Ollama models."""
+    """Convert XML-style function markup used by some Ollama models.
+
+    Models often write a short sentence first ("Let me check the project.")
+    and then the markup, so any prose before the first tag is ignored here.
+    """
     available = TOOLS if tools is None else tools
     schemas = {
         tool["function"]["name"]: tool["function"].get("parameters", {})
         for tool in available
     }
+    _, content = _split_tool_markup(content)
+    if not content:
+        return []
+    json_calls = _json_tool_calls(content, schemas)
+    if json_calls:
+        return json_calls
     try:
         root = ET.fromstring(f"<root>{content.strip()}</root>")
     except (ET.ParseError, AttributeError):
@@ -450,7 +507,7 @@ def _request(
         "options": {
             "num_ctx": _num_ctx(),
             "temperature": _temperature(),
-            "num_predict": _prediction_limit(tools),
+            "num_predict": _prediction_limit(tools, thinking),
         },
     }
     def open_response(include_thinking):
@@ -525,6 +582,7 @@ def _request(
     content_parts = []
     thinking_parts = []
     tool_calls = {}
+    done_reason = ""
     assistant_stream_mode = "undecided"
     assistant_pending = ""
     assistant_text_pending = ""
@@ -648,6 +706,7 @@ def _request(
                             entry["_raw"] = arguments
                 entry["_complete"] = bool(name) and bool(arguments)
             if event.get("done"):
+                done_reason = event.get("done_reason") or ""
                 break
         if cancel_event.is_set():
             raise AgentCancelled()
@@ -682,8 +741,10 @@ def _request(
             "function": {"name": function.get("name", ""), "arguments": arguments or {}},
         })
     full_content = "".join(content_parts)
+    legacy_calls = False
     if not calls:
         calls = _legacy_function_calls(full_content, tools)
+        legacy_calls = bool(calls)
     if calls and assistant_stream_mode == "undecided":
         assistant_stream_mode = "markup"
     if assistant_stream_mode == "undecided":
@@ -692,12 +753,18 @@ def _request(
             stream_plain_text(assistant_pending, flush=True)
     elif assistant_stream_mode == "text":
         stream_plain_text("", flush=True)
+    if legacy_calls or (calls and assistant_stream_mode == "markup"):
+        # Keep any explanation the model wrote before its tool markup, but
+        # never the markup itself.
+        content = _split_tool_markup(full_content)[0].strip()
+    else:
+        content = full_content
     return {"message": {
         "role": "assistant",
-        "content": "" if calls and (not tool_calls or assistant_stream_mode == "markup") else full_content,
+        "content": content,
         "thinking": "".join(thinking_parts),
         "tool_calls": calls,
-    }}
+    }, "done_reason": done_reason}
 
 
 def _preload_model(base_url, model):
@@ -724,6 +791,39 @@ def _preload_model(base_url, model):
         return
 
 
+MAX_CONTINUE_NUDGES = 2
+
+_ANNOUNCED_ACTION = re.compile(
+    r"\b(?:let me|let's|let us|i'll|i will|i'm going to|i am going to|i'm now going to|"
+    r"now i|next,? i|first,? i)\b",
+    re.IGNORECASE,
+)
+_CLOSING_PHRASES = re.compile(
+    r"\b(?:let me know|i'll be happy|i will be happy|i'd be happy|i would be happy|"
+    r"i'll wait|i will wait|feel free)\b",
+    re.IGNORECASE,
+)
+
+
+def _announces_unfinished_action(content):
+    """Return True when a reply promises a next step but ends without taking it.
+
+    Local models often write "Let me first check the project structure." and
+    then end their turn without making the tool call. Those replies should be
+    continued instead of being treated as the final answer.
+    """
+    text = (content or "").strip()
+    if not text or text.endswith("?"):
+        return False
+    if text.endswith(":"):
+        return True
+    # Only the last paragraph matters: earlier ones may describe finished work.
+    tail = text.split("\n\n")[-1][-400:]
+    if _CLOSING_PHRASES.search(tail):
+        return False
+    return bool(_ANNOUNCED_ACTION.search(tail))
+
+
 class TerminalAgent:
     def __init__(self, base_url, model, on_event=None, max_rounds=MAX_TOOL_ROUNDS):
         self.base_url = base_url
@@ -736,6 +836,8 @@ class TerminalAgent:
         self.cancel_event = threading.Event()
         self._response_lock = threading.Lock()
         self._active_response = None
+        self._last_printed = None
+        self._held_newlines = ""
 
     def prepare_request(self):
         self.cancel_event.clear()
@@ -791,14 +893,40 @@ class TerminalAgent:
         elif kind == "reasoning":
             print(_style(text, "90"), end="", flush=True)
         elif kind == "assistant":
+            # Trailing newlines are held back so the gap before a following
+            # tool line is always exactly two blank lines.
+            if self._last_printed != "assistant":
+                text = text.lstrip("\n")
+            stripped = text.rstrip("\n")
+            held = text[len(stripped):]
+            if stripped:
+                text = self._held_newlines + stripped
+                self._held_newlines = held
+            else:
+                self._held_newlines += held
+                text = ""
             for character in text:
                 if self.cancel_event.is_set():
                     break
                 print(character, end="", flush=True)
                 time.sleep(0.003)
+            if text:
+                self._last_printed = "assistant"
         elif kind == "tool":
-            print(_style(f"\n› {text}", "2"))
+            # Two blank lines separate the model's text from the tool activity
+            # that follows it; consecutive tool lines stay together.
+            if self._last_printed == "assistant":
+                prefix = "\n\n\n"
+            elif self._last_printed == "tool":
+                prefix = ""
+            else:
+                prefix = "\n"
+            self._held_newlines = ""
+            self._last_printed = "tool"
+            print(_style(f"{prefix}› {text}", "2"))
         elif kind == "end":
+            self._held_newlines = ""
+            self._last_printed = None
             print()
 
     def ask(self, prompt):
@@ -810,6 +938,7 @@ class TerminalAgent:
         request_tools = _tools_for_prompt(prompt)
         completed_tools = {}
         successful_commit_result = None
+        continue_nudges = 0
         for _ in range(self.max_rounds):
             self.emit("thinking", "")
             response = _request(
@@ -846,6 +975,26 @@ class TerminalAgent:
                 assistant_message["tool_calls"] = clean_calls
             self.messages.append(assistant_message)
             if not raw_calls:
+                content = assistant_message["content"]
+                cut_off = response.get("done_reason") == "length"
+                if (
+                    continue_nudges < MAX_CONTINUE_NUDGES
+                    and not self.cancel_event.is_set()
+                    and (cut_off or (request_tools and _announces_unfinished_action(content)))
+                ):
+                    # The model stopped before doing what it said it would do,
+                    # or ran out of tokens. Ask it to carry on in this turn.
+                    continue_nudges += 1
+                    self.messages.append({
+                        "role": "user",
+                        "content": (
+                            "Your reply was cut off. Continue exactly where you stopped."
+                            if cut_off else
+                            "Continue. You described a next step but stopped before doing it. "
+                            "Do it now by calling the right tool. Do not repeat what you already said."
+                        ),
+                    })
+                    continue
                 self.emit("end", "")
                 return
 
@@ -1156,6 +1305,56 @@ def _handle_local_command(agent, prompt):
 # Interactive curses interface
 # ---------------------------------------------------------------------------
 
+def _transcript_rows(snapshot, wrap_width):
+    """Lay out transcript events as (row_type, kind, text) rows for the TUI."""
+    rows = []
+    tools_since_user = False
+    previous_kind = None
+    for kind, text in snapshot:
+        if kind == "thinking":
+            continue
+        if kind == "assistant":
+            # Blank lines at the edges of the reply would add to the
+            # fixed two-line gaps around tool activity.
+            text = str(text).strip("\n")
+            if not text:
+                continue
+        if kind == "user":
+            tools_since_user = False
+        elif kind == "assistant" and tools_since_user:
+            rows.extend((("gap", "", ""), ("gap", "", "")))
+            tools_since_user = False
+        elif kind == "tool":
+            if previous_kind == "assistant":
+                # Two blank lines between the model's text and the
+                # tool activity that follows it.
+                rows.extend((("gap", "", ""), ("gap", "", "")))
+            tools_since_user = True
+        previous_kind = kind
+        if kind == "user" and rows:
+            rows.extend((("gap", "", ""), ("gap", "", "")))
+        in_code = False
+        for paragraph in str(text).splitlines() or [""]:
+            if kind == "assistant" and paragraph.lstrip().startswith("```"):
+                in_code = not in_code
+                wrapped = [paragraph]
+            elif kind == "assistant" and in_code:
+                wrapped = [paragraph]
+            else:
+                wrapped = textwrap.wrap(
+                    paragraph, wrap_width,
+                    replace_whitespace=False, drop_whitespace=False,
+                ) or [""]
+            if kind == "user":
+                rows.append(("padding", kind, ""))
+                rows.extend(("body", kind, part) for part in wrapped)
+                rows.append(("padding", kind, ""))
+                rows.extend((("gap", "", ""), ("gap", "", "")))
+            else:
+                rows.extend(("body", kind, part) for part in wrapped)
+    return rows
+
+
 def _interactive(agent):
     import curses
 
@@ -1291,39 +1490,7 @@ def _interactive(agent):
             with events_lock:
                 snapshot = list(transcript)
                 approval_request = approval["current"]
-            rows = []
-            tools_since_user = False
-            for kind, text in snapshot:
-                if kind == "thinking":
-                    continue
-                if kind == "user":
-                    tools_since_user = False
-                elif kind == "assistant" and tools_since_user:
-                    rows.extend((("gap", "", ""), ("gap", "", "")))
-                    tools_since_user = False
-                elif kind == "tool":
-                    tools_since_user = True
-                if kind == "user" and rows:
-                    rows.extend((("gap", "", ""), ("gap", "", "")))
-                in_code = False
-                for paragraph in str(text).splitlines() or [""]:
-                    if kind == "assistant" and paragraph.lstrip().startswith("```"):
-                        in_code = not in_code
-                        wrapped = [paragraph]
-                    elif kind == "assistant" and in_code:
-                        wrapped = [paragraph]
-                    else:
-                        wrapped = textwrap.wrap(
-                            paragraph, max(8, main_width - content_left - 2),
-                            replace_whitespace=False, drop_whitespace=False,
-                        ) or [""]
-                    if kind == "user":
-                        rows.append(("padding", kind, ""))
-                        rows.extend(("body", kind, part) for part in wrapped)
-                        rows.append(("padding", kind, ""))
-                        rows.extend((("gap", "", ""), ("gap", "", "")))
-                    else:
-                        rows.extend(("body", kind, part) for part in wrapped)
+            rows = _transcript_rows(snapshot, max(8, main_width - content_left - 2))
             visible = max(1, status_row - conversation_top - 1)
             start_row = conversation_top
             empty_state = not rows
