@@ -21,10 +21,13 @@ from flask import (
 from ..constants import (
     ACCENTS,
     APP_VERSION,
+    CONTEXT_SIZES,
     DEFAULT_MODEL,
     DEFAULT_SETTINGS,
     FONTS,
     THEMES,
+    format_num_ctx,
+    normalize_num_ctx,
 )
 from ..db import get_db
 from ..helpers import clear_settings_cache, get_settings, now_str
@@ -70,6 +73,19 @@ def _upsert(db, key, value):
     )
 
 
+def _context_size_options(current):
+    sizes = set(CONTEXT_SIZES)
+    sizes.add(normalize_num_ctx(current))
+    return [
+        {"value": size, "label": f"{format_num_ctx(size)} tokens"
+         + (" — default" if size == DEFAULT_SETTINGS_NUM_CTX else "")}
+        for size in sorted(sizes)
+    ]
+
+
+DEFAULT_SETTINGS_NUM_CTX = normalize_num_ctx(DEFAULT_SETTINGS["num_ctx"])
+
+
 @bp.get("/settings")
 def index():
     db = get_db()
@@ -98,6 +114,8 @@ def index():
         page_title="Settings",
         models=models,
         default_model=default_model,
+        context_sizes=_context_size_options(settings.get("num_ctx")),
+        num_ctx=normalize_num_ctx(settings.get("num_ctx")),
         counts=counts,
         database_path=database_path,
         database_size=database_size,
@@ -135,6 +153,15 @@ def save():
         temperature = max(0.0, min(2.0, temperature))
     except (TypeError, ValueError):
         temperature = 0.7
+
+    # A missing field keeps the saved size; an invalid one is rejected.
+    raw_num_ctx = form.get("num_ctx")
+    if raw_num_ctx is None or not str(raw_num_ctx).strip():
+        num_ctx = normalize_num_ctx(get_settings().get("num_ctx"))
+    else:
+        num_ctx = normalize_num_ctx(raw_num_ctx, default=None)
+        if num_ctx is None:
+            errors.append("Context size must be between 2048 and 131072 tokens.")
 
     system_prompt = (form.get("system_prompt") or "").strip()
     if len(system_prompt) > 4000:
@@ -183,6 +210,7 @@ def save():
     _upsert(db, "default_model", model)
     _upsert(db, "ollama_url", ollama_url)
     _upsert(db, "temperature", temperature)
+    _upsert(db, "num_ctx", num_ctx)
     _upsert(db, "system_prompt", system_prompt)
     _upsert(db, "use_memory", use_memory)
     _upsert(db, "automatic_learning", automatic_learning)

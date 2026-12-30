@@ -20,7 +20,7 @@ from flask import (
     url_for,
 )
 
-from ..constants import DEFAULT_MODEL, MAX_CHAT_ATTACHMENT_LENGTH
+from ..constants import DEFAULT_MODEL, MAX_CHAT_ATTACHMENT_LENGTH, normalize_num_ctx
 from ..db import get_db
 from ..helpers import clear_settings_cache, get_settings, now_str
 from ..services import ollama, web_search, workspace_tools
@@ -338,6 +338,7 @@ def api_run_research():
     if not ollama.valid_model_name(model):
         return jsonify(error="Selected model is invalid."), 400
     base_url = settings.get("ollama_url", "http://localhost:11434")
+    num_ctx = normalize_num_ctx(settings.get("num_ctx"))
     database_path = current_app.config["DATABASE"]
 
     def generate():
@@ -396,6 +397,7 @@ def api_run_research():
             for token in ollama.stream_chat(
                 base_url=base_url, model=model, messages=messages,
                 temperature=_temperature(), include_thinking=False, think=False,
+                num_ctx=num_ctx,
             ):
                 if isinstance(token, str) and token:
                     report += token
@@ -903,6 +905,7 @@ def api_stream_reply(conversation_id):
             "SELECT id, file_type FROM documents WHERE id = ?", (requested_document_id,)
         ).fetchone()
     base_url = settings.get("ollama_url", "http://localhost:11434")
+    num_ctx = normalize_num_ctx(settings.get("num_ctx"))
     model = conversation["model"] or settings.get("default_model", DEFAULT_MODEL)
     temperature = _temperature()
     database_path = current_app.config["DATABASE"]
@@ -978,6 +981,7 @@ def api_stream_reply(conversation_id):
                     temperature=temperature,
                     include_thinking=True,
                     think=thinking,
+                    num_ctx=num_ctx,
                 ):
                     if isinstance(token, dict) and token.get("type") == "thinking":
                         yield _sse("thinking", {"text": token.get("text", "")})

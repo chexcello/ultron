@@ -5,6 +5,35 @@ APP_VERSION = "0.1.0"
 
 DEFAULT_MODEL = "gemma3:1b"
 
+# Model context window (Ollama num_ctx). One shared setting is used by the web
+# app and the terminal agent so both reuse the same loaded model.
+DEFAULT_NUM_CTX = 8192
+MIN_NUM_CTX = 2048
+MAX_NUM_CTX = 131072
+CONTEXT_SIZES = (2048, 4096, 8192, 16384, 32768, 65536, 131072)
+
+
+def normalize_num_ctx(value, default=DEFAULT_NUM_CTX):
+    """Return a valid context size, or the default for anything invalid.
+
+    Accepts plain token counts ("16384") and the short form ("16k").
+    """
+    text = str(value if value is not None else "").strip().lower()
+    multiplier = 1
+    if text.endswith("k"):
+        text, multiplier = text[:-1].strip(), 1024
+    try:
+        size = int(text) * multiplier
+    except ValueError:
+        return default
+    return size if MIN_NUM_CTX <= size <= MAX_NUM_CTX else default
+
+
+def format_num_ctx(size):
+    size = int(size)
+    return f"{size // 1024}K" if size % 1024 == 0 else str(size)
+
+
 THEMES = ("dark", "oled", "light", "nord")
 ACCENTS = ("violet", "emerald", "cyan", "amber", "rose", "monochrome")
 FONTS = ("jetbrains", "sans", "plex")
@@ -23,6 +52,7 @@ DEFAULT_SETTINGS = {
     "automatic_learning": "1",
     "memory_auto_extract": "1",
     "temperature": "0.7",
+    "num_ctx": "8192",
     "theme": "dark",
     "accent": "cyan",
     "font": "jetbrains",

@@ -9,7 +9,7 @@ from urllib.error import HTTPError, URLError
 DEFAULT_BASE_URL = "http://localhost:11434"
 # Keep runner options identical to the terminal agent so switching between the
 # web UI and the agent does not reload the model and evict its prompt cache.
-DEFAULT_NUM_CTX = 8192
+from ..constants import DEFAULT_NUM_CTX, normalize_num_ctx
 DEFAULT_KEEP_ALIVE = "30m"
 MODEL_NAME_PATTERN = re.compile(r"[A-Za-z0-9][A-Za-z0-9._:/-]{0,119}\Z")
 
@@ -129,7 +129,7 @@ def pull_model(base_url, model, timeout=1800):
         raise OllamaError(f"Cannot reach Ollama at {normalize_base_url(base_url)}. Make sure it is running.") from error
 
 
-def ocr_image(base_url, model, image_bytes, mime_type="image/png", timeout=300):
+def ocr_image(base_url, model, image_bytes, mime_type="image/png", timeout=300, num_ctx=None):
     """Extract visible text from one image with an installed vision model."""
     if len(image_bytes) > 12 * 1024 * 1024:
         raise OllamaError("Image is too large for OCR (maximum 12 MB).")
@@ -142,7 +142,7 @@ def ocr_image(base_url, model, image_bytes, mime_type="image/png", timeout=300):
             "content": "Transcribe all visible text in reading order. Preserve line breaks and table rows where possible. Return only the transcription; do not summarize.",
             "images": [base64.b64encode(image_bytes).decode("ascii")],
         }],
-        "options": {"temperature": 0, "num_ctx": DEFAULT_NUM_CTX},
+        "options": {"temperature": 0, "num_ctx": normalize_num_ctx(num_ctx or DEFAULT_NUM_CTX)},
     }
     request = urlrequest.Request(f"{normalize_base_url(base_url)}/api/chat", data=json.dumps(payload).encode("utf-8"), headers={"Content-Type": "application/json", "Accept": "application/json"}, method="POST")
     try:
@@ -176,14 +176,14 @@ def _open_chat_stream(base_url, payload, timeout):
     return urlrequest.urlopen(request, timeout=timeout)
 
 
-def stream_chat(base_url, model, messages, temperature=0.7, timeout=300, include_thinking=False, think=True):
+def stream_chat(base_url, model, messages, temperature=0.7, timeout=300, include_thinking=False, think=True, num_ctx=None):
     """Yield answer chunks, and optionally separate reasoning chunks."""
     payload = {
         "model": model,
         "messages": messages,
         "stream": True,
         "keep_alive": DEFAULT_KEEP_ALIVE,
-        "options": {"temperature": temperature, "num_ctx": DEFAULT_NUM_CTX},
+        "options": {"temperature": temperature, "num_ctx": normalize_num_ctx(num_ctx or DEFAULT_NUM_CTX)},
     }
     if think is not None:
         payload["think"] = bool(think)

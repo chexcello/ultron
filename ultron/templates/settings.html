@@ -138,6 +138,15 @@
         <input type="range" id="temperature" name="temperature" min="0" max="2" step="0.1" value="{{ settings.temperature }}">
         <span class="field__hint">Lower is more deterministic; higher is more varied.</span>
       </div>
+      <div class="field">
+        <label for="num_ctx">Context size</label>
+        <select id="num_ctx" name="num_ctx">
+          {% for option in context_sizes %}
+          <option value="{{ option.value }}"{% if option.value == num_ctx %} selected{% endif %}>{{ option.label }}</option>
+          {% endfor %}
+        </select>
+        <span class="field__hint">How much of the conversation the model can see at once. Larger sizes remember more but use more memory and can be slower. Shared with the terminal agent.</span>
+      </div>
       <div class="engine-check">
         <button class="btn btn--small" type="button" id="test-connection">{{ icon('cpu', 14) }} Test connection</button>
         <span class="engine-check__state" id="connection-state">Not checked.</span>

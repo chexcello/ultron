@@ -16,7 +16,7 @@ import xml.etree.ElementTree as ET
 from urllib import request as urlrequest
 from urllib.error import HTTPError, URLError
 
-from .constants import APP_VERSION
+from .constants import APP_VERSION, CONTEXT_SIZES, DEFAULT_NUM_CTX, MAX_NUM_CTX, MIN_NUM_CTX, format_num_ctx, normalize_num_ctx
 from .terminal_tools import (
     AgentCancelled,
     MAX_TOOL_ROUNDS,
@@ -97,19 +97,46 @@ def _candidate_databases():
     )
 
 
-def _settings():
+def _settings_database():
     for database in _candidate_databases():
-        if not database.exists():
-            continue
-        try:
-            with sqlite3.connect(f"file:{database}?mode=ro", uri=True, timeout=1) as db:
-                values = dict(db.execute(
-                    "SELECT key, value FROM settings WHERE key IN ('default_model','ollama_url')"
-                ))
-            return {key: value for key, value in values.items() if value}
-        except (OSError, sqlite3.Error):
-            continue
-    return {}
+        if database.exists():
+            return database
+    return None
+
+
+def _settings():
+    database = _settings_database()
+    if database is None:
+        return {}
+    try:
+        with sqlite3.connect(f"file:{database}?mode=ro", uri=True, timeout=1) as db:
+            values = dict(db.execute(
+                "SELECT key, value FROM settings WHERE key IN ('default_model','ollama_url','num_ctx')"
+            ))
+        return {key: value for key, value in values.items() if value}
+    except (OSError, sqlite3.Error):
+        return {}
+
+
+def _save_num_ctx(size):
+    """Store the context size in Ultron's shared settings.
+
+    Returns True when saved, False when no Ultron database is available (the
+    size then applies to this session only).
+    """
+    database = _settings_database()
+    if database is None:
+        return False
+    try:
+        with sqlite3.connect(database, timeout=2) as db:
+            db.execute(
+                "INSERT INTO settings (key, value) VALUES ('num_ctx', ?) "
+                "ON CONFLICT(key) DO UPDATE SET value = excluded.value",
+                (str(size),),
+            )
+        return True
+    except (OSError, sqlite3.Error):
+        return False
 
 
 def _installed_models(base_url):
@@ -140,12 +167,12 @@ def _friendly_ollama_error(message, model):
         return (
             f"{text}\n"
             "The terminal agent needs a larger model context than Ollama is using. "
-            "Ultron uses an 8192-token context. Start a fresh conversation with /clear, "
+            f"Ultron is using a {format_num_ctx(_num_ctx())}-token context. Raise it with /context "
+            "(for example /context 16k), start a fresh conversation with /clear, "
             "or shorten the request, then try again."
         )
     return text
 
-DEFAULT_NUM_CTX = 8192
 DEFAULT_TEMPERATURE = 0.3
 DEFAULT_KEEP_ALIVE = "30m"
 REQUEST_TIMEOUT = 120
@@ -292,10 +319,25 @@ def _tools_for_prompt(prompt):
     return [tool for tool in TOOLS if tool["function"]["name"] in names]
 
 
+# Context size chosen for this session with --context or /context. When unset,
+# the shared Ultron setting (Settings page) is used, so the web app and the
+# agent keep one loaded model (different num_ctx values make Ollama reload it).
+_SESSION_NUM_CTX = None
+
+
 def _num_ctx():
-    # The context size is fixed so the web app and the agent share one loaded
-    # model (different num_ctx values make Ollama reload it).
-    return DEFAULT_NUM_CTX
+    if _SESSION_NUM_CTX is not None:
+        return _SESSION_NUM_CTX
+    return normalize_num_ctx(_settings().get("num_ctx"))
+
+
+def _set_num_ctx(size, persist=True):
+    """Apply a context size; returns True when it was saved as the shared setting."""
+    global _SESSION_NUM_CTX
+    saved = _save_num_ctx(size) if persist else False
+    # After saving, follow the shared setting so later Settings-page changes apply.
+    _SESSION_NUM_CTX = None if saved else size
+    return saved
 
 
 def _temperature():
@@ -962,7 +1004,7 @@ def _style(text, code):
 
 def _command_help_short():
     return (
-        "/model NAME · /think [on|off] · /models · /cwd PATH · /tools · /status · /undo · "
+        "/model NAME · /think [on|off] · /models · /context [SIZE] · /cwd PATH · /tools · /status · /undo · "
         "/save [PATH] · /compact [N] · /clear · /help · /quit"
     )
 
@@ -973,6 +1015,7 @@ def _command_help_block():
         "  /model NAME   switch the Ollama model",
         "  /think [on|off] toggle model thinking (slower, deeper reasoning; F2 in the TUI)",
         "  /models       list installed models",
+        "  /context [SIZE] show or set the context size, e.g. /context 16k (shared with the web app)",
         "  /cwd PATH     change the working directory",
         "  /tools        list the available tools",
         "  /status       show model, URL, directory, and session state",
@@ -1039,6 +1082,7 @@ def _handle_local_command(agent, prompt):
         return True, "status", "\n".join((
             f"Model: {agent.model}",
             f"Thinking: {'on' if agent.thinking else 'off'}",
+            f"Context size: {_num_ctx()} tokens",
             f"Ollama: {agent.base_url}",
             f"Working directory: {Path.cwd()}",
             f"Tools: {len(TOOLS)}",
@@ -1046,6 +1090,25 @@ def _handle_local_command(agent, prompt):
             f"Undo snapshots: {backup_count()}",
             f"Background processes: {background_process_count()}",
         )), False
+    if text == "/context" or text.startswith("/context "):
+        arg = text.split(None, 1)[1].strip() if " " in text else ""
+        sizes = ", ".join(format_num_ctx(size) for size in CONTEXT_SIZES)
+        if not arg:
+            return True, "status", (
+                f"Context size: {_num_ctx()} tokens. Change it with /context SIZE "
+                f"(common sizes: {sizes})."
+            ), False
+        size = normalize_num_ctx(arg, default=None)
+        if size is None:
+            return True, "error", (
+                f"Usage: /context SIZE — a token count from {MIN_NUM_CTX} to {MAX_NUM_CTX}, "
+                f"such as 16384 or 16k (common sizes: {sizes})."
+            ), False
+        if _set_num_ctx(size):
+            note = "Saved; the web app uses it too."
+        else:
+            note = "Applies to this session (no Ultron settings database found)."
+        return True, "status", f"Context size set to {size} tokens. {note}", False
     if text == "/clear":
         agent.clear()
         return True, "status", "Conversation cleared.", False
@@ -1593,6 +1656,11 @@ def main(argv=None):
         "--url",
         default=os.environ.get("ULTRON_OLLAMA_URL") or defaults.get("ollama_url", "http://localhost:11434"),
     )
+    parser.add_argument(
+        "--context", metavar="SIZE",
+        help="Context size in tokens for this session, such as 16384 or 16k "
+             "(defaults to the Context size setting, 8192 unless changed).",
+    )
     parser.add_argument("--cwd", help="Change to this directory before starting.")
     parser.add_argument("-p", "--prompt", help="Run one prompt and exit.")
     parser.add_argument("--list-tools", action="store_true", help="List tools and exit.")
@@ -1606,6 +1674,12 @@ def main(argv=None):
 
     if args.no_color:
         os.environ["NO_COLOR"] = "1"
+    if args.context is not None:
+        size = normalize_num_ctx(args.context, default=None)
+        if size is None:
+            print(f"--context must be a token count from {MIN_NUM_CTX} to {MAX_NUM_CTX}, such as 16384 or 16k.", file=sys.stderr)
+            return 2
+        _set_num_ctx(size, persist=False)
     if args.cwd:
         try:
             os.chdir(_resolve_path(args.cwd))
