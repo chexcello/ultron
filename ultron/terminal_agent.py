@@ -1,6 +1,7 @@
 """Interactive local coding agent backed by Ollama's native tool calling."""
 
 import argparse
+from concurrent.futures import ThreadPoolExecutor
 import json
 import os
 from pathlib import Path
@@ -38,6 +39,15 @@ only when blocked. You may operate on paths outside the current project when the
 When writing code, follow the project's existing style and use readable, idiomatic formatting with
 consistent indentation. Do not minify or compress code. When showing code in your response, use
 fenced code blocks with the correct language label."""
+
+
+PARALLEL_READ_ONLY_TOOLS = frozenset({
+    "list_directory", "tree", "read_file", "read_files", "search_files", "find_files",
+    "get_file_info", "checksum_file", "diff_files", "git_status", "git_diff", "git_log",
+    "git_show", "git_blame", "git_remote", "process_status", "process_list", "system_info",
+    "disk_usage", "environment_info", "which_command", "web_search", "fetch_webpage",
+    "project_overview", "find_todos", "code_stats", "python_check",
+})
 
 
 ULTRON_WORDMARK = (
@@ -135,7 +145,7 @@ def _friendly_ollama_error(message, model):
         )
     return text
 
-DEFAULT_NUM_CTX = 16384
+DEFAULT_NUM_CTX = 8192
 DEFAULT_TEMPERATURE = 0.3
 DEFAULT_KEEP_ALIVE = "30m"
 REQUEST_TIMEOUT = 120
@@ -388,7 +398,6 @@ def _request(
             "num_predict": _prediction_limit(tools),
         },
     }
-
     def open_response(include_thinking):
         body = dict(payload)
         if not include_thinking:
@@ -752,6 +761,49 @@ class TerminalAgent:
                 self.emit("end", "")
                 return
 
+            parallel_results = None
+            parallel_keys = []
+            if len(clean_calls) > 1 and all(
+                not parse_errors[position]
+                and (call.get("function") or {}).get("name") in PARALLEL_READ_ONLY_TOOLS
+                for position, call in enumerate(clean_calls)
+            ):
+                parallel_keys = [
+                    (
+                        (call.get("function") or {}).get("name", ""),
+                        json.dumps((call.get("function") or {}).get("arguments") or {}, sort_keys=True, ensure_ascii=False),
+                    )
+                    for call in clean_calls
+                ]
+                if (
+                    len(set(parallel_keys)) == len(parallel_keys)
+                    and all(key not in completed_tools for key in parallel_keys)
+                ):
+                    for call in clean_calls:
+                        function = call.get("function") or {}
+                        self.emit("tool", _tool_label(function.get("name", ""), function.get("arguments") or {}))
+                    with ThreadPoolExecutor(max_workers=min(4, len(clean_calls))) as executor:
+                        futures = [
+                            executor.submit(
+                                _tool,
+                                (call.get("function") or {}).get("name", ""),
+                                (call.get("function") or {}).get("arguments") or {},
+                                self.cancel_event,
+                                self.confirm_command,
+                            )
+                            for call in clean_calls
+                        ]
+                        parallel_results = []
+                        for future in futures:
+                            try:
+                                parallel_results.append(future.result())
+                            except AgentCancelled:
+                                raise
+                            except Exception as error:
+                                parallel_results.append(f"Tool error ({type(error).__name__}): {error}")
+                    for key, result in zip(parallel_keys, parallel_results):
+                        completed_tools[key] = str(result)
+
             repeated_call = False
             for position, call in enumerate(clean_calls):
                 if self.cancel_event.is_set():
@@ -763,6 +815,8 @@ class TerminalAgent:
                     result = f"Tool error: {parse_errors[position]}"
                 elif not name:
                     result = "Tool error: the model returned a tool call without a name."
+                elif parallel_results is not None:
+                    result = parallel_results[position]
                 else:
                     key = (name, json.dumps(args, sort_keys=True, ensure_ascii=False))
                     if key in completed_tools or (
