@@ -1220,13 +1220,17 @@ def _interactive(agent):
                 status = "Approval required · Y to allow · N to deny · Ctrl+C to cancel"
             elif worker and worker.is_alive():
                 elapsed = max(0, int(time.monotonic() - (worker_started or time.monotonic())))
-                phases = (
-                    "Thinking through the problem", "Exploring the project", "Planning a change",
-                    "Working through the code", "Checking the details",
-                )
-                phase = phases[(elapsed // 3) % len(phases)]
-                spinner = "|/-\\"[int(time.monotonic() * 4) % 4]
-                status = f"{spinner} {phase} · {elapsed}s · Ctrl+C to stop"
+                animation_frame = int(time.monotonic() * 12)
+                spinner_frames = ("⠋", "⠙", "⠹", "⠸", "⠼", "⠴", "⠦", "⠧", "⠇", "⠏")
+                spinner = spinner_frames[animation_frame % len(spinner_frames)]
+                bar_width = min(10, max(4, main_width - 42))
+                travel = bar_width - 1
+                sweep = animation_frame % (travel * 2)
+                marker = sweep if sweep <= travel else travel * 2 - sweep
+                progress = "─" * marker + "●" + "─" * (travel - marker)
+                status = f"{spinner} Ultron is working [{progress}] · {elapsed}s · Ctrl+C to stop"
+                if main_width < 58:
+                    status = f"{spinner} Working [{progress}] · {elapsed}s · Ctrl+C"
             else:
                 status = ""
             try:
