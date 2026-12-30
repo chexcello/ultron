@@ -121,8 +121,8 @@
       </div>
       <div class="field">
         <label for="default_model">Default model</label>
-        <select id="default_model" name="default_model">
-          {% if not models %}<option value="{{ settings.default_model or 'gemma3:1b' }}" selected>{{ settings.default_model or 'gemma3:1b' }} — install with Ollama</option>{% endif %}
+        <select id="default_model" name="default_model"{% if not models %} disabled{% endif %}>
+          {% if not models %}<option value="" selected disabled>No models installed</option>{% endif %}
           {% for model in models %}
           <option value="{{ model.id }}"{% if settings.default_model == model.id %} selected{% endif %}>{{ model.label }} — {{ model.note }}{% if not model.installed %} · unavailable{% endif %}</option>
           {% endfor %}
@@ -230,5 +230,5 @@
 {% endblock %}
 
 {% block scripts %}
-<script src="{{ url_for('static', filename='js/settings.js', v=2) }}" defer></script>
+<script src="{{ url_for('static', filename='js/settings.js', v=3) }}" defer></script>
 {% endblock %}

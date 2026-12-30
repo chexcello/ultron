@@ -6,6 +6,7 @@ import json
 import os
 from pathlib import Path
 import re
+import socket
 import sqlite3
 import sys
 import textwrap
@@ -139,9 +140,8 @@ def _friendly_ollama_error(message, model):
         return (
             f"{text}\n"
             "The terminal agent needs a larger model context than Ollama is using. "
-            "Try again after restarting the agent, or set a larger context with "
-            "ULTRON_NUM_CTX=16384 (or higher). "
-            f"You can also use a smaller model or run: ollama run {model} (check its context settings)."
+            "Ultron uses an 8192-token context. Start a fresh conversation with /clear, "
+            "or shorten the request, then try again."
         )
     return text
 
@@ -293,14 +293,9 @@ def _tools_for_prompt(prompt):
 
 
 def _num_ctx():
-    raw = (os.environ.get("ULTRON_NUM_CTX") or "").strip()
-    if not raw:
-        return DEFAULT_NUM_CTX
-    try:
-        value = int(raw)
-    except ValueError:
-        return DEFAULT_NUM_CTX
-    return max(2048, value)
+    # The context size is fixed so the web app and the agent share one loaded
+    # model (different num_ctx values make Ollama reload it).
+    return DEFAULT_NUM_CTX
 
 
 def _temperature():
@@ -376,6 +371,24 @@ def _legacy_function_calls(content, tools):
     return calls
 
 
+def _abort_response(response):
+    """Close a streaming response, unblocking a thread that is reading it."""
+    sock = None
+    try:
+        sock = response.fp.raw._sock
+    except AttributeError:
+        pass
+    if sock is not None:
+        try:
+            sock.shutdown(socket.SHUT_RDWR)
+        except OSError:
+            pass
+    try:
+        response.close()
+    except (OSError, AttributeError, ValueError):
+        pass
+
+
 def _request(
     base_url, model, messages, on_delta=None, cancel_event=None, set_response=None,
     num_ctx=None, thinking=False, tools=None,
@@ -393,7 +406,7 @@ def _request(
         "think": bool(thinking),
         "keep_alive": _keep_alive(),
         "options": {
-            "num_ctx": num_ctx or _num_ctx(),
+            "num_ctx": _num_ctx(),
             "temperature": _temperature(),
             "num_predict": _prediction_limit(tools),
         },
@@ -410,14 +423,46 @@ def _request(
         )
         return urlrequest.urlopen(request, timeout=REQUEST_TIMEOUT)
 
+    def open_cancellable(include_thinking):
+        """Open the stream, returning early with AgentCancelled on Ctrl+C.
+
+        Ollama sends no response headers until it has loaded the model and
+        read the prompt, which can take a long time. Waiting in a helper
+        thread lets a cancel return immediately instead of after that wait.
+        """
+        outcome = {}
+        finished = threading.Event()
+
+        def opener():
+            try:
+                outcome["response"] = open_response(include_thinking)
+            except BaseException as error:  # handed back to the caller
+                outcome["error"] = error
+            finally:
+                finished.set()
+                if cancel_event.is_set() and "response" in outcome:
+                    _abort_response(outcome["response"])
+
+        threading.Thread(target=opener, daemon=True).start()
+        while not finished.wait(0.05):
+            if cancel_event.is_set():
+                raise AgentCancelled()
+        if cancel_event.is_set():
+            if "response" in outcome:
+                _abort_response(outcome["response"])
+            raise AgentCancelled()
+        if "error" in outcome:
+            raise outcome["error"]
+        return outcome["response"]
+
     try:
         try:
-            response = open_response(True)
+            response = open_cancellable(True)
         except HTTPError as error:
             detail = error.read().decode("utf-8", "replace").strip()
             if "think" in detail.casefold() and "support" in detail.casefold():
                 try:
-                    response = open_response(False)
+                    response = open_cancellable(False)
                 except HTTPError as fallback_error:
                     fallback_detail = fallback_error.read().decode("utf-8", "replace").strip()
                     raise RuntimeError(
@@ -662,10 +707,7 @@ class TerminalAgent:
         with self._response_lock:
             response = self._active_response
         if response:
-            try:
-                response.close()
-            except OSError:
-                pass
+            _abort_response(response)
 
     def discard_cancelled_turn(self):
         for index in range(len(self.messages) - 1, 0, -1):
@@ -696,6 +738,8 @@ class TerminalAgent:
         if self.on_event:
             if kind == "assistant":
                 for character in text:
+                    if self.cancel_event.is_set():
+                        return
                     self.on_event(kind, character)
                     time.sleep(0.003)
             else:
@@ -706,6 +750,8 @@ class TerminalAgent:
             print(_style(text, "90"), end="", flush=True)
         elif kind == "assistant":
             for character in text:
+                if self.cancel_event.is_set():
+                    break
                 print(character, end="", flush=True)
                 time.sleep(0.003)
         elif kind == "tool":
@@ -726,7 +772,7 @@ class TerminalAgent:
             self.emit("thinking", "")
             response = _request(
                 self.base_url, self.model, self.messages, self.emit,
-                self.cancel_event, self.set_response, num_ctx=getattr(self, "num_ctx", None),
+                self.cancel_event, self.set_response,
                 thinking=self.thinking, tools=request_tools,
             )
             message = response.get("message") or {}

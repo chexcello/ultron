@@ -107,6 +107,15 @@
     const selected = modelSelect.value;
     const options = [...models];
     modelSelect.replaceChildren();
+    modelSelect.disabled = options.length === 0;
+    if (!options.length) {
+      const empty = document.createElement("option");
+      empty.value = "";
+      empty.textContent = "No models installed";
+      empty.disabled = true;
+      empty.selected = true;
+      modelSelect.appendChild(empty);
+    }
     options.forEach((model) => {
       const option = document.createElement("option");
       option.value = model.id;

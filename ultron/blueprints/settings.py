@@ -114,7 +114,9 @@ def save():
     if len(operator_name) > 80:
         operator_name = operator_name[:80]
 
-    model = (form.get("default_model") or DEFAULT_MODEL).strip()
+    # With no installed models the picker is disabled and submits nothing;
+    # keep the saved model instead of replacing it with a built-in name.
+    model = (form.get("default_model") or get_settings().get("default_model") or DEFAULT_MODEL).strip()
     if not ollama.valid_model_name(model):
         model = DEFAULT_MODEL
 
