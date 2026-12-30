@@ -14,6 +14,7 @@ from flask import (
     redirect,
     render_template,
     request,
+    stream_with_context,
     url_for,
 )
 
@@ -241,6 +242,30 @@ def ollama_status():
     )
     result["checked_at"] = datetime.now().strftime("%H:%M:%S")
     return jsonify(result)
+
+
+@bp.post("/api/ollama/pull")
+def ollama_pull():
+    data = request.get_json(silent=True) or {}
+    model = data.get("model")
+    settings = get_settings()
+    permitted = {settings.get("default_model", DEFAULT_MODEL), "openbmb/minicpm5-2b", settings.get("ocr_model", "openbmb/minicpm-ocr1.0")}
+    if model not in permitted or not ollama.valid_model_name(model):
+        return jsonify(error="Only the configured chat or OCR model can be installed here."), 400
+    base_url = settings.get("ollama_url", DEFAULT_SETTINGS["ollama_url"])
+
+    def generate():
+        try:
+            for event in ollama.pull_model(base_url, model):
+                yield "data: " + json.dumps(event, ensure_ascii=False) + "\n\n"
+            yield "event: done\ndata: {}\n\n"
+        except ollama.OllamaError as error:
+            yield "event: error\ndata: " + json.dumps({"error": str(error)}, ensure_ascii=False) + "\n\n"
+
+    response = Response(stream_with_context(generate()), mimetype="text/event-stream")
+    response.headers["Cache-Control"] = "no-cache"
+    response.headers["X-Accel-Buffering"] = "no"
+    return response
 
 
 @bp.get("/settings/export")

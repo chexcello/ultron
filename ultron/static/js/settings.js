@@ -181,4 +181,55 @@
       Ultron.toast(error.message || "Could not reset the workspace.", "error");
     }
   });
+
+  document.querySelectorAll("[data-pull-model]").forEach((button) => {
+    button.addEventListener("click", async () => {
+      const state = document.getElementById("model-pull-state");
+      const model = button.dataset.pullModel === "ocr" ? "openbmb/minicpm-ocr1.0" : "openbmb/minicpm5-2b";
+      button.disabled = true;
+      state.textContent = `Connecting to Ollama to install ${model}…`;
+      try {
+        const response = await fetch("/api/ollama/pull", {
+          method: "POST",
+          headers: { "Content-Type": "application/json", Accept: "text/event-stream" },
+          body: JSON.stringify({ model }),
+        });
+        if (!response.ok) {
+          const error = await response.json().catch(() => ({}));
+          throw new Error(error.error || `Install request failed (${response.status}).`);
+        }
+        const reader = response.body.getReader();
+        const decoder = new TextDecoder();
+        let buffer = "";
+        let complete = false;
+        while (!complete) {
+          const { value, done } = await reader.read();
+          buffer += decoder.decode(value || new Uint8Array(), { stream: !done });
+          const blocks = buffer.split("\n\n");
+          buffer = blocks.pop() || "";
+          for (const block of blocks) {
+            const event = block.match(/^event:\s*(\S+)/m)?.[1];
+            const line = block.match(/^data:\s*(.*)$/m)?.[1];
+            if (event === "done") { complete = true; state.textContent = `${model} installed.`; }
+            else if (event === "error") throw new Error(JSON.parse(line || "{}").error || "Model install failed.");
+            else if (line) {
+              const progress = JSON.parse(line);
+              if (progress.total && progress.completed != null) {
+                state.textContent = `${model}: ${Math.floor(progress.completed * 100 / progress.total)}% — ${progress.status || "downloading"}`;
+              } else if (progress.status) state.textContent = `${model}: ${progress.status}`;
+            }
+          }
+          if (done) break;
+        }
+        if (complete && model !== "openbmb/minicpm-ocr1.0") {
+          const check = document.getElementById("test-connection");
+          check?.click();
+        }
+      } catch (error) {
+        state.textContent = error.message || "Could not install model.";
+      } finally {
+        button.disabled = false;
+      }
+    });
+  });
 })();

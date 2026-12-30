@@ -12,6 +12,7 @@ FONTS = ("jetbrains", "sans", "plex")
 DEFAULT_SETTINGS = {
     "operator_name": "Operator",
     "default_model": DEFAULT_MODEL,
+    "ocr_model": "openbmb/minicpm-ocr1.0",
     "ollama_url": "http://localhost:11434",
     "system_prompt": (
         "You are ultron, a local-first AI assistant running on the user's machine. "

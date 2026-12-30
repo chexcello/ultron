@@ -32,9 +32,9 @@ if not exist ".venv" (
     call .venv\Scripts\activate.bat
 )
 
-python -c "import docx" >nul 2>&1
+python -c "import docx, fitz" >nul 2>&1
 if %ERRORLEVEL% NEQ 0 (
-    echo [ultron] Installing document formatting support...
+    echo [ultron] Installing document and OCR support...
     pip install --quiet -r requirements.txt
 )
 

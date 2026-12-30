@@ -20,7 +20,7 @@ if [ ! -d .venv ]; then
   "$PYTHON_BIN" -m venv .venv
 fi
 
-if ! .venv/bin/python -c "import flask" >/dev/null 2>&1; then
+if ! .venv/bin/python -c "import flask, fitz" >/dev/null 2>&1; then
   echo "[ultron] Installing application dependencies..."
   .venv/bin/pip install --quiet --upgrade pip
   .venv/bin/pip install --quiet -r requirements.txt

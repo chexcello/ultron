@@ -463,7 +463,35 @@ def api_import():
         title = Path(filename).stem or "Imported Document"
         file_type = Path(filename).suffix.lower()
         try:
-            content = read_document(filename, uploaded.read())
+            payload = uploaded.read()
+            if file_type in (".png", ".jpg", ".jpeg", ".webp"):
+                settings = get_settings()
+                model = settings.get("ocr_model", "openbmb/minicpm-ocr1.0")
+                mime = {".png": "image/png", ".jpg": "image/jpeg", ".jpeg": "image/jpeg", ".webp": "image/webp"}[file_type]
+                content = ollama.ocr_image(settings.get("ollama_url"), model, payload, mime)
+            elif file_type == ".pdf":
+                content = read_document(filename, payload)
+                if not content.strip():
+                    try:
+                        import fitz
+                    except ImportError as error:
+                        raise ValueError("This scanned PDF needs the OCR dependency. Restart Ultron after updating its requirements.") from error
+                    settings = get_settings()
+                    model = settings.get("ocr_model", "openbmb/minicpm-ocr1.0")
+                    pdf = fitz.open(stream=payload, filetype="pdf")
+                    if len(pdf) > 20:
+                        raise ValueError("Scanned PDF OCR is limited to 20 pages per import.")
+                    pages = []
+                    for page_number, page in enumerate(pdf, 1):
+                        pixmap = page.get_pixmap(matrix=fitz.Matrix(1.5, 1.5), alpha=False)
+                        image = pixmap.tobytes("png")
+                        transcription = ollama.ocr_image(settings.get("ollama_url"), model, image)
+                        pages.append(f"## Page {page_number}\n\n{transcription}")
+                    content = "\n\n".join(pages)
+            else:
+                content = read_document(filename, payload)
+        except ollama.OllamaError as error:
+            return jsonify(error=f"OCR failed: {error}. Install {get_settings().get('ocr_model', 'openbmb/minicpm-ocr1.0')} from Settings first."), 503
         except ValueError as error:
             return jsonify(error=str(error)), 400
         fmt = "markdown" if file_type in (".md", ".markdown") else "text"

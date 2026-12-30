@@ -32,11 +32,19 @@ Clone the repository, then run `run.bat` from Command Prompt or PowerShell. The 
 - Ollama installed
 - A local model pulled through Ollama
 
-For the best overall experience, we recommend **`openbmb/minicpm5-2b`**:
+For the best overall experience, we recommend **`openbmb/minicpm5-2b`** (no `:latest` suffix):
 
 ```bash
 ollama pull openbmb/minicpm5-2b
 ```
+
+For OCR of images and scanned PDF pages, install **`openbmb/minicpm-ocr1.0`**:
+
+```bash
+ollama pull openbmb/minicpm-ocr1.0
+```
+
+You can also install either model in **Settings → AI engine**. In Documents, choose **IMPORT** to add text files, PDFs, or images. Text PDFs are extracted directly; scanned PDFs and PNG, JPG, or WebP images use the OCR model. Scanned PDF imports are limited to 20 pages.
 
 The launch scripts start `ollama serve` automatically on Linux and macOS when it isn’t already running. Ultron discovers models installed in Ollama; choose the default in **Settings → AI engine**. You can use any model available in your local Ollama installation.
 

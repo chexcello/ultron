@@ -12,6 +12,7 @@ from ..constants import MEMORY_CATEGORIES, NOTE_COLORS
 from ..helpers import now_str
 from . import web_search
 from .memory import relevant_memories, save_memory as save_memory_entry
+from .workspace_search import search_workspace as search_app_workspace
 
 MAX_TOOL_CALLS = 8
 MAX_TOOL_RESULT_LENGTH = 12000
@@ -187,6 +188,66 @@ def _read_document(db, arguments):
     return {"document": _row_dict(row)}
 
 
+def _list_documents(db, arguments):
+    args = _arguments(arguments, {"query", "limit"})
+    query = _text(args.get("query", ""), "Search query", 200)
+    try: limit = min(max(int(args.get("limit", 20)), 1), 50)
+    except (TypeError, ValueError): limit = 20
+    rows = db.execute("SELECT id,title,format,updated_at,substr(content,1,500) AS excerpt FROM documents WHERE title LIKE ? OR content LIKE ? ORDER BY updated_at DESC LIMIT ?", (f"%{query}%", f"%{query}%", limit)).fetchall()
+    return {"documents": [_row_dict(row) for row in rows]}
+
+
+def _read_reports(db, arguments):
+    args = _arguments(arguments, {"query", "limit"})
+    query = _text(args.get("query", ""), "Search query", 200)
+    try: limit = min(max(int(args.get("limit", 10)), 1), 30)
+    except (TypeError, ValueError): limit = 10
+    rows = db.execute("SELECT id,title,prompt,content,created_at FROM research_reports WHERE title LIKE ? OR prompt LIKE ? OR content LIKE ? ORDER BY created_at DESC,id DESC LIMIT ?", (f"%{query}%",)*3 + (limit,)).fetchall()
+    return {"reports": [_row_dict(row) for row in rows]}
+
+
+def _search_library(db, arguments):
+    args = _arguments(arguments, {"query", "types", "limit"}, {"query"})
+    query = _text(args["query"], "Search query", 200, required=True)
+    types = args.get("types")
+    if types is not None and (not isinstance(types, list) or any(item not in {"tasks", "projects", "documents", "notes", "folders", "conversations", "calendar", "memories", "research"} for item in types)):
+        raise ToolError("Search types must be supported app sections.")
+    try: limit = min(max(int(args.get("limit", 20)), 1), 60)
+    except (TypeError, ValueError): limit = 20
+    return search_app_workspace(db, query, types, limit)
+
+
+def _create_report(db, arguments):
+    args = _arguments(arguments, {"title", "prompt", "content"}, {"title", "prompt", "content"})
+    title = _text(args["title"], "Report title", 240, required=True)
+    prompt = _text(args["prompt"], "Research question", 20000, required=True)
+    content = _content(args["content"], 500000)
+    cur = db.execute("INSERT INTO research_reports(title,prompt,content,created_at) VALUES(?,?,?,?)", (title, prompt, content, now_str()))
+    return {"report": _row_dict(db.execute("SELECT * FROM research_reports WHERE id=?", (cur.lastrowid,)).fetchone())}
+
+
+def _update_report(db, arguments):
+    args = _arguments(arguments, {"id", "title", "prompt", "content"}, {"id"})
+    if isinstance(args["id"], bool) or not isinstance(args["id"], int): raise ToolError("Report id must be an integer.")
+    row = db.execute("SELECT * FROM research_reports WHERE id=?", (args["id"],)).fetchone()
+    if row is None: raise ToolError("Research report not found.")
+    if not any(k in args for k in ("title", "prompt", "content")): raise ToolError("Provide a report field to update.")
+    title = _text(args.get("title", row["title"]), "Report title", 240, required=True)
+    prompt = _text(args.get("prompt", row["prompt"]), "Research question", 20000, required=True)
+    content = _content(args.get("content", row["content"]), 500000)
+    db.execute("UPDATE research_reports SET title=?,prompt=?,content=? WHERE id=?", (title, prompt, content, args["id"]))
+    return {"report": _row_dict(db.execute("SELECT * FROM research_reports WHERE id=?", (args["id"],)).fetchone())}
+
+
+def _delete_report(db, arguments):
+    args = _arguments(arguments, {"id"}, {"id"})
+    if isinstance(args["id"], bool) or not isinstance(args["id"], int): raise ToolError("Report id must be an integer.")
+    row = db.execute("SELECT title FROM research_reports WHERE id=?", (args["id"],)).fetchone()
+    if row is None: raise ToolError("Research report not found.")
+    db.execute("DELETE FROM research_reports WHERE id=?", (args["id"],))
+    return {"deleted": True, "id": args["id"], "title": row["title"]}
+
+
 def _create_document(db, arguments):
     args = _arguments(arguments, {"title", "content"}, {"content"})
     title = _text(args.get("title", "Untitled document"), "Title", 200) or "Untitled document"
@@ -211,14 +272,8 @@ def _edit_document(db, arguments):
         raise ToolError("Provide a title or content to change.")
     title = _text(args.get("title", row["title"]), "Title", 200) or "Untitled document"
     content = _content(args.get("content", row["content"]), 500000)
-    return {
-        "proposal": {"id": document_id, "title": title, "content": content},
-        "requires_user_approval": True,
-        "message": (
-            "This is only a proposal. Review and accept it in the document editor; "
-            "the stored document was not changed."
-        ),
-    }
+    db.execute("UPDATE documents SET title=?,content=?,updated_at=? WHERE id=?", (title, content, now_str(), document_id))
+    return {"updated": True, "document": _row_dict(db.execute("SELECT * FROM documents WHERE id=?", (document_id,)).fetchone())}
 
 
 def _read_calendar_events(db, arguments):
@@ -662,6 +717,139 @@ def _read_tasks(db, arguments):
     return {"tasks": [dict(row) for row in rows]}
 
 
+def _update_task(db, arguments):
+    args = _arguments(arguments, {"id", "title", "notes", "status", "priority", "category", "due_date", "due_time", "project_id"}, {"id"})
+    task_id = args["id"]
+    if isinstance(task_id, bool) or not isinstance(task_id, int):
+        raise ToolError("Task id must be an integer.")
+    row = db.execute("SELECT * FROM tasks WHERE id=?", (task_id,)).fetchone()
+    if row is None:
+        raise ToolError("Task not found.")
+    updates = {}
+    for key in ("title", "notes", "category"):
+        if key in args:
+            updates[key] = _text(args[key], key.title(), 240 if key == "title" else 4000 if key == "notes" else 40, required=(key == "title"))
+    if "status" in args:
+        if args["status"] not in ("pending", "completed"):
+            raise ToolError("Status must be pending or completed.")
+        updates["status"] = args["status"]
+        updates["completed_at"] = now_str() if args["status"] == "completed" else None
+    if "priority" in args:
+        if args["priority"] not in ("low", "normal", "high"):
+            raise ToolError("Choose low, normal, or high priority.")
+        updates["priority"] = args["priority"]
+    if "due_date" in args:
+        updates["due_date"] = _date(args["due_date"], "Due date", optional=True)
+    if "due_time" in args:
+        updates["due_time"] = _time(args["due_time"], "Due time")
+    if "project_id" in args:
+        project_id = args["project_id"]
+        if project_id is not None and not db.execute("SELECT 1 FROM projects WHERE id=?", (project_id,)).fetchone():
+            raise ToolError("Project not found.")
+        updates["project_id"] = project_id
+    if not updates:
+        raise ToolError("Provide at least one task field to update.")
+    db.execute("UPDATE tasks SET " + ",".join(f"{key}=?" for key in updates) + " WHERE id=?", (*updates.values(), task_id))
+    return {"task": _row_dict(db.execute("SELECT * FROM tasks WHERE id=?", (task_id,)).fetchone())}
+
+
+def _delete_task(db, arguments):
+    args = _arguments(arguments, {"id"}, {"id"})
+    if isinstance(args["id"], bool) or not isinstance(args["id"], int):
+        raise ToolError("Task id must be an integer.")
+    row = db.execute("SELECT title FROM tasks WHERE id=?", (args["id"],)).fetchone()
+    if row is None:
+        raise ToolError("Task not found.")
+    db.execute("DELETE FROM tasks WHERE id=?", (args["id"],))
+    return {"deleted": True, "id": args["id"], "title": row["title"]}
+
+
+def _read_projects(db, arguments):
+    args = _arguments(arguments, {"status", "query"})
+    status = args.get("status")
+    if status not in (None, "active", "archived"):
+        raise ToolError("Project status must be active or archived.")
+    query = _text(args.get("query", ""), "Search query", 200)
+    clauses, params = [], []
+    if status:
+        clauses.append("status=?"); params.append(status)
+    if query:
+        clauses.append("(name LIKE ? OR description LIKE ? OR notes LIKE ?)"); params.extend([f"%{query}%"] * 3)
+    rows = db.execute("SELECT * FROM projects" + (" WHERE " + " AND ".join(clauses) if clauses else "") + " ORDER BY updated_at DESC LIMIT 100", params).fetchall()
+    return {"projects": [_row_dict(row) for row in rows]}
+
+
+def _create_project(db, arguments):
+    args = _arguments(arguments, {"name", "description", "notes", "deadline"}, {"name"})
+    name = _text(args["name"], "Project name", 160, required=True)
+    description = _text(args.get("description", ""), "Description", 4000)
+    notes = _text(args.get("notes", ""), "Notes", 10000)
+    deadline = _date(args.get("deadline"), "Deadline", optional=True)
+    timestamp = now_str()
+    cur = db.execute("INSERT INTO projects(name,description,notes,deadline,created_at,updated_at) VALUES(?,?,?,?,?,?)", (name, description, notes, deadline, timestamp, timestamp))
+    return {"project": _row_dict(db.execute("SELECT * FROM projects WHERE id=?", (cur.lastrowid,)).fetchone())}
+
+
+def _update_project(db, arguments):
+    args = _arguments(arguments, {"id", "name", "description", "notes", "status", "deadline"}, {"id"})
+    if isinstance(args["id"], bool) or not isinstance(args["id"], int):
+        raise ToolError("Project id must be an integer.")
+    row = db.execute("SELECT * FROM projects WHERE id=?", (args["id"],)).fetchone()
+    if row is None:
+        raise ToolError("Project not found.")
+    updates = {}
+    for key, limit in (("name", 160), ("description", 4000), ("notes", 10000)):
+        if key in args: updates[key] = _text(args[key], key.title(), limit, required=key == "name")
+    if "status" in args:
+        if args["status"] not in ("active", "archived"): raise ToolError("Project status must be active or archived.")
+        updates["status"] = args["status"]
+    if "deadline" in args: updates["deadline"] = _date(args["deadline"], "Deadline", optional=True)
+    if not updates: raise ToolError("Provide at least one project field to update.")
+    updates["updated_at"] = now_str()
+    db.execute("UPDATE projects SET " + ",".join(f"{key}=?" for key in updates) + " WHERE id=?", (*updates.values(), args["id"]))
+    return {"project": _row_dict(db.execute("SELECT * FROM projects WHERE id=?", (args["id"],)).fetchone())}
+
+
+def _delete_project(db, arguments):
+    args = _arguments(arguments, {"id"}, {"id"})
+    if isinstance(args["id"], bool) or not isinstance(args["id"], int): raise ToolError("Project id must be an integer.")
+    row = db.execute("SELECT name FROM projects WHERE id=?", (args["id"],)).fetchone()
+    if row is None: raise ToolError("Project not found.")
+    db.execute("DELETE FROM projects WHERE id=?", (args["id"],))
+    return {"deleted": True, "id": args["id"], "name": row["name"]}
+
+
+def _delete_document(db, arguments):
+    args = _arguments(arguments, {"id"}, {"id"})
+    if isinstance(args["id"], bool) or not isinstance(args["id"], int): raise ToolError("Document id must be an integer.")
+    row = db.execute("SELECT title FROM documents WHERE id=?", (args["id"],)).fetchone()
+    if row is None: raise ToolError("Document not found.")
+    db.execute("DELETE FROM documents WHERE id=?", (args["id"],))
+    return {"deleted": True, "id": args["id"], "title": row["title"]}
+
+
+def _read_settings(db, arguments):
+    _arguments(arguments, {})
+    return {"settings": {row["key"]: row["value"] for row in db.execute("SELECT key,value FROM settings")}}
+
+
+def _update_settings(db, arguments):
+    args = _arguments(arguments, {"theme", "accent", "font", "operator_name", "temperature", "system_prompt", "web_search_enabled", "thinking_enabled", "use_memory", "automatic_learning", "memory_auto_extract", "event_reminder_minutes"})
+    allowed = {"theme": {"dark", "oled", "light", "nord"}, "accent": {"violet", "emerald", "cyan", "amber", "rose", "monochrome"}, "font": {"jetbrains", "sans", "plex"}, "web_search_enabled": {"0", "1"}, "thinking_enabled": {"0", "1"}, "use_memory": {"0", "1"}, "automatic_learning": {"0", "1"}, "memory_auto_extract": {"0", "1"}, "event_reminder_minutes": {"0", "5", "10", "15", "30", "60"}}
+    if not args: raise ToolError("Provide at least one setting to update.")
+    for key, value in args.items():
+        if key == "temperature":
+            try: value = str(min(max(float(value), 0), 2))
+            except (TypeError, ValueError) as error: raise ToolError("Temperature must be between 0 and 2.") from error
+        elif key == "system_prompt": value = _text(value, "System prompt", 4000)
+        elif key == "operator_name": value = _text(value, "Display name", 80, required=True)
+        elif key in allowed:
+            value = str(value)
+            if value not in allowed[key]: raise ToolError(f"Invalid value for {key}.")
+        db.execute("INSERT INTO settings(key,value) VALUES(?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value", (key, value))
+    return {"updated": list(args)}
+
+
 
 def _web_search(db, arguments):
     args = _arguments(arguments, {"query", "max_results"}, {"query"})
@@ -1013,8 +1201,23 @@ def _run_project_git(db, name, arguments, workspace_root):
     return {"exit_code": result.returncode, "output": output[:30_000]}
 
 _TOOL_HANDLERS = {
+    "list_documents": _list_documents,
     "create_task": _create_task,
     "read_tasks": _read_tasks,
+    "update_task": _update_task,
+    "delete_task": _delete_task,
+    "read_projects": _read_projects,
+    "create_project": _create_project,
+    "update_project": _update_project,
+    "delete_project": _delete_project,
+    "delete_document": _delete_document,
+    "read_settings": _read_settings,
+    "update_settings": _update_settings,
+    "read_reports": _read_reports,
+    "search_library": _search_library,
+    "create_report": _create_report,
+    "update_report": _update_report,
+    "delete_report": _delete_report,
     "web_search": _web_search,
     "fetch_webpage": _fetch_webpage,
     "read_local_file": _read_local_file,
@@ -1037,6 +1240,7 @@ _TOOL_HANDLERS = {
     "read_document": _read_document,
     "create_document": _create_document,
     "edit_document": _edit_document,
+    "delete_document": _delete_document,
     "read_calendar_events": _read_calendar_events,
     "create_calendar_event": _create_calendar_event,
     "update_calendar_event": _update_calendar_event,
@@ -1259,6 +1463,9 @@ def execute_tool(database_path, name, arguments, workspace_root=None):
         else:
             result = handler(connection, arguments)
         connection.commit()
+        if name == "update_settings":
+            from ..helpers import clear_settings_cache
+            clear_settings_cache()
         return result
     except ToolError:
         connection.rollback()

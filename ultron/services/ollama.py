@@ -2,6 +2,7 @@
 
 import json
 import re
+import base64
 from urllib import request as urlrequest
 from urllib.error import HTTPError, URLError
 
@@ -95,6 +96,65 @@ def status(base_url):
             "models": [],
             "error": str(error),
         }
+
+
+def pull_model(base_url, model, timeout=1800):
+    """Yield Ollama model pull progress records."""
+    request = urlrequest.Request(
+        f"{normalize_base_url(base_url)}/api/pull",
+        data=json.dumps({"name": model, "stream": True}).encode("utf-8"),
+        headers={"Content-Type": "application/json", "Accept": "application/x-ndjson"},
+        method="POST",
+    )
+    try:
+        with urlrequest.urlopen(request, timeout=timeout) as response:
+            for raw in response:
+                try:
+                    event = json.loads(raw.decode("utf-8", "replace"))
+                except ValueError:
+                    continue
+                if event.get("error"):
+                    raise OllamaError(str(event["error"]))
+                yield event
+    except HTTPError as error:
+        detail = error.read().decode("utf-8", "replace")
+        try: detail = json.loads(detail).get("error", detail)
+        except ValueError: pass
+        raise OllamaError(str(detail or f"Ollama HTTP {error.code}.")) from error
+    except (URLError, TimeoutError, OSError) as error:
+        raise OllamaError(f"Cannot reach Ollama at {normalize_base_url(base_url)}. Make sure it is running.") from error
+
+
+def ocr_image(base_url, model, image_bytes, mime_type="image/png", timeout=300):
+    """Extract visible text from one image with an installed vision model."""
+    if len(image_bytes) > 12 * 1024 * 1024:
+        raise OllamaError("Image is too large for OCR (maximum 12 MB).")
+    payload = {
+        "model": model,
+        "stream": False,
+        "keep_alive": 0,
+        "messages": [{
+            "role": "user",
+            "content": "Transcribe all visible text in reading order. Preserve line breaks and table rows where possible. Return only the transcription; do not summarize.",
+            "images": [base64.b64encode(image_bytes).decode("ascii")],
+        }],
+        "options": {"temperature": 0},
+    }
+    request = urlrequest.Request(f"{normalize_base_url(base_url)}/api/chat", data=json.dumps(payload).encode("utf-8"), headers={"Content-Type": "application/json", "Accept": "application/json"}, method="POST")
+    try:
+        with urlrequest.urlopen(request, timeout=timeout) as response:
+            result = json.loads(response.read().decode("utf-8"))
+        text = ((result.get("message") or {}).get("content") or "").strip()
+        if not text: raise OllamaError("The OCR model returned no text.")
+        return text
+    except HTTPError as error:
+        detail = error.read().decode("utf-8", "replace")
+        try: detail = json.loads(detail).get("error", detail)
+        except ValueError: pass
+        raise OllamaError(_friendly_error(str(detail), model)) from error
+    except (URLError, TimeoutError, OSError, ValueError) as error:
+        if isinstance(error, OllamaError): raise
+        raise OllamaError(f"OCR request failed: {error}") from error
 
 
 # Keep runner options identical to the terminal agent so switching between the

@@ -16,7 +16,7 @@ TEXT_EXTENSIONS = {
     ".yaml", ".yml", ".toml", ".ini", ".cfg", ".conf", ".log", ".tex",
     ".ipynb", ".properties", ".gradle", ".mk", ".rb", ".swift", ".dart", ".pl", ".r",
 }
-SUPPORTED_EXTENSIONS = TEXT_EXTENSIONS | {".docx"}
+SUPPORTED_EXTENSIONS = TEXT_EXTENSIONS | {".docx", ".pdf"}
 DOCX_MIME = "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
 
 _W = "http://schemas.openxmlformats.org/wordprocessingml/2006/main"
@@ -30,6 +30,8 @@ def read_document(filename, payload):
     if extension not in SUPPORTED_EXTENSIONS:
         allowed = ", ".join(sorted(SUPPORTED_EXTENSIONS))
         raise ValueError(f"Unsupported file type. Supported extensions: {allowed}.")
+    if extension == ".pdf":
+        return read_knowledge_file(filename, payload)
     if extension != ".docx":
         try:
             return payload.decode("utf-8-sig")
