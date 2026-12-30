@@ -11,8 +11,8 @@ from zipfile import BadZipFile, ZIP_DEFLATED, ZipFile
 TEXT_EXTENSIONS = {
     ".txt", ".md", ".markdown", ".rst", ".csv", ".tsv", ".json", ".jsonl",
     ".xml", ".html", ".htm", ".css", ".js", ".mjs", ".cjs", ".ts", ".tsx",
-    ".jsx", ".mdx", ".vue", ".svelte", ".php", ".py", ".pyw", ".sql", ".sh", ".bash", ".zsh", ".bat", ".cmd",
-    ".ps1", ".java", ".kt", ".go", ".rs", ".c", ".h", ".cpp", ".hpp",
+    ".jsx", ".mdx", ".vue", ".svelte", ".php", ".py", ".sql", ".sh", ".bash", ".zsh",
+    ".java", ".kt", ".go", ".rs", ".c", ".h", ".cpp", ".hpp",
     ".yaml", ".yml", ".toml", ".ini", ".cfg", ".conf", ".log", ".tex",
     ".ipynb", ".properties", ".gradle", ".mk", ".rb", ".swift", ".dart", ".pl", ".r",
 }

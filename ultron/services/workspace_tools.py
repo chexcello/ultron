@@ -23,8 +23,8 @@ WORKSPACE_TEXT_EXTENSIONS = frozenset(
         ".txt", ".md", ".mdx", ".rst", ".py", ".pyi", ".ipynb", ".html", ".htm", ".css",
         ".scss", ".sass", ".less", ".js", ".jsx", ".mjs", ".cjs", ".ts", ".tsx", ".vue",
         ".svelte", ".json", ".jsonc", ".json5", ".sql", ".toml", ".yaml", ".yml", ".csv",
-        ".xml", ".xsl", ".xslt", ".svg", ".sh", ".bash", ".zsh", ".fish", ".bat", ".cmd",
-        ".ps1", ".ini", ".cfg", ".conf", ".properties", ".env.example", ".go", ".rs", ".java",
+        ".xml", ".xsl", ".xslt", ".svg", ".sh", ".bash", ".zsh", ".fish",
+        ".ini", ".cfg", ".conf", ".properties", ".env.example", ".go", ".rs", ".java",
         ".kt", ".kts", ".c", ".h", ".cc", ".cpp", ".hpp", ".cs", ".php", ".rb", ".swift",
         ".dart", ".gradle", ".mk", ".make", ".graphql", ".gql", ".proto", ".tex", ".lock",
     }
