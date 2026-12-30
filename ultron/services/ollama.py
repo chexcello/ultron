@@ -1,7 +1,6 @@
 """Minimal Ollama HTTP client built on the Python standard library."""
 
 import json
-import os
 import re
 import base64
 from urllib import request as urlrequest
@@ -164,18 +163,6 @@ DEFAULT_NUM_CTX = 16384
 DEFAULT_KEEP_ALIVE = "30m"
 
 
-def _num_ctx():
-    raw = (os.environ.get("ULTRON_NUM_CTX") or "").strip()
-    try:
-        return max(2048, int(raw)) if raw else DEFAULT_NUM_CTX
-    except ValueError:
-        return DEFAULT_NUM_CTX
-
-
-def _keep_alive():
-    return (os.environ.get("ULTRON_KEEP_ALIVE") or DEFAULT_KEEP_ALIVE).strip() or DEFAULT_KEEP_ALIVE
-
-
 def _open_chat_stream(base_url, payload, timeout):
     request = urlrequest.Request(
         f"{normalize_base_url(base_url)}/api/chat",
@@ -195,8 +182,7 @@ def stream_chat(base_url, model, messages, temperature=0.7, timeout=300, include
         "model": model,
         "messages": messages,
         "stream": True,
-        "keep_alive": _keep_alive(),
-        "options": {"temperature": temperature, "num_ctx": _num_ctx()},
+        "options": {"temperature": temperature},
     }
     if think is not None:
         payload["think"] = bool(think)

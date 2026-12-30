@@ -784,12 +784,12 @@ class WebSearchAndFileToolsTests(unittest.TestCase):
                 workspace_root=str(self.root),
             )
 
-        # Reject disallowed extensions
+        # Reject forbidden extensions
         with self.assertRaises(ToolError):
             execute_tool(
                 str(self.database),
                 "create_local_file",
-                {"path": "malicious.bin", "content": "bin"},
+                {"path": "malicious.exe", "content": "bin"},
                 workspace_root=str(self.root),
             )
 

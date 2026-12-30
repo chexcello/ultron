@@ -306,6 +306,19 @@ def _process_id(args):
 def _terminate_tree(process):
     if process.poll() is not None:
         return
+    if os.name == "nt":
+        try:
+            subprocess.run(
+                ["taskkill", "/F", "/T", "/PID", str(process.pid)],
+                capture_output=True,
+                timeout=10,
+            )
+        except (OSError, subprocess.SubprocessError):
+            try:
+                process.terminate()
+            except OSError:
+                pass
+        return
     try:
         os.killpg(os.getpgid(process.pid), signal.SIGTERM)
     except OSError:
@@ -332,6 +345,7 @@ def _run_shell(command, cwd, timeout, cancel_event=None):
         raise ValueError(f"Working directory does not exist: {cwd}")
     if not cwd.is_dir():
         raise ValueError(f"Working directory is not a directory: {cwd}")
+    flags = subprocess.CREATE_NEW_PROCESS_GROUP if os.name == "nt" else 0
     try:
         process = subprocess.Popen(
             command,
@@ -340,7 +354,8 @@ def _run_shell(command, cwd, timeout, cancel_event=None):
             text=True,
             stdout=subprocess.PIPE,
             stderr=subprocess.STDOUT,
-            start_new_session=True,
+            start_new_session=os.name != "nt",
+            creationflags=flags,
         )
     except OSError as error:
         raise ValueError(f"Could not start command: {error}") from error
@@ -565,6 +580,13 @@ def _tool_edit_file(args, ctx):
         )
     else:
         matches = text.count(old_text)
+        if not matches and "\r\n" in text and "\r\n" not in old_text:
+            candidate = old_text.replace("\n", "\r\n")
+            if text.count(candidate):
+                old_text = candidate
+                if "\r\n" not in new_text and "\n" in new_text:
+                    new_text = new_text.replace("\n", "\r\n")
+                matches = text.count(old_text)
         if not matches:
             raise ValueError("The exact old_text was not found; the file was not changed.")
         if matches > 1 and not replace_all:
@@ -1261,6 +1283,7 @@ def _tool_start_process(args, ctx):
     if not _confirm_command(command, cwd, ctx.confirm_command):
         return "Command not started: the user denied permission."
     log = tempfile.NamedTemporaryFile(prefix="ultron-agent-", suffix=".log", delete=False)
+    flags = subprocess.CREATE_NEW_PROCESS_GROUP if os.name == "nt" else 0
     try:
         process = subprocess.Popen(
             command,
@@ -1269,7 +1292,8 @@ def _tool_start_process(args, ctx):
             stdin=subprocess.DEVNULL,
             stdout=log,
             stderr=subprocess.STDOUT,
-            start_new_session=True,
+            start_new_session=os.name != "nt",
+            creationflags=flags,
         )
     except OSError as error:
         log.close()
@@ -1388,7 +1412,7 @@ def _tool_system_info(args, ctx):
         f"Machine: {platform.machine()}",
         f"Python: {platform.python_version()} ({sys.executable})",
         f"Working directory: {cwd}",
-        f"User: {os.environ.get('USER') or '?'}",
+        f"User: {os.environ.get('USER') or os.environ.get('USERNAME') or '?'}",
         f"CPU cores: {os.cpu_count() or '?'}",
     ]
     memory = _memory_total()

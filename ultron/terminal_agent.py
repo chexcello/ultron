@@ -145,10 +145,10 @@ def _friendly_ollama_error(message, model):
         )
     return text
 
-DEFAULT_NUM_CTX = 16384
+DEFAULT_NUM_CTX = 8192
 DEFAULT_TEMPERATURE = 0.3
 DEFAULT_KEEP_ALIVE = "30m"
-REQUEST_TIMEOUT = 300
+REQUEST_TIMEOUT = 120
 
 
 def _prediction_limit(tools):
@@ -694,13 +694,20 @@ class TerminalAgent:
 
     def emit(self, kind, text):
         if self.on_event:
-            self.on_event(kind, text)
+            if kind == "assistant":
+                for character in text:
+                    self.on_event(kind, character)
+                    time.sleep(0.003)
+            else:
+                self.on_event(kind, text)
         elif kind == "thinking":
             print(_style("ultron is thinking…", "2"))
         elif kind == "reasoning":
             print(_style(text, "90"), end="", flush=True)
         elif kind == "assistant":
-            print(text, end="", flush=True)
+            for character in text:
+                print(character, end="", flush=True)
+                time.sleep(0.003)
         elif kind == "tool":
             print(_style(f"\n› {text}", "2"))
         elif kind == "end":

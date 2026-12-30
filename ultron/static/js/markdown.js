@@ -192,7 +192,7 @@
   };
 
   const render = (container, source) => {
-    const lines = String(source || "").split("\n");
+    const lines = String(source || "").replace(/\r\n?/g, "\n").split("\n");
     container.replaceChildren();
     container.classList.add("is-markdown");
 

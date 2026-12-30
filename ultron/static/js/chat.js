@@ -316,10 +316,11 @@
               target.textSpan.hidden = false;
               target.cursor.hidden = false;
             }
-            if (event.data.token) {
-              received += event.data.token;
+            for (const character of event.data.token || "") {
+              received += character;
               renderStreamingText(target, received);
               scrollBottom();
+              await new Promise((resolve) => setTimeout(resolve, 5));
             }
           } else if (event.event === "status") {
             if (target.thinkingLabel) {
