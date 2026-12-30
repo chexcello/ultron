@@ -32,7 +32,7 @@ Clone the repository, then run `run.bat` from Command Prompt or PowerShell. The 
 - Ollama installed
 - A local model pulled through Ollama
 
-For the best overall experience, we recommend **`openbmb/minicpm5-2b`** (no `:latest` suffix):
+For the best overall experience, we recommend **`openbmb/minicpm5-2b`**:
 
 ```bash
 ollama pull openbmb/minicpm5-2b
