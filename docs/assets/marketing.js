@@ -29,3 +29,20 @@ document.querySelectorAll("[data-copy-install]").forEach((button) => {
     }, 1800);
   });
 });
+
+const demoButtons = [...document.querySelectorAll("[data-demo-view]")];
+const demoPanels = [...document.querySelectorAll("[data-demo-panel]")];
+
+demoButtons.forEach((button) => {
+  button.addEventListener("click", () => {
+    const view = button.dataset.demoView;
+    demoButtons.forEach((item) => {
+      const active = item === button;
+      item.classList.toggle("mini-active", active);
+      item.setAttribute("aria-pressed", String(active));
+    });
+    demoPanels.forEach((panel) => {
+      panel.hidden = panel.dataset.demoPanel !== view;
+    });
+  });
+});

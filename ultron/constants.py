@@ -24,7 +24,7 @@ DEFAULT_SETTINGS = {
     "memory_auto_extract": "1",
     "temperature": "0.7",
     "theme": "dark",
-    "accent": "violet",
+    "accent": "cyan",
     "font": "jetbrains",
     "web_search_enabled": "1",
     "thinking_enabled": "0",

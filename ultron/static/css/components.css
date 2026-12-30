@@ -402,7 +402,7 @@
 .ultron-select__option.is-selected.is-active,
 .ultron-select__option.is-selected:hover {
   border-color: var(--accent-line);
-  background: rgba(140, 124, 240, 0.15);
+  background: var(--accent-soft);
 }
 
 .ultron-select__option:disabled {

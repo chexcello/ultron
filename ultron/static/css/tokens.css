@@ -41,11 +41,11 @@
   --text-muted: #6b6b81;
   --text-faint: #4c4c60;
 
-  --accent: #8c7cf0;
-  --accent-bright: #aa9cff;
-  --accent-dim: #6d5fc9;
-  --accent-soft: rgba(140, 124, 240, 0.09);
-  --accent-line: rgba(140, 124, 240, 0.36);
+  --accent: #06b6d4;
+  --accent-bright: #22d3ee;
+  --accent-dim: #0891b2;
+  --accent-soft: rgba(6, 182, 212, 0.09);
+  --accent-line: rgba(6, 182, 212, 0.36);
 
   --ok: #64c99c;
   --danger: #e06a7d;
@@ -309,6 +309,14 @@ pre {
 }
 
 /* --- Accent Color Variants --- */
+[data-accent="violet"] {
+  --accent: #8c7cf0;
+  --accent-bright: #aa9cff;
+  --accent-dim: #6d5fc9;
+  --accent-soft: rgba(140, 124, 240, 0.09);
+  --accent-line: rgba(140, 124, 240, 0.36);
+}
+
 [data-accent="emerald"] {
   --accent: #10b981;
   --accent-bright: #34d399;

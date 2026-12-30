@@ -1473,7 +1473,7 @@ body[data-page="chat"] .main {
 }
 
 .cal-day.is-today {
-  background: rgba(140, 124, 240, 0.035);
+  background: var(--accent-soft);
 }
 
 .cal-day.is-today::before {
@@ -1564,7 +1564,7 @@ body[data-page="chat"] .main {
 }
 
 .calendar-week-day:first-child { border-left: 0; }
-.calendar-week-day.is-today { background: rgba(140, 124, 240, 0.035); }
+.calendar-week-day.is-today { background: var(--accent-soft); }
 
 .calendar-week-day__head {
   display: flex;

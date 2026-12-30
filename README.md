@@ -1,77 +1,116 @@
-# ultron
+# Ultron
 
-Ultron is a local AI workspace for chat, notes, documents, calendar, and personal memory. It runs with Flask, SQLite, and [Ollama](https://ollama.com), keeping workspace data on your machine.
+Ultron is a local AI workspace for chat, research, writing, planning, and notes. It uses [Ollama](https://ollama.com) to run models on your machine and SQLite to store your workspace data locally.
 
-## What you can do
+## What Ultron includes
 
-- Chat with a local Ollama model, search the web when you ask, and use tools to work with your workspace.
-- Use the dedicated Deep Research tab to gather web sources, generate a cited report, and keep it in the research library.
-- Create and edit notes and documents, including importing and exporting common text formats and Word files.
-- Keep events, preferences, and useful memories in one local workspace.
-- Run the terminal agent in a project directory to inspect and edit files or run commands.
+- **Chat:** Talk to a local model, search your workspace, and ask it to work with saved Ultron data. Optional web search is available for questions that need current information.
+- **Deep Research:** Search the web, read sources, and save a cited Markdown report in the research library.
+- **Documents:** Write and edit documents, import common text formats and Word files, and export your work. Import images and scanned PDFs to extract their text with OCR.
+- **Notes, Calendar, Tasks, and Projects:** Keep everyday information together and ask chat to find or manage it when requested.
+- **Memory and Evolution:** Review saved facts and preferences, and manage reusable approaches recorded from successful work.
+- **ultron-agent:** Run a separate terminal coding agent in a project directory. It can inspect and edit project files, work with Git, and run commands with confirmation for actions that need it.
 
-## Install
+## Requirements
+
+- Python 3.10 or newer
+- Ollama installed and running locally
+- An Ollama model for chat
+
+Ultron is designed to run locally. Model performance depends on your hardware and the model you choose.
+
+## Install Ollama
+
+Install Ollama for your operating system from the [official downloads page](https://ollama.com/download). Ultron’s web page can check the connection and pull models, but Ollama itself must be installed with its operating system installer.
+
+On Windows, make sure Ollama is running before starting Ultron. On Linux and macOS, the launch scripts start `ollama serve` when the Ollama command is installed and a local server is not already running.
+
+## Install Ultron
 
 ### Linux and macOS
 
-Run this one-line installer:
+Run the installer:
 
 ```bash
 curl -fsSL https://raw.githubusercontent.com/chexcello/ultron/main/install.sh | bash
 ```
 
-It clones the repository into `~/ultron` and adds `ultron` and `ultron-agent` commands to your Bash, Zsh, or Fish configuration. Open a new terminal or source the config file named by the installer.
+It clones Ultron into `~/ultron` and adds `ultron` and `ultron-agent` commands to your Bash, Zsh, or Fish shell configuration. Open a new terminal, or source the configuration file named by the installer.
+
+To install from a clone instead, run `./run.sh` from the repository directory.
 
 ### Windows
 
-Clone the repository, then run `run.bat` from Command Prompt or PowerShell. The first launch creates a virtual environment and installs Ultron’s Python dependencies.
+Clone or download the repository, then run `run.bat` from Command Prompt or PowerShell. The first launch creates a Python virtual environment and installs Ultron’s dependencies.
 
-## Requirements and model
+## Install models
 
-- Python 3.10 or newer
-- Ollama installed
-- A local model pulled through Ollama
-
-For the best overall experience, we recommend **`openbmb/minicpm5-2b`**:
+The recommended chat model is **`openbmb/minicpm5-2b`**:
 
 ```bash
 ollama pull openbmb/minicpm5-2b
 ```
 
-For OCR of images and scanned PDF pages, install **`openbmb/minicpm-ocr1.0`**:
+For image OCR and scanned PDF pages, install **`openbmb/minicpm-ocr1.0`**:
 
 ```bash
 ollama pull openbmb/minicpm-ocr1.0
 ```
 
-You can also install either model in **Settings → AI engine**. In Documents, choose **IMPORT** to add text files, PDFs, or images. Text PDFs are extracted directly; scanned PDFs and PNG, JPG, or WebP images use the OCR model. Scanned PDF imports are limited to 20 pages.
+The model names above do not include a `:latest` suffix. You can also install them from **Settings → AI engine** after Ollama is running. Ultron lists models Ollama has installed; choose your chat model there. Existing conversations continue using their own selected model.
 
-The launch scripts start `ollama serve` automatically on Linux and macOS when it isn’t already running. Ultron discovers models installed in Ollama; choose the default in **Settings → AI engine**. You can use any model available in your local Ollama installation.
+## Start the web app
 
-## Start Ultron
-
-After installing on Linux or macOS, start the web app with:
+On Linux or macOS, run:
 
 ```bash
 ultron
 ```
 
-Or, from a cloned repository, run `./run.sh`. On Windows, run `run.bat`. Open <http://localhost:5000> in your browser.
+From a cloned repository, use `./run.sh`. On Windows, run `run.bat`. Open [http://localhost:5000](http://localhost:5000) in your browser.
 
-To launch the terminal agent for a project, first change into that project directory, then run:
+### Import documents and use OCR
+
+Open **Documents** and click **IMPORT**. Ultron can import supported text files, Word documents, PDFs, and PNG, JPG, or WebP images. Text-based PDFs are imported directly. Images and scanned PDF pages are transcribed by the OCR model and saved as editable documents. Scanned PDF imports are limited to 20 pages.
+
+You can also attach supported files in chat with the paperclip button. The extracted document is saved in Documents and attached to that conversation.
+
+## Use ultron-agent
+
+On Linux or macOS, change into the project directory you want to work in, then start the agent:
 
 ```bash
+cd path/to/your/project
 ultron-agent
 ```
 
-The agent starts in the current directory. It can explore a project, read and edit files, search with ripgrep, compare files, move or copy files, and undo its own last file change. It can inspect Git status, diffs, logs, branches, stashes, tags, remotes, and blame, and create commits, merges, fetches, pulls, and pushes. It can run project commands, start and monitor background processes, inspect system, disk, PATH, and environment details, make HTTP requests, download files, search the web, and check Python syntax or run a test suite.
+The agent starts in the current directory. It can read and edit project files, search code, inspect Git state, and run project commands. It asks before actions such as running shell commands, deleting files, starting background processes, or changing Git state.
 
-It asks before running shell commands, deleting files or directories, overwriting a destination, starting a background process, or changing Git state. Use `/models` to list installed models, `/model NAME` to switch models, `/cwd PATH` to change projects, `/tools` to list every tool, `/undo` to revert the last file change, `/status` to inspect the session, `/save` to export the transcript, `/compact` to shorten the conversation, and `/help` to see every command.
+In the agent, use `/help` to see available commands. Handy commands include `/tools` to list tools, `/models` to see installed models, `/model NAME` to switch models, `/cwd PATH` to change directories, `/undo` to revert its last file change, and `/status` to inspect the current session.
+
+On Windows, after `run.bat` has created the virtual environment, you can start the agent from the repository with:
+
+```powershell
+$Ultron = "C:\path\to\ultron"
+Set-Location "C:\path\to\your\project"
+& "$Ultron\.venv\Scripts\python.exe" "$Ultron\agent.py"
+```
+
+Replace the example paths with the locations of your Ultron repository and project directory.
 
 ## Local data and privacy
 
-Ultron stores its app data in the installed Ultron copy's `instance/ultron.db` and serves the web app on `127.0.0.1:5000`. Chat inference runs through your configured Ollama server. Web search is optional; when enabled, search queries go to DuckDuckGo.
+Ultron stores its database at `instance/ultron.db` inside the Ultron repository. The web app listens on `127.0.0.1:5000`, and chat inference uses the Ollama URL configured in **Settings**. Web search is optional; when enabled, search queries are sent to DuckDuckGo.
 
-The web app works with Ultron's built-in data, such as its Notes, Documents, Calendar, Memory, and Evolution records. It has no tools for browsing or changing other files on your computer, running shell commands, or accessing Git repositories.
+The web assistant works with Ultron’s built-in workspace data. It does not browse or modify arbitrary computer files, run shell commands, or use Git. Those project tools belong to `ultron-agent`, which you launch from a terminal in the project you want to work on.
 
-`ultron-agent` is the local terminal agent and the only Ultron version with tools for your computer's project files, shell commands, and Git repositories. It starts in the directory from which you run `ultron-agent` and can work with other local paths when you ask. It asks before running shell commands, deleting files, starting background processes, or changing Git state.
+## Troubleshooting
+
+- **Ollama connection failed:** Start Ollama and check the URL in **Settings → AI engine**. The default local URL is `http://localhost:11434`.
+- **Model not found:** Install the model through Settings or run `ollama pull MODEL_NAME` in a terminal.
+- **OCR failed:** Confirm `openbmb/minicpm-ocr1.0` is installed and Ollama is reachable. OCR can take longer on CPU-only machines.
+- **Python dependencies changed:** Restart with `run.sh`, `run-agent.sh`, or `run.bat` so the launcher can update the virtual environment.
+
+## License
+
+See [LICENSE](LICENSE) for license terms.
