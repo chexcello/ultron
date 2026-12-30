@@ -742,8 +742,44 @@ class AgentTests(unittest.TestCase):
             )
         self.assertEqual([item["think"] for item in captured], [False, True])
         self.assertEqual(captured[0]["options"]["temperature"], 0.3)
+        self.assertEqual(captured[0]["options"]["num_ctx"], 16384)
         self.assertEqual(captured[0]["options"]["num_predict"], 4096)
         self.assertEqual(captured[0]["keep_alive"], "30m")
+
+    def test_web_chat_uses_same_runner_options_as_agent(self):
+        from ultron.services import ollama
+
+        captured = []
+
+        class FakeResponse:
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *exc):
+                return False
+
+            def __iter__(self):
+                return iter([b'{"message":{"content":"ok"},"done":true}\n'])
+
+        def fake_urlopen(request, timeout=None):
+            captured.append(json.loads(request.data))
+            return FakeResponse()
+
+        with patch.object(ollama.urlrequest, "urlopen", side_effect=fake_urlopen):
+            list(ollama.stream_chat("http://localhost:11434", "test-model", [{"role": "user", "content": "hi"}]))
+
+        self.assertEqual(captured[0]["options"]["num_ctx"], terminal_agent.DEFAULT_NUM_CTX)
+        self.assertEqual(captured[0]["keep_alive"], terminal_agent.DEFAULT_KEEP_ALIVE)
+
+    def test_emit_forwards_chunks_without_character_delay(self):
+        agent = terminal_agent.TerminalAgent("http://localhost:11434", "test-model")
+        events = []
+        agent.on_event = lambda kind, text: events.append((kind, text))
+        started = time.monotonic()
+        agent.emit("assistant", "x" * 500)
+        agent.emit("tool", "done")
+        self.assertLess(time.monotonic() - started, 0.5)
+        self.assertEqual(events, [("assistant", "x" * 500), ("tool", "done")])
 
     def test_cwd_command_changes_directory(self):
         target = self.root / "sub"
