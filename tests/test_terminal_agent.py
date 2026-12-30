@@ -913,6 +913,83 @@ class AgentTests(unittest.TestCase):
         shown = "".join(text for kind, text in deltas if kind == "assistant")
         self.assertNotIn("tool_call", shown)
 
+    def test_multi_step_prompts_keep_the_tools_for_later_steps(self):
+        def names(prompt):
+            return {tool["function"]["name"] for tool in terminal_agent._tools_for_prompt(prompt)}
+
+        self.assertEqual(names("Read the file main.py"), {"read_file"})
+        broad = names("Read the file main.py and fix the bug")
+        self.assertTrue({"read_file", "edit_file", "write_file"} <= broad)
+        self.assertIn("git_commit", names("Fix the bug and then commit the changes"))
+
+    def test_empty_reply_is_continued_with_the_broad_tool_set(self):
+        tool_call = {"type": "function", "function": {"name": "edit_file", "arguments": {"path": "main.py"}}}
+        responses = [
+            {"message": {"content": "", "tool_calls": []}},
+            {"message": {"content": "", "tool_calls": [tool_call]}},
+            {"message": {"content": "Fixed it.", "tool_calls": []}},
+        ]
+        tools_sent = []
+
+        def fake_request(*args, **kwargs):
+            tools_sent.append({tool["function"]["name"] for tool in kwargs.get("tools") or []})
+            return responses.pop(0)
+
+        with (
+            patch.object(terminal_agent, "_request", side_effect=fake_request),
+            patch.object(terminal_agent, "_tool", return_value="ok"),
+        ):
+            self.agent.ask("Read the file main.py")
+        self.assertEqual(tools_sent[0], {"read_file"})
+        self.assertIn("edit_file", tools_sent[1])
+        self.assertEqual(self.agent.messages[-1]["content"], "Fixed it.")
+
+    def test_long_conversations_are_fitted_without_losing_the_request(self):
+        messages = [{"role": "system", "content": "system"}]
+        messages.append({"role": "user", "content": "Build the calculator app"})
+        for index in range(12):
+            messages.append({"role": "assistant", "content": "", "tool_calls": [
+                {"type": "function", "function": {"name": "read_file", "arguments": {"path": f"f{index}.py"}}}
+            ]})
+            messages.append({"role": "tool", "tool_name": "read_file", "content": f"{index}" * 6000})
+        with patch.object(terminal_agent, "_num_ctx", return_value=8192):
+            fitted, trimmed = terminal_agent._fit_messages(messages, [])
+            budget = terminal_agent._context_budget_chars([])
+        self.assertTrue(trimmed)
+        self.assertEqual(fitted[0]["content"], "system")
+        self.assertEqual(fitted[1]["content"], "Build the calculator app")
+        self.assertEqual(fitted[-1]["content"], "11" * 6000)
+        self.assertIn(terminal_agent.DROPPED_TOOL_OUTPUT, [m["content"] for m in fitted])
+        self.assertLessEqual(sum(terminal_agent._message_chars(m) for m in fitted), budget)
+        # The stored history is left untouched.
+        self.assertEqual(messages[3]["content"], "0" * 6000)
+
+        short = [{"role": "system", "content": "s"}, {"role": "user", "content": "hi"}]
+        self.assertEqual(terminal_agent._fit_messages(short, [])[1], False)
+
+    def test_large_tool_results_are_shortened_to_fit_the_context(self):
+        responses = [
+            {"message": {"content": "", "tool_calls": [
+                {"type": "function", "function": {"name": "read_file", "arguments": {"path": "big.py"}}}
+            ]}},
+            {"message": {"content": "Read it.", "tool_calls": []}},
+        ]
+        with (
+            patch.object(terminal_agent, "_num_ctx", return_value=8192),
+            patch.object(terminal_agent, "_request", side_effect=lambda *a, **k: responses.pop(0)),
+            patch.object(terminal_agent, "_tool", return_value="x" * 100_000),
+        ):
+            self.agent.ask("Read the file big.py")
+        tool_message = next(m for m in self.agent.messages if m["role"] == "tool")
+        self.assertLess(len(tool_message["content"]), 20_000)
+        self.assertIn("shortened", tool_message["content"])
+
+    def test_request_timeout_is_long_and_configurable(self):
+        with patch.dict(os.environ, {"ULTRON_REQUEST_TIMEOUT": ""}):
+            self.assertGreaterEqual(terminal_agent._request_timeout(), 600)
+        with patch.dict(os.environ, {"ULTRON_REQUEST_TIMEOUT": "1200"}):
+            self.assertEqual(terminal_agent._request_timeout(), 1200)
+
     def test_request_merges_streamed_tool_calls(self):
         events = [
             {"message": {"content": "Let me check. "}},

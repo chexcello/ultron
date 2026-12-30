@@ -175,7 +175,18 @@ def _friendly_ollama_error(message, model):
 
 DEFAULT_TEMPERATURE = 0.3
 DEFAULT_KEEP_ALIVE = "30m"
-REQUEST_TIMEOUT = 120
+# Ollama sends nothing until it has read the whole prompt, which can take
+# minutes once a long task has filled the context on slower machines. Ctrl+C
+# still cancels at once, so a generous read timeout is safe.
+DEFAULT_REQUEST_TIMEOUT = 600
+
+
+def _request_timeout():
+    raw = (os.environ.get("ULTRON_REQUEST_TIMEOUT") or "").strip()
+    try:
+        return max(30.0, float(raw)) if raw else DEFAULT_REQUEST_TIMEOUT
+    except ValueError:
+        return DEFAULT_REQUEST_TIMEOUT
 
 
 def _prediction_limit(tools, thinking=False):
@@ -242,6 +253,23 @@ _TOOL_GROUPS = {
 }
 
 
+# Words that mean a request has more steps than the one a narrow tool set
+# covers ("read main.py and fix the bug"). Such prompts get the broad set so
+# the model is not left without the tools it needs halfway through.
+_FOLLOW_UP_ACTION_WORDS = frozenset({
+    "fix", "edit", "write", "change", "update", "modify", "implement", "build", "refactor",
+    "add", "install", "debug", "then", "after", "afterwards", "also", "improve", "rewrite",
+})
+
+
+def _all_task_tools(prompt):
+    """The broad tool set: core coding tools plus every group the prompt needs."""
+    names = set(_CORE_TOOL_NAMES)
+    current = {tool["function"]["name"] for tool in _tools_for_prompt(prompt)}
+    names.update(current)
+    return [tool for tool in TOOLS if tool["function"]["name"] in names]
+
+
 def _tools_for_prompt(prompt):
     """Return a small, relevant schema set for this turn."""
     text = (prompt or "").casefold()
@@ -294,7 +322,7 @@ def _tools_for_prompt(prompt):
         requested = {"process_list"}
     elif "system" in words and words & {"info", "information", "details"}:
         requested = {"system_info"}
-    if requested:
+    if requested and not (words & _FOLLOW_UP_ACTION_WORDS):
         return [tool for tool in TOOLS if tool["function"]["name"] in requested]
 
     # Ordinary questions and conversation do not need a local tool catalog.
@@ -520,7 +548,7 @@ def _request(
             headers={"Content-Type": "application/json", "Accept": "application/x-ndjson"},
             method="POST",
         )
-        return urlrequest.urlopen(request, timeout=REQUEST_TIMEOUT)
+        return urlrequest.urlopen(request, timeout=_request_timeout())
 
     def open_cancellable(include_thinking):
         """Open the stream, returning early with AgentCancelled on Ctrl+C.
@@ -793,6 +821,105 @@ def _preload_model(base_url, model):
 
 MAX_CONTINUE_NUDGES = 2
 
+# Rough size of a token for budgeting. Code and prose average 3-4 characters
+# per token.
+CHARS_PER_TOKEN = 3.5
+DROPPED_TOOL_OUTPUT = (
+    "[Earlier tool output removed to fit the context window. "
+    "Run the tool again if you still need it.]"
+)
+
+
+def _context_budget_chars(tools, thinking=False):
+    """Characters of conversation that fit in the context next to the tools and the reply."""
+    available = TOOLS if tools is None else tools
+    schema_chars = len(json.dumps(available)) if available else 0
+    num_ctx = _num_ctx()
+    # Leave room for the reply. Most replies are far shorter than num_predict,
+    # so reserve at most a quarter of the window.
+    reserve_tokens = min(_prediction_limit(tools, thinking), num_ctx // 4)
+    budget = int((num_ctx - reserve_tokens) * CHARS_PER_TOKEN) - schema_chars
+    return max(4000, budget)
+
+
+def _tool_result_limit(tools, thinking=False):
+    """Largest single tool result to keep, so one big file cannot fill the context."""
+    return max(2000, _context_budget_chars(tools, thinking) // 3)
+
+
+def _clip_tool_result(text, limit):
+    text = str(text)
+    if len(text) <= limit:
+        return text
+    head = int(limit * 0.7)
+    tail = max(0, limit - head - 200)
+    return (
+        f"{text[:head]}\n… [tool output shortened from {len(text):,} to about {limit:,} characters "
+        "to fit the context window; read a smaller range or search for what you need] …\n"
+        + (text[-tail:] if tail else "")
+    )
+
+
+def _message_chars(message):
+    size = len(message.get("content") or "") + 16
+    if message.get("tool_calls"):
+        size += len(json.dumps(message["tool_calls"], ensure_ascii=False))
+    return size
+
+
+def _fit_messages(messages, tools, thinking=False):
+    """Return (messages, trimmed): a copy of the conversation that fits the context window.
+
+    When a conversation is longer than num_ctx, Ollama silently cuts the oldest
+    part of the prompt. On long tasks that removes the user's request itself,
+    and the model stops mid-task because it no longer knows what it was doing.
+    Instead, drop old tool output first, then old turns, and always keep the
+    system prompt, the current request and the latest round.
+    """
+    budget = _context_budget_chars(tools, thinking)
+    fitted = [dict(message) for message in messages]
+    total = sum(_message_chars(message) for message in fitted)
+    if total <= budget:
+        return fitted, False
+    last_user = max(
+        (index for index, message in enumerate(fitted) if message.get("role") == "user"),
+        default=0,
+    )
+    last_assistant = max(
+        (index for index, message in enumerate(fitted) if message.get("role") == "assistant"),
+        default=len(fitted),
+    )
+    # 1. Replace old tool output, oldest first, but keep the latest round's results.
+    for index, message in enumerate(fitted):
+        if total <= budget:
+            return fitted, True
+        if index >= last_assistant or message.get("role") != "tool":
+            continue
+        if message.get("content") == DROPPED_TOOL_OUTPUT:
+            continue
+        total -= _message_chars(message)
+        message["content"] = DROPPED_TOOL_OUTPUT
+        total += _message_chars(message)
+    # 2. Drop whole turns before the current request.
+    while total > budget and last_user > 1:
+        removed = fitted.pop(1)
+        total -= _message_chars(removed)
+        last_user -= 1
+        last_assistant -= 1
+    # 3. Shorten the remaining tool output of the latest round as a last resort.
+    if total > budget:
+        for message in fitted[last_user + 1:]:
+            if total <= budget:
+                break
+            if message.get("role") != "tool":
+                continue
+            excess = total - budget
+            limit = max(1000, len(message.get("content") or "") - excess)
+            before = _message_chars(message)
+            message["content"] = _clip_tool_result(message.get("content") or "", limit)
+            total += _message_chars(message) - before
+    return fitted, True
+
 _ANNOUNCED_ACTION = re.compile(
     r"\b(?:let me|let's|let us|i'll|i will|i'm going to|i am going to|i'm now going to|"
     r"now i|next,? i|first,? i)\b",
@@ -924,6 +1051,10 @@ class TerminalAgent:
             self._held_newlines = ""
             self._last_printed = "tool"
             print(_style(f"{prefix}› {text}", "2"))
+        elif kind == "status":
+            self._held_newlines = ""
+            self._last_printed = None
+            print(_style(f"\n{text}", "2"))
         elif kind == "end":
             self._held_newlines = ""
             self._last_printed = None
@@ -939,10 +1070,19 @@ class TerminalAgent:
         completed_tools = {}
         successful_commit_result = None
         continue_nudges = 0
+        context_notice = False
         for _ in range(self.max_rounds):
             self.emit("thinking", "")
+            fitted, trimmed = _fit_messages(self.messages, request_tools, self.thinking)
+            if trimmed and not context_notice:
+                context_notice = True
+                self.emit(
+                    "status",
+                    f"The conversation is larger than the {format_num_ctx(_num_ctx())} context, so older "
+                    "tool output was left out. For long tasks, raise it with /context 32k.",
+                )
             response = _request(
-                self.base_url, self.model, self.messages, self.emit,
+                self.base_url, self.model, fitted, self.emit,
                 self.cancel_event, self.set_response,
                 thinking=self.thinking, tools=request_tools,
             )
@@ -977,10 +1117,11 @@ class TerminalAgent:
             if not raw_calls:
                 content = assistant_message["content"]
                 cut_off = response.get("done_reason") == "length"
+                empty = not content.strip()
                 if (
                     continue_nudges < MAX_CONTINUE_NUDGES
                     and not self.cancel_event.is_set()
-                    and (cut_off or (request_tools and _announces_unfinished_action(content)))
+                    and (cut_off or empty or (request_tools and _announces_unfinished_action(content)))
                 ):
                     # The model stopped before doing what it said it would do,
                     # or ran out of tokens. Ask it to carry on in this turn.
@@ -990,10 +1131,17 @@ class TerminalAgent:
                         "content": (
                             "Your reply was cut off. Continue exactly where you stopped."
                             if cut_off else
+                            "Your reply was empty. Continue the task: call the next tool you need, "
+                            "or give your final answer if the task is done."
+                            if empty else
                             "Continue. You described a next step but stopped before doing it. "
                             "Do it now by calling the right tool. Do not repeat what you already said."
                         ),
                     })
+                    if not cut_off and request_tools:
+                        # The narrow tool set chosen from the first prompt may
+                        # lack the tool the model needs for its next step.
+                        request_tools = _all_task_tools(prompt)
                     continue
                 self.emit("end", "")
                 return
@@ -1083,7 +1231,7 @@ class TerminalAgent:
                 self.messages.append({
                     "role": "tool",
                     "tool_name": name or "unknown",
-                    "content": str(result),
+                    "content": _clip_tool_result(result, _tool_result_limit(request_tools, self.thinking)),
                 })
             if repeated_call:
                 # Some Ollama models ignore a successful tool result and request
