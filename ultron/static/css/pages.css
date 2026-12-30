@@ -997,6 +997,7 @@ body[data-page="chat"] .main {
   grid-template-columns: 250px minmax(0, 1fr) 270px;
   gap: 18px;
   align-items: stretch;
+  height: calc(100vh - 265px);
   min-height: 480px;
 }
 
@@ -1091,6 +1092,7 @@ body[data-page="chat"] .main {
 .doc-editor {
   display: flex;
   flex-direction: column;
+  height: 100%;
   min-height: 480px;
   overflow: hidden;
 }
@@ -1241,7 +1243,9 @@ body[data-page="chat"] .main {
   min-height: 300px;
   padding: 18px 20px;
   overflow: auto;
-  color: var(--text);
+  overscroll-behavior: contain;
+  background: #fff;
+  color: #111;
   font-size: 12.5px;
   line-height: 1.9;
   overflow-wrap: anywhere;
@@ -1260,7 +1264,7 @@ body[data-page="chat"] .main {
 .editor-preview.is-markdown h3,
 .editor-preview.is-markdown h4 {
   margin: 18px 0 8px;
-  color: var(--text);
+  color: #111;
   font-weight: 500;
 }
 .editor-preview.is-markdown p,
@@ -1268,7 +1272,7 @@ body[data-page="chat"] .main {
 .editor-preview.is-markdown ol,
 .editor-preview.is-markdown blockquote { margin: 0 0 12px; }
 .editor-preview.is-markdown pre { overflow: auto; }
-.editor-preview.is-markdown a { color: var(--accent-bright); }
+.editor-preview.is-markdown a { color: #111; text-decoration: underline; }
 
 .doc-assistant {
   display: flex;
@@ -2361,6 +2365,7 @@ body[data-page="chat"] .main {
 
   .doc-layout {
     grid-template-columns: 1fr;
+    height: auto;
   }
 
   .doc-assistant {
@@ -2384,6 +2389,7 @@ body[data-page="chat"] .main {
   }
 
   .doc-editor {
+    height: 440px;
     min-height: 440px;
   }
 
