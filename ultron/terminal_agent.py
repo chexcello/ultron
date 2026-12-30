@@ -431,11 +431,37 @@ def _request(
     tool_calls = {}
     assistant_stream_mode = "undecided"
     assistant_pending = ""
+    assistant_text_pending = ""
+
+    def stream_plain_text(chunk, flush=False):
+        nonlocal assistant_stream_mode, assistant_text_pending
+        assistant_text_pending += chunk
+        markup = re.search(r"<\s*/?\s*(?:function|tool_call|tool)\b", assistant_text_pending, re.IGNORECASE)
+        if markup:
+            safe_text = assistant_text_pending[:markup.start()]
+            if safe_text:
+                on_delta("assistant", safe_text)
+            assistant_text_pending = ""
+            assistant_stream_mode = "markup"
+            return
+        if flush:
+            if assistant_text_pending:
+                on_delta("assistant", assistant_text_pending)
+                assistant_text_pending = ""
+            return
+        possible_tag = assistant_text_pending.rfind("<")
+        if possible_tag < 0 or len(assistant_text_pending) - possible_tag > 32:
+            if assistant_text_pending:
+                on_delta("assistant", assistant_text_pending)
+                assistant_text_pending = ""
+        elif possible_tag:
+            on_delta("assistant", assistant_text_pending[:possible_tag])
+            assistant_text_pending = assistant_text_pending[possible_tag:]
 
     def stream_assistant_text(chunk):
         nonlocal assistant_stream_mode, assistant_pending
         if assistant_stream_mode == "text":
-            on_delta("assistant", chunk)
+            stream_plain_text(chunk)
             return
         if assistant_stream_mode == "markup":
             return
@@ -448,7 +474,7 @@ def _request(
             assistant_stream_mode = "markup"
             return
         assistant_stream_mode = "text"
-        on_delta("assistant", assistant_pending)
+        stream_plain_text(assistant_pending)
         assistant_pending = ""
 
     try:
@@ -567,9 +593,9 @@ def _request(
     if assistant_stream_mode == "undecided":
         assistant_stream_mode = "text"
         if assistant_pending:
-            on_delta("assistant", assistant_pending)
-    elif assistant_stream_mode == "markup" and not calls:
-        on_delta("assistant", full_content)
+            stream_plain_text(assistant_pending, flush=True)
+    elif assistant_stream_mode == "text":
+        stream_plain_text("", flush=True)
     return {"message": {
         "role": "assistant",
         "content": "" if calls and (not tool_calls or assistant_stream_mode == "markup") else full_content,
@@ -659,13 +685,20 @@ class TerminalAgent:
 
     def emit(self, kind, text):
         if self.on_event:
-            self.on_event(kind, text)
+            if kind == "assistant":
+                for character in text:
+                    self.on_event(kind, character)
+                    time.sleep(0.003)
+            else:
+                self.on_event(kind, text)
         elif kind == "thinking":
             print(_style("ultron is thinking…", "2"))
         elif kind == "reasoning":
             print(_style(text, "90"), end="", flush=True)
         elif kind == "assistant":
-            print(text, end="", flush=True)
+            for character in text:
+                print(character, end="", flush=True)
+                time.sleep(0.003)
         elif kind == "tool":
             print(_style(f"\n› {text}", "2"))
         elif kind == "end":
@@ -1031,7 +1064,7 @@ def _interactive(agent):
             pass
         curses.raw()
         screen.keypad(True)
-        screen.timeout(250)
+        screen.timeout(10)
         if curses.has_colors():
             curses.start_color()
             try:

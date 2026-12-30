@@ -316,9 +316,12 @@
               target.textSpan.hidden = false;
               target.cursor.hidden = false;
             }
-            received += event.data.token || "";
-            renderStreamingText(target, received);
-            scrollBottom();
+            for (const character of event.data.token || "") {
+              received += character;
+              renderStreamingText(target, received);
+              scrollBottom();
+              await new Promise((resolve) => setTimeout(resolve, 5));
+            }
           } else if (event.event === "status") {
             if (target.thinkingLabel) {
               target.thinkingLabel.textContent = event.data.message || "Working…";
