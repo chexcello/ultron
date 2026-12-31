@@ -187,7 +187,7 @@ def retrieve_context(db, query, max_items=6, max_characters=5000, include_memori
     lower_query = query.casefold()
     if any(word in lower_query for word in ("recent", "recently", "working on", "worked on")):
         cutoff = (datetime.now() - timedelta(days=30)).strftime("%Y-%m-%d %H:%M:%S")
-        note_requested = re.search(r"\\bnotes?\\b", lower_query) is not None
+        note_requested = re.search(r"\bnotes?\b", lower_query) is not None
         recent_order = "CASE WHEN source='note' THEN 0 ELSE 1 END, 5 DESC" if note_requested else "5 DESC"
         recent_rows = db.execute(
             "SELECT 'document' AS source,id,title,substr(content,1,1200) AS content,updated_at FROM documents WHERE updated_at>=? "
