@@ -169,6 +169,25 @@ def retrieve_context(db, query, max_items=6, max_characters=5000, include_memori
     result = search_workspace(db, query, types=types, limit=max_items)
     selected, total = [], 0
     seen = set()
+    lower_query = query.casefold()
+    note_requested = re.search(r"\\bnotes?\\b", lower_query) is not None
+
+    # Explicit note requests should not depend on FTS matching the word
+    # "notes", nor on the generic 30-day recent-items window.
+    if note_requested and "notes" in (types or SEARCH_TYPES):
+        note_rows = db.execute(
+            "SELECT id,title,substr(content || ' ' || labels,1,1200) AS content,updated_at "
+            "FROM notes WHERE trashed_at IS NULL ORDER BY updated_at DESC,id DESC LIMIT ?",
+            (max_items,),
+        ).fetchall()
+        for row in note_rows:
+            item = _resolve(db, "note", row["id"], row["title"], row["content"])
+            key = ("note", item["id"]) if item else None
+            if item and key not in seen and total < max_characters:
+                selected.append(item)
+                seen.add(key)
+                total += len(item["snippet"])
+
     for item in result["results"]:
         if item["type"] == "memory" and (
             not item["metadata"].get("active") or not item["metadata"].get("approved")
@@ -184,7 +203,6 @@ def retrieve_context(db, query, max_items=6, max_characters=5000, include_memori
         if total >= max_characters:
             break
     terms = _terms(query)
-    lower_query = query.casefold()
     if any(word in lower_query for word in ("recent", "recently", "working on", "worked on")):
         cutoff = (datetime.now() - timedelta(days=30)).strftime("%Y-%m-%d %H:%M:%S")
         note_requested = re.search(r"\bnotes?\b", lower_query) is not None
