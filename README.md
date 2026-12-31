@@ -18,7 +18,7 @@ ULTRON is a local AI workspace for chat, research, vision, audio transcription, 
 
 ## Quick start
 
-1. **Install [Ollama](https://ollama.com/download)** and pull the default chat model:
+1. **Install [Ollama](https://ollama.com/download)** and pull a chat model (for example, the recommended `openbmb/minicpm5-2b`):
    ```bash
    ollama pull openbmb/minicpm5-2b
    ```
@@ -68,7 +68,7 @@ This clones ULTRON into `~/ultron`, installs the local image engine (pass `ULTRO
 | **OCR** (images & scanned PDFs) | `openbmb/minicpm-ocr1.0` | `ollama pull openbmb/minicpm-ocr1.0` |
 | **Vision** (Vision tab) | `openbmb/minicpm-v4.6` | `ollama pull openbmb/minicpm-v4.6` |
 
-You can also pull these from **Settings → AI engine** or pick any other installed Ollama model. Existing conversations keep their own selected model, and the Vision model is only loaded while answering in the Vision tab.
+You can also pull these from **Settings → AI engine** or pick any other installed Ollama model (if no model is configured yet, ULTRON defaults to `gemma3:1b` until you choose one in Settings). Existing conversations keep their own selected model, and the Vision model is only loaded while answering in the Vision tab.
 
 ### Local image engine (`stable-diffusion.cpp`)
 
@@ -111,19 +111,17 @@ Transcription runs on CPU with `INT8` by default (or on an NVIDIA GPU with `FLOA
 
 ### GPU acceleration
 
-**Settings → GPU acceleration** controls GPU usage for image generation:
+**Settings → GPU acceleration** controls GPU usage for image generation with two options:
 - **Automatic** (default): Uses the available GPU backend (Vulkan, ROCm, or Metal) and shows the active device.
 - **Off**: Keeps image generation on the CPU.
-- **Automatic fallback**: If GPU inference fails (missing drivers/libraries or insufficient VRAM), image generation retries on CPU with the same settings.
-- **Low memory mode** (Image tab): Keeps model weights in RAM and streams them to VRAM as needed, and decodes images in tiles to reduce memory usage.
 
-Chat, OCR, and Vision run in Ollama, which uses your GPU automatically. Audio transcription runs on the CPU with `INT8` by default.
+If GPU inference fails (missing drivers/libraries or insufficient VRAM), image generation automatically retries on CPU with the same settings. You can also enable **Low memory mode** in the **Image** tab to offload weights to CPU RAM and decode images in tiles. Chat, OCR, and Vision run in Ollama, which uses your GPU automatically, and Audio transcription runs on CPU (`INT8`) by default.
 
 ---
 
 ## Using ULTRON
 
-- **Web app:** Run `ultron` (or `./run.sh` from a clone) and open <http://localhost:5000>.
+- **Web app:** Run `ultron` (or `./run.sh` from a clone) and open <http://127.0.0.1:5000>.
   - **Documents & OCR:** Click **IMPORT** in **Documents** (or use the paperclip button in **Chat**) to import text files, Word documents, PDFs, or PNG/JPG/WebP images. Scanned PDFs (up to 20 pages) and images are transcribed via OCR.
   - **Audio:** Open **Audio**, select a recording (MP3, WAV, M4A, AAC, OGG, OPUS, FLAC, WebM, MP4, etc., up to 512 MB), choose a model, and click **Transcribe**.
   - **Image:** Open **Image**, enter a prompt, and press `Ctrl+Enter` or click **Generate**. Use **Advanced settings** for size (`256`–`768`), steps, guidance, sampler, seed (`-1` for random), and **Low memory mode**.
@@ -140,7 +138,10 @@ Chat, OCR, and Vision run in Ollama, which uses your GPU automatically. Audio tr
 
 | Variable | Description | Default |
 | --- | --- | --- |
+| `ULTRON_HOST` | Host interface for the web app | `127.0.0.1` |
+| `ULTRON_PORT` | Port for the web app | `5000` |
 | `ULTRON_SD_BACKEND` | Image engine backend for `install-engines.sh` (`auto`, `vulkan`, `rocm`, `cpu`) | `auto` |
+| `ULTRON_SD_FROM_SOURCE` | Set to `1` to build `stable-diffusion.cpp` from source | `0` |
 | `ULTRON_SD_CLI` | Path to a custom `sd-cli` binary | Auto-detected |
 | `ULTRON_ENGINES_DIR` | Directory where engines are installed | `instance/engines` |
 | `ULTRON_IMAGE_MODELS_DIR` | Directory for image generation models | `instance/models/image` |
