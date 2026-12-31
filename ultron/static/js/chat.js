@@ -310,8 +310,15 @@
               target.cursor.hidden = false;
             }
             received += event.data.token || "";
-            renderStreamingText(target, received);
-            scrollBottom();
+            if (!target.renderScheduled) {
+              target.renderScheduled = true;
+              window.requestAnimationFrame(() => {
+                target.renderScheduled = false;
+                if (!target.wrap.classList.contains("is-streaming")) return;
+                renderStreamingText(target, received);
+                scrollBottom();
+              });
+            }
           } else if (event.event === "status") {
             if (target.thinkingLabel) {
               target.thinkingLabel.textContent = event.data.message || "Working…";
