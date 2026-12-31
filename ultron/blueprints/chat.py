@@ -660,18 +660,18 @@ def _tool_prompt_categories(query):
     if re.search(r"\b(?:save|take|create|write)\b.{0,50}\bnotes?\b", text):
         categories.add("notes_tools")
 
+    # Planning a schedule often involves both calendar events and tasks.
+    if re.search(r"\b(?:plan|organize)\b", text) and re.search(
+        r"\b(?:week|day|schedule|routine)\b", text
+    ):
+        categories.update({"calendar_tools", "task_tools"})
+
     # Unknown requests retain the full tool set; only obvious small talk is safe to narrow.
     if not categories and not re.match(
         r"^(?:hi|hello|hey|thanks|thank you|good morning|good afternoon|good evening)(?:[\s.!?,]|$)",
         text,
     ):
         return None
-
-    # Planning a schedule often involves both calendar events and tasks.
-    if re.search(r"\b(?:plan|organize)\b", text) and re.search(
-        r"\b(?:week|day|schedule|routine)\b", text
-    ):
-        categories.update({"calendar_tools", "task_tools"})
     return categories
 
 
