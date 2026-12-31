@@ -180,6 +180,31 @@ def _explicit_workspace_types(query):
     return [kind for kind, pattern in patterns.items() if re.search(pattern, text)]
 
 
+def _is_workspace_listing_request(query):
+    """Only bypass the model for unfiltered list/recent requests."""
+    text = (query or "").casefold()
+    if not re.search(r"\b(?:recent|recently|latest|newest|show|list|find|search|what|which|do i have|give|tell)\b", text):
+        return False
+    remainder = re.sub(
+        r"\b(?:recent|recently|latest|newest|show|list|find|search|what|are|which|do|i|have|give|tell|me|my|any|all|the|a|an|please|can|you|of|in|on|for)\b",
+        " ",
+        text,
+    )
+    for pattern in {
+        "tasks": r"\b(?:tasks?|to-?dos?|reminders?)\b",
+        "projects": r"\bprojects?\b",
+        "documents": r"\b(?:documents?|docs?)\b",
+        "notes": r"\bnotes?\b",
+        "folders": r"\bfolders?\b",
+        "conversations": r"\b(?:conversations?|chats?|chat history)\b",
+        "calendar": r"\b(?:calendar|events?)\b",
+        "research": r"\b(?:research|reports?)\b",
+        "memories": r"\bmemories?\b",
+    }.values():
+        remainder = re.sub(pattern, " ", remainder)
+    return not re.sub(r"[\W_]+", " ", remainder).strip()
+
+
 def _direct_workspace_rows(db, kinds, limit):
     """Fetch actual rows for explicit workspace listing/recent requests."""
     queries = {
@@ -207,10 +232,7 @@ def workspace_listing_reply(db, query, limit=8):
     """Build a factual response for explicit workspace listing/recent requests."""
     lower_query = (query or "").casefold()
     kinds = _explicit_workspace_types(lower_query)
-    list_request = re.search(
-        r"\b(?:recent|recently|latest|newest|show|list|what are|do i have|which)\b",
-        lower_query,
-    ) is not None
+    list_request = _is_workspace_listing_request(lower_query)
     if not kinds or not list_request or "memories" in kinds:
         return None
 
@@ -239,10 +261,7 @@ def retrieve_context(db, query, max_items=6, max_characters=5000, include_memori
     """Return a bounded set of relevant snippets for an assistant turn."""
     lower_query = (query or "").casefold()
     explicit_types = _explicit_workspace_types(lower_query)
-    list_request = re.search(
-        r"\b(?:recent|recently|latest|newest|show|list|find|what are|do i have|which)\b",
-        lower_query,
-    ) is not None
+    list_request = _is_workspace_listing_request(lower_query)
     # An explicitly named workspace must not be polluted by other tabs.
     if explicit_types:
         types = [kind for kind in explicit_types if include_memories or kind != "memories"]
