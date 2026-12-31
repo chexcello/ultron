@@ -944,12 +944,8 @@ def api_stream_reply(conversation_id):
             f"Follow these instructions exactly:\n{active_skill['instructions']}\n\n"
             f"Input:\n{chat_messages[-1]['content']}"
         )
-        if not re.search(r"\b(?:notes?|tasks?|calendar|events?|documents?|memory|reports?|projects?)\b", active_skill["instructions"], re.I):
-            chat_messages = [
-                {"role": "system", "content": "You are Ultron, a helpful assistant. Do exactly what the instructions say."},
-                *chat_messages[1:-1][-2:],
-                chat_messages[-1],
-            ]
+        # Keep the normal system prompt (it includes tool schemas). Limit history for speed/focus.
+        chat_messages = [chat_messages[0], *chat_messages[1:-1][-2:], chat_messages[-1]]
     previous_reply = next((row["content"] for row in history if row["role"] == "assistant"), "")
     previous_user = recent_user_messages[1] if len(recent_user_messages) > 1 else ""
 
@@ -988,7 +984,8 @@ def api_stream_reply(conversation_id):
 
         if active_skill:
             yield _sse("status", {"message": f"Using /{active_skill['command']}…"})
-        direct_task = None if active_document_id or invocation else _simple_task_request(latest_user_message)
+
+        direct_task = None if active_document_id else _simple_task_request(latest_user_message)
         if direct_task:
             yield _sse("status", {"message": _tool_status("create_task")})
             try:
@@ -1002,7 +999,7 @@ def api_stream_reply(conversation_id):
             yield _sse("done", {"id": message_id, "content": reply, "created_at": finished_at, "title": title, "document_id": requested_document_id, "file_type": attachment_meta["file_type"] if attachment_meta else ""})
             return
 
-        direct_query = None if skill_request or invocation else _explicit_web_search_query(latest_user_message)
+        direct_query = None if skill_request else _explicit_web_search_query(latest_user_message)
         web_search_context = None
         if direct_query:
             if settings.get("web_search_enabled", "1") == "1":
@@ -1044,7 +1041,7 @@ def api_stream_reply(conversation_id):
             malformed_tool_retries = 0
             action_retries = 0
             failed_tool_signatures = set()
-            requires_productivity_mutation = not invocation and (skill_request or _requests_productivity_mutation(latest_user_message))
+            requires_productivity_mutation = (not active_skill) and (skill_request or _requests_productivity_mutation(latest_user_message))
             skill_error = ""
             skill_changed = False
             productivity_mutation_succeeded = False
@@ -1094,6 +1091,7 @@ def api_stream_reply(conversation_id):
                         break
                     tool_name, arguments = tool_call
                     yield _sse("status", {"message": _tool_status(tool_name)})
+
                     if tool_name in AUTOMATIC_CALENDAR_TOOLS and not _tool_matches_productivity_request(tool_name, latest_user_message):
                         result = {
                             "error": "This tool does not match the kind of change the user requested.",

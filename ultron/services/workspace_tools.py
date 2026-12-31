@@ -1300,6 +1300,52 @@ _TOOL_HANDLERS = {
 }
 
 
+def _normalize_tool_name(raw_name):
+    normalized = re.sub(r"[\s-]+", "_", (raw_name or "").strip().lower())
+    aliases = {
+        "search_web": "web_search",
+        "search_notes": "read_notes",
+        "find_notes": "read_notes",
+        "list_notes": "read_notes",
+        "get_note": "read_note",
+        "add_note": "create_note",
+        "edit_note": "update_note",
+        "trash_note": "delete_note",
+        "remove_note": "delete_note",
+        "untrash_note": "restore_note",
+        "list_experiences": "read_experiences",
+        "search_experiences": "read_experiences",
+        "read_evolution": "read_experiences",
+        "evolution_history": "read_learning_history",
+        "list_events": "read_calendar_events",
+        "get_events": "read_calendar_events",
+        "list_calendar_events": "read_calendar_events",
+        "get_calendar_events": "read_calendar_events",
+        "create_event": "create_calendar_event",
+        "add_event": "create_calendar_event",
+        "add_calendar_event": "create_calendar_event",
+        "update_event": "update_calendar_event",
+        "edit_event": "update_calendar_event",
+        "delete_event": "delete_calendar_event",
+        "remove_event": "delete_calendar_event",
+        "read_calendar": "read_calendar_events",
+        "read_events": "read_calendar_events",
+    }
+    if normalized in aliases:
+        normalized = aliases[normalized]
+    if normalized in _TOOL_HANDLERS:
+        return normalized
+    # Handle concatenated/lowercased names like "readcalendarevents".
+    squashed = normalized.replace("_", "")
+    for name in _TOOL_HANDLERS:
+        if name.replace("_", "") == squashed:
+            return name
+    for alias, name in aliases.items():
+        if alias.replace("_", "") == squashed:
+            return name
+    return normalized
+
+
 def parse_tool_call(text, fallback_query=None):
     """Parse a structured tool call, including common small-model variants."""
     candidate = (text or "").strip()
@@ -1308,13 +1354,45 @@ def parse_tool_call(text, fallback_query=None):
         candidate,
         re.IGNORECASE,
     )
-    if function_match:
-        raw_name = re.sub(r"[\s-]+", "_", function_match.group(2).strip().lower())
-        function_arguments = function_match.group(3) or ""
-        arguments = {
-            match.group(1): match.group(3)
-            for match in re.finditer(r"([A-Za-z_][A-Za-z0-9_]*)\s*=\s*([\"'])(.*?)\2", function_arguments, re.DOTALL)
+    def _parse_function_args(body):
+        def norm_key(key):
+            key = key.lower().replace("-", "_")
+            aliases = {
+                "datefrom": "date_from", "dateto": "date_to",
+                "starttime": "start_time", "endtime": "end_time",
+                "duedate": "due_date", "duetime": "due_time",
+                "maxresults": "max_results", "projectid": "project_id",
+            }
+            return aliases.get(key.replace("_", ""), key)
+
+        args = {
+            norm_key(match.group(1)): (match.group(2) or "").strip()
+            for match in re.finditer(r"<(?:param|parameter|arg)\s+name\s*=\s*[\"']?([A-Za-z0-9_-]+)[\"']?\s*>([\s\S]*?)</(?:param|parameter|arg)\s*>", body, re.IGNORECASE)
         }
+        if args:
+            return args
+        # Fallback: name="value" pairs, but ignore the function's own name= attribute.
+        return {
+            norm_key(match.group(1)): match.group(3)
+            for match in re.finditer(r"([A-Za-z_][A-Za-z0-9_-]*)\s*=\s*([\"'])(.*?)\2", body, re.DOTALL)
+            if match.group(1).lower() != "name"
+        }
+
+    if not function_match:
+        # Also accept <function=name>...</function> / unquoted variants.
+        function_match = re.search(
+            r"<function\s+name\s*=\s*([A-Za-z0-9_.-]+)\s*(?:>([\s\S]*?)</function\s*>|/\s*>)",
+            candidate,
+            re.IGNORECASE,
+        )
+        if function_match:
+            raw_name = _normalize_tool_name(function_match.group(1))
+            arguments = _parse_function_args(function_match.group(2) or "")
+            if raw_name in _TOOL_HANDLERS:
+                return raw_name, arguments
+    if function_match and function_match.lastindex >= 3:
+        raw_name = _normalize_tool_name(function_match.group(2))
+        arguments = _parse_function_args(function_match.group(3) or "")
         if raw_name in _TOOL_HANDLERS:
             return raw_name, arguments
     if candidate.startswith("```") and candidate.endswith("```"):

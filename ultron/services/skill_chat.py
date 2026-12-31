@@ -59,15 +59,16 @@ def _create(db, request, ask):
     purpose = re.sub(r"\b(?:called|named)\s+\S+|(?<!\S)/\S+|\b(?:please|can|could|you|i|for me)\b", " ", purpose, flags=re.I)
     if len(re.findall(r"\w+", purpose)) < 2:
         return ASK
-    draft = _json(ask(
-        "Turn the request into a reusable skill. Reply with only JSON with the keys "
-        '"name", "command", "description", "instructions". "instructions" tells an assistant how to do the task.',
-        request))
-    draft.update(given)
+    # Draft deterministically so creation is instant and does not depend on a slow/unreliable model.
     words = re.findall(r"[A-Za-z0-9]+", re.sub(r"\b(?:that|which|to|for|a|an|the)\b", " ", purpose, flags=re.I))
-    draft["name"] = (draft.get("name") or given.get("command") or " ".join(words[:3]).title() or "Skill")[:80]
-    draft["instructions"] = (draft.get("instructions") or request)[:8000]
-    draft["description"] = draft.get("description", "")[:300]
+    instructions = purpose.strip()
+    instructions = instructions[:1].upper() + instructions[1:] if instructions else request.strip()
+    draft = {
+        "name": (given.get("name") or given.get("command") or " ".join(words[:3]).title() or "Skill")[:80],
+        "instructions": instructions[:8000],
+        "description": "",
+    }
+    draft.update(given)
     base = re.sub(r"[^a-z0-9_-]+", "-", (draft.get("command") or draft["name"]).lower()).strip("-_")[:28] or "skill"
     taken = {item["command"] for item in skills.list_skills(db)}
     if "command" not in given:
