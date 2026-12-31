@@ -432,6 +432,66 @@ class GlobalWorkspaceTests(unittest.TestCase):
         self.assertNotIn("Actual saved note", tasks_body)
         self.assertNotIn("Editor-only file", tasks_body)
 
+    def test_calendar_month_question_reads_exact_month_without_model(self):
+        today = date.today()
+        month_start = today.replace(day=1)
+        next_month = (month_start.replace(day=28) + timedelta(days=4)).replace(day=1)
+        month_end = next_month - timedelta(days=1)
+        previous_month_end = month_start - timedelta(days=1)
+
+        self.client.post(
+            "/api/events",
+            json={"title": "First day event", "date": month_start.isoformat()},
+        )
+        self.client.post(
+            "/api/events",
+            json={"title": "Last day event", "date": month_end.isoformat()},
+        )
+        self.client.post(
+            "/api/events",
+            json={"title": "Previous month event", "date": previous_month_end.isoformat()},
+        )
+        self.client.post(
+            "/api/events",
+            json={"title": "Next month event", "date": next_month.isoformat()},
+        )
+
+        conversation = self.client.post(
+            "/api/conversations",
+            json={"first_message": "What's on my calendar this month?"},
+        ).get_json()
+        with patch.object(
+            chat_blueprint.ollama,
+            "stream_chat",
+            side_effect=AssertionError("calendar month reads must bypass the model"),
+        ):
+            response = self.client.post(
+                f"/api/conversations/{conversation['id']}/stream",
+                json={},
+                buffered=True,
+            )
+
+        body = response.get_data(as_text=True)
+        self.assertIn("Checking your calendar", body)
+        self.assertIn("First day event", body)
+        self.assertIn("Last day event", body)
+        self.assertNotIn("Previous month event", body)
+        self.assertNotIn("Next month event", body)
+
+    def test_explicit_calendar_period_ranges(self):
+        today = date(2027, 1, 1)
+        self.assertEqual(
+            chat_blueprint._explicit_calendar_read_range("What's on my calendar this month?", today),
+            {"date_from": "2027-01-01", "date_to": "2027-01-31"},
+        )
+        self.assertEqual(
+            chat_blueprint._explicit_calendar_read_range("Show my calendar next month", today),
+            {"date_from": "2027-02-01", "date_to": "2027-02-28"},
+        )
+        self.assertIsNone(
+            chat_blueprint._explicit_calendar_read_range("Create a calendar event this month", today)
+        )
+
     def test_pdf_text_extraction_when_a_lightweight_extractor_exists(self):
         import shutil
         if not shutil.which("pdftotext"):
