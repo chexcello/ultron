@@ -724,7 +724,13 @@ def _format_calendar_read_reply(events, date_from, date_to):
     end = date.fromisoformat(date_to)
     heading = f"**Calendar · {start.strftime('%B %-d')}–{end.strftime('%B %-d, %Y')}**"
     if not events:
-        return f"No calendar events found for {start.strftime('%B %Y')}." if start.month == end.month else (
+        next_month = (start.replace(day=28) + timedelta(days=4)).replace(day=1)
+        month_end = next_month - timedelta(days=1)
+        if start.day == 1 and end == month_end:
+            return f"No calendar events found for {start.strftime('%B %Y')}."
+        if start == end:
+            return f"No calendar events found on {start.strftime('%b %-d, %Y')}."
+        return (
             f"No calendar events found from {start.strftime('%b %-d, %Y')} "
             f"to {end.strftime('%b %-d, %Y')}."
         )
