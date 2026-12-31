@@ -187,6 +187,29 @@
       </div>
     </section>
 
+    <section class="panel settings-section settings-section--wide" id="gpu-settings">
+      <div class="settings-section__head">
+        <span class="settings-section__icon">{{ icon('cpu', 16) }}</span>
+        <div>
+          <h2>GPU acceleration</h2>
+          <p>Use a graphics card for audio transcription and image generation when this computer has one.</p>
+        </div>
+      </div>
+      <div class="field">
+        <label for="gpu_acceleration">Use the GPU</label>
+        <select id="gpu_acceleration" name="gpu_acceleration">
+          <option value="auto"{% if gpu_acceleration == 'auto' %} selected{% endif %}>Automatic — use the GPU when available</option>
+          <option value="off"{% if gpu_acceleration == 'off' %} selected{% endif %}>Off — CPU only</option>
+        </select>
+        <span class="field__hint">If the GPU can't be used (drivers, libraries or not enough video memory), ULTRON falls back to the CPU on its own. Chat, OCR and vision run in Ollama, which uses your GPU automatically.</span>
+      </div>
+      <dl class="gpu-status">
+        <div><dt>Audio transcription</dt><dd id="gpu-audio-state">{{ audio_device.detail }}</dd></div>
+        <div><dt>Image generation</dt><dd id="gpu-image-state">{{ image_device.detail }}</dd></div>
+        <div><dt>Chat, OCR &amp; vision</dt><dd>Ollama picks the GPU by itself.</dd></div>
+      </dl>
+    </section>
+
     <section class="panel settings-section settings-section--wide" id="audio-settings">
       <div class="settings-section__head">
         <span class="settings-section__icon">{{ icon('mic', 16) }}</span>
@@ -202,7 +225,7 @@
           <option value="{{ row.id }}"{% if audio_model == row.id %} selected{% endif %}>{{ row.label }} — {{ row.note }}{% if not row.installed %} · not installed{% endif %}</option>
           {% endfor %}
         </select>
-        <span class="field__hint">Used by the Audio tab. Runs on the CPU with INT8 and loads only while transcribing. Base is recommended for 8 GB RAM.</span>
+        <span class="field__hint">Used by the Audio tab. Runs on an NVIDIA GPU (FLOAT16) when GPU acceleration is on and one is available, otherwise on the CPU with INT8. Loads only while transcribing. Base is recommended for 8 GB RAM.</span>
       </div>
       <div class="field">
         <label>Audio models</label>
@@ -238,7 +261,7 @@
         <span class="settings-section__icon">{{ icon('image', 16) }}</span>
         <div>
           <h2>Image generation</h2>
-          <p>Local text-to-image with stable-diffusion.cpp on the CPU. Separate from audio transcription and the Ollama models.</p>
+          <p>Local text-to-image with stable-diffusion.cpp on your GPU or CPU. Separate from audio transcription and the Ollama models.</p>
         </div>
       </div>
       <div class="field">
@@ -248,7 +271,7 @@
           <option value="{{ row.id }}"{% if image_model == row.id %} selected{% endif %}>{{ row.label }} — {{ row.note }}{% if not row.installed %} · not installed{% endif %}</option>
           {% endfor %}
         </select>
-        <span class="field__hint">Used by the Image tab. stable-diffusion.cpp runs on the CPU, one image at a time, and frees the model when the image is done. SDXS-512 is the smallest and fastest.</span>
+        <span class="field__hint">Used by the Image tab. stable-diffusion.cpp runs on the GPU when its GPU build is installed (otherwise the CPU), one image at a time, and frees the model when the image is done. SDXS-512 is the smallest and fastest.</span>
       </div>
       <div class="field">
         <label>Image models</label>

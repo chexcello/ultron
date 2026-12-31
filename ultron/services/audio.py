@@ -7,8 +7,10 @@ vision models. This module owns three things:
 * the catalog of Whisper sizes Ultron offers,
 * installing / cancelling / uninstalling them on explicit request, with real
   byte progress read from disk, and
-* a single lazily loaded ``WhisperModel`` (CPU, INT8 by default) that is reused
-  for back-to-back transcriptions and unloaded after it sits idle.
+* a single lazily loaded ``WhisperModel`` that is reused for back-to-back
+  transcriptions and unloaded after it sits idle. It runs on an NVIDIA GPU
+  (CUDA, FLOAT16) when one is available and allowed in Settings, and on the
+  CPU (INT8) otherwise, falling back to the CPU if the GPU cannot be used.
 """
 
 import fnmatch
@@ -21,9 +23,12 @@ import tempfile
 import threading
 import time
 
+from . import hardware
+
 DEFAULT_AUDIO_MODEL = "base"
 DEFAULT_DEVICE = "cpu"
 DEFAULT_COMPUTE_TYPE = "int8"
+GPU_COMPUTE_TYPE = "float16"
 
 # Model ids are faster-whisper size names, so download_model() resolves them.
 AUDIO_MODELS = {
@@ -393,6 +398,8 @@ class WhisperRuntime:
         self.loaded_model_id = None
         self._timer = None
         self.busy = False
+        self.device = None          # "cuda" or "cpu" for the loaded model
+        self.gpu_error = None       # why the GPU was last skipped, if it failed
 
     def _cancel_timer(self):
         if self._timer is not None:
@@ -408,6 +415,7 @@ class WhisperRuntime:
             had_model = self._model is not None
             self._model = None
             self.loaded_model_id = None
+            self.device = None
         if had_model:
             import gc
 
@@ -436,10 +444,28 @@ class WhisperRuntime:
             finally:
                 self._work.release()
 
-    def _load(self, root, model_id):
+    def plan_device(self, use_gpu=True):
+        """("cuda" | "cpu", compute type) for the next model load.
+
+        ULTRON_AUDIO_DEVICE / ULTRON_AUDIO_COMPUTE_TYPE still override this.
+        """
+        forced = os.environ.get("ULTRON_AUDIO_DEVICE", "").strip()
+        compute = os.environ.get("ULTRON_AUDIO_COMPUTE_TYPE", "").strip()
+        if forced:
+            device = forced
+        elif use_gpu and self.gpu_error is None and hardware.cuda_device_count() > 0:
+            device = "cuda"
+        else:
+            device = DEFAULT_DEVICE
+        if not compute:
+            compute = GPU_COMPUTE_TYPE if device == "cuda" else DEFAULT_COMPUTE_TYPE
+        return device, compute
+
+    def _load(self, root, model_id, use_gpu=True):
+        device, compute_type = self.plan_device(use_gpu)
         with self._lock:
             self._cancel_timer()
-            if self._model is not None and self.loaded_model_id == model_id:
+            if self._model is not None and self.loaded_model_id == model_id and self.device == device:
                 return self._model
         # Never hold two Whisper models: drop the old one before loading.
         self.unload()
@@ -448,23 +474,26 @@ class WhisperRuntime:
         except Exception as error:
             raise AudioError(ENGINE_MISSING_MESSAGE) from error
         threads = min(4, os.cpu_count() or 4)
+        if device == "cuda":
+            hardware.preload_cuda_libraries()
         try:
-            model = WhisperModel(
-                _model_path(root, model_id),
-                device=os.environ.get("ULTRON_AUDIO_DEVICE", DEFAULT_DEVICE),
-                compute_type=os.environ.get("ULTRON_AUDIO_COMPUTE_TYPE", DEFAULT_COMPUTE_TYPE),
-                cpu_threads=threads,
-            )
+            model = WhisperModel(_model_path(root, model_id), device=device,
+                                 compute_type=compute_type, cpu_threads=threads)
         except MemoryError as error:
             raise AudioError("Not enough memory to load this audio model. Try a smaller model or close other apps.") from error
         except Exception as error:
+            if device == "cuda" and not os.environ.get("ULTRON_AUDIO_DEVICE"):
+                # The GPU could not be used (drivers, CUDA libraries, VRAM): use the CPU.
+                self.gpu_error = str(error) or type(error).__name__
+                return self._load(root, model_id, use_gpu=False)
             raise AudioError(f"Could not load the {AUDIO_MODELS[model_id]['label']} audio model: {error}") from error
         with self._lock:
             self._model = model
             self.loaded_model_id = model_id
+            self.device = device
         return model
 
-    def transcribe(self, root, model_id, audio_path, before_load=None):
+    def transcribe(self, root, model_id, audio_path, before_load=None, use_gpu=True):
         """Yield ("info", {...}) once, then ("segment", {...}) per segment."""
         check_ready(root, model_id)
         if not self._work.acquire(blocking=False):
@@ -473,28 +502,68 @@ class WhisperRuntime:
         try:
             if before_load is not None and self.loaded_model_id != model_id:
                 before_load()
-            model = self._load(root, model_id)
-            try:
-                # task="transcribe" keeps the spoken language (no translation).
-                segments, info = model.transcribe(audio_path, task="transcribe", vad_filter=True, beam_size=5)
-            except Exception as error:
-                raise AudioError(_decode_error_text(error)) from error
-            yield "info", {
-                "language": getattr(info, "language", None),
-                "language_probability": getattr(info, "language_probability", None),
-                "duration": getattr(info, "duration", None),
-            }
-            try:
-                for segment in segments:
-                    text = (segment.text or "").strip()
-                    if text:
-                        yield "segment", {"start": segment.start, "end": segment.end, "text": text}
-            except Exception as error:
-                raise AudioError(f"Transcription stopped partway through: {error}") from error
+            model = self._load(root, model_id, use_gpu)
+            emitted = False      # a segment was sent
+            info_sent = False
+            while True:
+                try:
+                    # task="transcribe" keeps the spoken language (no translation).
+                    segments, info = model.transcribe(audio_path, task="transcribe", vad_filter=True, beam_size=5)
+                    if not info_sent:
+                        info_sent = True
+                        yield "info", {
+                            "language": getattr(info, "language", None),
+                            "language_probability": getattr(info, "language_probability", None),
+                            "duration": getattr(info, "duration", None),
+                            "device": self.device,
+                        }
+                    for segment in segments:
+                        text = (segment.text or "").strip()
+                        if text:
+                            emitted = True
+                            yield "segment", {"start": segment.start, "end": segment.end, "text": text}
+                    break
+                except AudioError:
+                    raise
+                except Exception as error:
+                    # CUDA libraries load lazily, so a broken GPU setup can
+                    # first fail here. Retry once on the CPU if nothing was
+                    # transcribed yet.
+                    if (self.device == "cuda" and not emitted and not os.environ.get("ULTRON_AUDIO_DEVICE")
+                            and hardware.looks_like_gpu_error(error)):
+                        self.gpu_error = str(error) or type(error).__name__
+                        self.unload()
+                        model = self._load(root, model_id, use_gpu=False)
+                        continue
+                    if emitted:
+                        raise AudioError(f"Transcription stopped partway through: {error}") from error
+                    raise AudioError(_decode_error_text(error)) from error
         finally:
             self.busy = False
             self._work.release()
             self._schedule_unload()
+
+    def device_status(self, use_gpu=True):
+        """How transcription will run, for Settings and the Audio tab."""
+        names = hardware.nvidia_gpu_names()
+        device, compute = self.plan_device(use_gpu)
+        if device == "cuda":
+            label = f"GPU · {names[0]}" if names else "GPU · CUDA"
+        else:
+            label = "CPU"
+        if not use_gpu:
+            detail = "CPU only (GPU turned off in Settings)."
+        elif device == "cuda":
+            detail = f"NVIDIA GPU with CUDA ({compute.upper()})" + (f": {names[0]}." if names else ".")
+        elif self.gpu_error:
+            detail = "CPU (INT8). The GPU could not be used: " + self.gpu_error[:200]
+        elif names:
+            detail = ("CPU (INT8). An NVIDIA GPU was found, but CUDA is not available to faster-whisper. "
+                      "Restart ULTRON with ./run.sh to install the CUDA libraries.")
+        else:
+            detail = "CPU (INT8). No NVIDIA GPU was found."
+        return {"device": device, "compute_type": compute, "label": label, "detail": detail,
+                "gpu": device == "cuda"}
 
 
 def check_ready(root, model_id):

@@ -33,7 +33,7 @@ from ..constants import (
 )
 from ..db import get_db
 from ..helpers import clear_settings_cache, get_settings, now_str
-from ..services import audio, imagegen, ollama
+from ..services import audio, hardware, imagegen, ollama
 
 bp = Blueprint("settings", __name__)
 
@@ -132,6 +132,9 @@ def index():
         audio_model=settings.get("audio_model") if audio.valid_model_id(settings.get("audio_model")) else audio.DEFAULT_AUDIO_MODEL,
         image_status=imagegen.model_statuses(current_app.config["IMAGE_MODELS_DIR"]),
         image_model=settings.get("image_model") if imagegen.valid_model_id(settings.get("image_model")) else imagegen.DEFAULT_IMAGE_MODEL,
+        gpu_acceleration=hardware.normalize_mode(settings.get("gpu_acceleration")),
+        audio_device=audio.runtime.device_status(hardware.gpu_allowed(settings)),
+        image_device=imagegen.device_status(use_gpu=hardware.gpu_allowed(settings)),
     )
 
 
@@ -232,6 +235,10 @@ def save():
     if not imagegen.valid_model_id(image_model):
         image_model = imagegen.DEFAULT_IMAGE_MODEL
 
+    # GPU use for the Audio and Image tabs; a missing field keeps the saved choice.
+    gpu_acceleration = hardware.normalize_mode(
+        form.get("gpu_acceleration") or get_settings().get("gpu_acceleration"))
+
     wants_json = request.is_json or "application/json" in request.headers.get("Accept", "")
 
     if errors:
@@ -262,6 +269,7 @@ def save():
     _upsert(db, "event_reminder_minutes", event_reminder_minutes)
     _upsert(db, "audio_model", audio_model)
     _upsert(db, "image_model", image_model)
+    _upsert(db, "gpu_acceleration", gpu_acceleration)
     db.commit()
     clear_settings_cache()
 

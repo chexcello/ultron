@@ -87,9 +87,19 @@ The Image tab does not use Ollama. It runs [stable-diffusion.cpp](https://github
 ./scripts/install-engines.sh
 ```
 
-On Linux x86_64 and Apple Silicon Macs, stable-diffusion.cpp uses the project's official prebuilt CPU release. The script checks the release's SHA-256, and the program picks the best code path for your CPU when it runs, from SSE4.2 processors up. On other systems, or where the prebuilt program does not run (for example an older Linux), it is built from source. That build is large and can take 20 minutes or more on older machines.
+On Linux x86_64 and Apple Silicon Macs, stable-diffusion.cpp uses one of the project's official prebuilt releases, checked against its SHA-256. The script picks the one for your graphics card, so images are made on the GPU:
 
-It goes in `instance/engines/stable-diffusion.cpp/`. ULTRON also finds `sd-cli` on your `PATH`, or at the path given in `ULTRON_SD_CLI`. The Image tab shows a clear message when the engine is missing, and the rest of ULTRON works without it.
+| This computer has | Build installed |
+| --- | --- |
+| An NVIDIA GPU (`nvidia-smi` works) | CUDA 12 (about a 1.1 GB download) |
+| An AMD GPU with ROCm installed | ROCm |
+| Any GPU with a Vulkan driver (NVIDIA, AMD, Intel) | Vulkan (about 40 MB) |
+| An Apple Silicon Mac | Metal (the macOS build) |
+| No usable GPU | CPU |
+
+Each GPU build is kept only if it runs and sees a GPU; otherwise the script tries the next one and ends with the CPU build, which picks the best code path for your processor, from SSE4.2 up. Set `ULTRON_SD_BACKEND=cpu`, `cuda`, `vulkan` or `rocm` to choose one yourself. On other systems, or where no prebuilt program runs (for example an older Linux), it is built from source, with CUDA or Vulkan when their SDKs are installed. That build is large and can take 20 minutes or more on older machines. If you add a GPU or install its drivers later, run the script again to switch to a GPU build.
+
+It goes in `instance/engines/stable-diffusion.cpp/`, with a `build-info.json` that tells ULTRON which backend it uses. ULTRON also finds `sd-cli` on your `PATH`, or at the path given in `ULTRON_SD_CLI`. The Image tab shows a clear message when the engine is missing, and the rest of ULTRON works without it.
 
 ### Audio transcription models
 
@@ -109,7 +119,7 @@ The Audio tab uses **faster-whisper**, not Ollama. Its Python package is listed 
 
 Models download from Hugging Face into `instance/models/audio/`, apart from Ollama’s chat, OCR, and vision models. ULTRON verifies the files before marking a model as installed. An interrupted download is never treated as installed, and the next install resumes it. After installation, transcription runs fully offline. Use **Uninstall** in the same list to free the disk space.
 
-Transcription runs on the CPU with INT8 by default. Only one Whisper model is loaded at a time. It loads when you click **Transcribe**, stays loaded for 5 minutes so back-to-back recordings start quickly, and then unloads. Before loading, ULTRON asks Ollama to release the OCR and vision models if they are still in memory.
+On a computer with an NVIDIA GPU, transcription runs on the GPU with FLOAT16, which is much faster. `run.sh` installs the CUDA libraries faster-whisper needs (cuBLAS and cuDNN, about 1.5 GB, once) when it finds an NVIDIA GPU; set `ULTRON_SKIP_CUDA=1` to skip them. Without an NVIDIA GPU, or if the GPU can't be used, it runs on the CPU with INT8. Only one Whisper model is loaded at a time. It loads when you click **Transcribe**, stays loaded for 5 minutes so back-to-back recordings start quickly, and then unloads. Before loading, ULTRON asks Ollama to release the OCR and vision models if they are still in memory.
 
 ### Image generation models
 
@@ -127,12 +137,18 @@ Optional environment variables:
 
 - `ULTRON_AUDIO_KEEP_ALIVE`: seconds to keep the Whisper model loaded after a transcription (default `300`; `0` unloads immediately).
 - `ULTRON_AUDIO_MODELS_DIR`: where audio models are stored (default `instance/models/audio`).
-- `ULTRON_AUDIO_DEVICE` and `ULTRON_AUDIO_COMPUTE_TYPE`: override the default `cpu` and `int8`, for example `cuda` and `float16` on a machine with an NVIDIA GPU.
+- `ULTRON_AUDIO_DEVICE` and `ULTRON_AUDIO_COMPUTE_TYPE`: force a device and compute type for transcription (for example `cpu` and `int8`), overriding the automatic choice.
+- `ULTRON_SKIP_CUDA`: set to `1` so `run.sh` does not install the CUDA libraries for GPU transcription.
+- `ULTRON_SD_BACKEND`: which stable-diffusion.cpp build `install-engines.sh` installs (`auto`, `cpu`, `cuda`, `vulkan` or `rocm`; default `auto`).
 - `ULTRON_IMAGE_MODELS_DIR`: where image models are stored (default `instance/models/image`).
 - `ULTRON_IMAGES_DIR`: where generated images are saved (default `instance/images`).
 - `ULTRON_ENGINES_DIR`: where the image engine is installed (default `instance/engines`).
 - `ULTRON_SD_CLI`: full path to `sd-cli`, to use a build you made yourself.
 - `ULTRON_ENGINE_THREADS`: CPU threads for image generation (default: up to 4).
+
+### GPU acceleration
+
+**Settings → GPU acceleration** controls whether the Audio and Image tabs use the GPU. **Automatic** (the default) uses it when one is available, and the section shows where each one runs. **Off** keeps both on the CPU. If the GPU fails (drivers, missing libraries, or not enough video memory), ULTRON falls back to the CPU on its own: transcription reloads on the CPU, and an image that fails before sampling starts is made again on the CPU with the same settings. Chat, OCR and vision run in Ollama, which uses your GPU automatically. On a GPU, **Low memory mode** in the Image tab also keeps the model weights in RAM and moves them to video memory only while they're needed.
 
 ## Start the web app
 

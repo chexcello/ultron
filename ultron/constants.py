@@ -52,6 +52,9 @@ DEFAULT_SETTINGS = {
     "audio_model": "base",
     # Local stable-diffusion.cpp model for the Image tab (not an Ollama model).
     "image_model": "sdxs-512",
+    # "auto" uses a GPU for audio transcription and image generation when one
+    # is available; "off" keeps both on the CPU. Ollama manages its own GPU use.
+    "gpu_acceleration": "auto",
     "ollama_url": "http://localhost:11434",
     "system_prompt": (
         "You are ultron, a local-first AI assistant running on the user's machine. "

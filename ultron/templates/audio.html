@@ -9,7 +9,7 @@
     <p class="page-head__desc">Play a recording and transcribe it on this machine with faster-whisper. Click any line of the transcript to hear that moment. Speech stays in its original language, and the model loads only while you transcribe.</p>
   </div>
   <div class="page-head__actions">
-    <span class="count-badge">CPU · INT8</span>
+    <span class="count-badge" title="{{ device.detail }}">{{ device.label }} · {{ device.compute_type | upper }}</span>
   </div>
 </div>
 
@@ -129,7 +129,7 @@
     <div class="audio-meta" id="audio-meta" hidden></div>
     <div class="vision-answer audio-scroll" id="audio-scroll" aria-live="polite">
       <div class="vision-answer__empty" id="audio-text-empty">
-        <p>The transcript appears here line by line, each with its timestamp. Click a line to play from that moment. Long recordings can take a while on older CPUs.</p>
+        <p>The transcript appears here line by line, each with its timestamp. Click a line to play from that moment. Long recordings can take a while on older CPUs without a GPU.</p>
       </div>
       <ol class="audio-segments" id="audio-segments"></ol>
     </div>

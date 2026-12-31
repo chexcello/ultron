@@ -11,6 +11,7 @@ command-line program (``sd-cli``), installed on this machine by
 3. the ``PATH``.
 """
 
+import json
 import os
 import shutil
 import signal
@@ -59,6 +60,36 @@ def find(engine):
         if found:
             return found
     return None
+
+
+BUILD_INFO_FILE = "build-info.json"
+GPU_BACKENDS = {"cuda": "CUDA", "vulkan": "Vulkan", "rocm": "ROCm", "metal": "Metal"}
+
+
+def build_info(binary):
+    """What install-engines.sh recorded next to ``binary``, or {} if unknown.
+
+    ``backend`` is "cpu", "cuda", "vulkan", "rocm" or "metal"; ``devices`` is
+    the ``sd-cli --list-devices`` output at install time (name, description).
+    """
+    if not binary:
+        return {}
+    path = os.path.join(os.path.dirname(binary), BUILD_INFO_FILE)
+    try:
+        with open(path, encoding="utf-8") as handle:
+            info = json.load(handle)
+    except (OSError, ValueError):
+        return {}
+    if not isinstance(info, dict):
+        return {}
+    backend = str(info.get("backend") or "").lower()
+    devices = [d for d in info.get("devices") or [] if isinstance(d, dict) and d.get("name")]
+    return {"backend": backend, "devices": devices, "ref": info.get("ref")}
+
+
+def gpu_devices(info):
+    """GPU entries of a build's device list (everything except the CPU)."""
+    return [d for d in (info or {}).get("devices", []) if str(d.get("name", "")).upper() != "CPU"]
 
 
 def missing_message(engine):

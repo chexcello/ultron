@@ -11,7 +11,7 @@ import weakref
 from unittest import mock
 
 from ultron import create_app
-from ultron.services import audio
+from ultron.services import audio, hardware
 
 
 def write_model(path, model_bytes=b"weights"):
@@ -379,3 +379,68 @@ class TranscriptionTests(AudioTestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class GpuTranscriptionTests(AudioTestCase):
+    def setUp(self):
+        super().setUp()
+        install_model(self.root, "base")
+        audio.runtime.gpu_error = None
+        self.addCleanup(setattr, audio.runtime, "gpu_error", None)
+        cuda = mock.patch.object(hardware, "cuda_device_count", return_value=1)
+        cuda.start()
+        self.addCleanup(cuda.stop)
+        names = mock.patch.object(hardware, "nvidia_gpu_names", return_value=["NVIDIA RTX 3060"])
+        names.start()
+        self.addCleanup(names.stop)
+        preload = mock.patch.object(hardware, "preload_cuda_libraries", return_value=0)
+        preload.start()
+        self.addCleanup(preload.stop)
+
+    def test_uses_cuda_float16_when_a_gpu_is_available(self):
+        body = self.transcribe().get_data(as_text=True)
+        self.assertIn('"device": "cuda"', body)
+        model = FakeWhisperModel.instances[-1]()
+        self.assertEqual((model.device, model.compute_type), ("cuda", "float16"))
+        page = self.client.get("/audio").get_data(as_text=True)
+        self.assertIn("GPU · NVIDIA RTX 3060 · FLOAT16", page)
+
+    def test_gpu_off_in_settings_uses_cpu(self):
+        self.client.post("/settings", data={"gpu_acceleration": "off"}, headers={"Accept": "application/json"})
+        self.transcribe()
+        model = FakeWhisperModel.instances[-1]()
+        self.assertEqual((model.device, model.compute_type), ("cpu", "int8"))
+
+    def test_cuda_load_failure_falls_back_to_cpu(self):
+        original = FakeWhisperModel.__init__
+
+        def init(model, path, device, compute_type, cpu_threads):
+            if device == "cuda":
+                raise RuntimeError("CUDA failed with error no CUDA-capable device is detected")
+            original(model, path, device, compute_type, cpu_threads)
+
+        with mock.patch.object(FakeWhisperModel, "__init__", init):
+            body = self.transcribe().get_data(as_text=True)
+        self.assertIn('"text": "Halo semuanya.\\nApa kabar?"', body)
+        self.assertEqual(FakeWhisperModel.instances[-1]().device, "cpu")
+        self.assertIn("could not be used", audio.runtime.device_status()["detail"])
+
+    def test_missing_cuda_libraries_at_transcribe_time_fall_back_to_cpu(self):
+        original = FakeWhisperModel.transcribe
+
+        def transcribe(model, path, **kwargs):
+            if model.device == "cuda":
+                raise RuntimeError("Library libcublas.so.12 is not found or cannot be loaded")
+            return original(model, path, **kwargs)
+
+        with mock.patch.object(FakeWhisperModel, "transcribe", transcribe):
+            body = self.transcribe().get_data(as_text=True)
+        self.assertIn('"text": "Halo semuanya.\\nApa kabar?"', body)
+        self.assertEqual(body.count("event: info"), 1)
+        self.assertEqual(FakeWhisperModel.instances[-1]().device, "cpu")
+
+    def test_env_override_still_wins(self):
+        with mock.patch.dict(os.environ, {"ULTRON_AUDIO_DEVICE": "cpu", "ULTRON_AUDIO_COMPUTE_TYPE": "int16"}):
+            self.transcribe()
+        model = FakeWhisperModel.instances[-1]()
+        self.assertEqual((model.device, model.compute_type), ("cpu", "int16"))

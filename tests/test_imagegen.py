@@ -254,3 +254,88 @@ class GenerationTests(ImageTestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class GpuTests(ImageTestCase):
+    """GPU builds recorded by install-engines.sh, the setting, and CPU fallback."""
+
+    def setUp(self):
+        super().setUp()
+        install_model(self.root, "sdxs-512")
+
+    def write_build_info(self, backend, devices=(("Vulkan0", "Test GPU"), ("CPU", "unknown"))):
+        with open(os.path.join(self.bin, "build-info.json"), "w") as handle:
+            json.dump({"backend": backend, "devices": [{"name": n, "description": d} for n, d in devices]}, handle)
+
+    def set_gpu(self, value):
+        response = self.client.post("/settings", data={"gpu_acceleration": value}, headers={"Accept": "application/json"})
+        self.assertEqual(response.status_code, 200)
+
+    def test_cpu_build_runs_without_backend_flags(self):
+        self.write_build_info("cpu", devices=(("CPU", "unknown"),))
+        _, body = self.generate()
+        self.assertIn("event: done", body)
+        self.assertNotIn("--backend", self.last_args())
+        self.assertIn('"label": "CPU"', body)
+
+    def test_gpu_build_uses_gpu_and_records_device(self):
+        self.write_build_info("vulkan")
+        _, body = self.generate(low_memory=True)
+        self.assertIn('"gpu": true', body)
+        self.assertIn('"device": "GPU · Vulkan"', body)
+        args = self.last_args()
+        self.assertNotIn("--backend", args)
+        self.assertIn("--offload-to-cpu", args)
+        page = self.client.get("/image").get_data(as_text=True)
+        self.assertIn("GPU · Vulkan · stable-diffusion.cpp", page)
+
+    def test_gpu_off_in_settings_forces_cpu_backend(self):
+        self.write_build_info("cuda", devices=(("CUDA0", "NVIDIA RTX"), ("CPU", "unknown")))
+        self.set_gpu("off")
+        _, body = self.generate(low_memory=True)
+        self.assertIn("event: done", body)
+        args = self.last_args()
+        self.assertEqual(args[args.index("--backend") + 1], "cpu")
+        self.assertNotIn("--offload-to-cpu", args)
+        settings_page = self.client.get("/settings").get_data(as_text=True)
+        self.assertIn("CPU only (GPU turned off in Settings)", settings_page)
+
+    def test_failed_gpu_retries_once_on_cpu(self):
+        self.write_build_info("vulkan")
+        with mock.patch.dict(os.environ, {"FAKE_SD_MODE": "gpufail"}):
+            _, body = self.generate()
+        self.assertIn("event: done", body)
+        self.assertIn("Device lost", body)          # the fallback reason is shown
+        with open(self.args_log) as handle:
+            runs = [json.loads(line) for line in handle.read().splitlines()]
+        self.assertEqual(len(runs), 2)
+        self.assertNotIn("--backend", runs[0])
+        self.assertIn("--backend", runs[1])
+        image = json.loads(body.split("event: done\ndata: ")[1].split("\n")[0])["image"]
+        self.assertEqual(image["device"], "CPU")
+
+    def test_cpu_errors_are_not_retried(self):
+        self.write_build_info("vulkan")
+        self.set_gpu("off")
+        with mock.patch.dict(os.environ, {"FAKE_SD_MODE": "fail"}):
+            _, body = self.generate()
+        self.assertIn("could not load this model", body)
+        with open(self.args_log) as handle:
+            self.assertEqual(len(handle.read().splitlines()), 1)
+
+    def test_invalid_gpu_setting_falls_back_to_auto(self):
+        self.set_gpu("bogus")
+        page = self.client.get("/settings").get_data(as_text=True)
+        self.assertIn('<option value="auto" selected>', page)
+
+
+class ImageTabScriptTests(unittest.TestCase):
+    def test_generate_button_is_reenabled_from_final_field_state(self):
+        path = os.path.join(os.path.dirname(__file__), "..", "ultron", "static", "js", "imagegen.js")
+        with open(path, encoding="utf-8") as handle:
+            source = handle.read()
+        body = source[source.index("const setBusy"):source.index("const updateNegative")]
+        # The button must be computed after the fields are re-enabled, and not
+        # from modelSelect.disabled (which is still true while finishing a run).
+        self.assertLess(body.index("forEach"), body.index("runButton.disabled ="))
+        self.assertNotIn("modelSelect.disabled", body.split("runButton.disabled =")[1].split(";")[0])

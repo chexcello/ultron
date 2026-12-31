@@ -7,7 +7,7 @@ from flask import Blueprint, Response, current_app, jsonify, render_template, re
 
 from ..constants import DEFAULT_SETTINGS
 from ..helpers import get_settings
-from ..services import audio
+from ..services import audio, hardware
 
 bp = Blueprint("audio", __name__)
 
@@ -35,6 +35,7 @@ def index():
         selected_model=_selected_model(),
         accept=",".join(audio.AUDIO_EXTENSIONS) + ",audio/*",
         max_mb=audio.MAX_AUDIO_BYTES // (1024 * 1024),
+        device=audio.runtime.device_status(hardware.gpu_allowed(get_settings())),
     )
 
 
@@ -110,6 +111,7 @@ def transcribe():
                 model_id,
                 path,
                 before_load=lambda: audio.unload_ollama_specialists(base_url, specialists),
+                use_gpu=hardware.gpu_allowed(settings),
             ):
                 if kind == "segment":
                     texts.append(payload["text"])

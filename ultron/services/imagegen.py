@@ -9,7 +9,10 @@ Ollama, OCR, vision and audio models. This module owns:
 * installing / cancelling / uninstalling them on explicit request through the
   shared :mod:`model_store`,
 * running ``sd-cli`` for one image at a time, streaming its real step
-  progress, and stopping it on cancel, and
+  progress, and stopping it on cancel. When install-engines.sh installed a
+  GPU build (CUDA, Vulkan, ROCm or Metal) and GPU use is allowed in Settings,
+  the image is made on the GPU; if the GPU fails before sampling starts, the
+  same image is retried once on the CPU, and
 * the local gallery of generated images (PNG plus a JSON sidecar).
 
 sd-cli loads the model when it starts and frees all of its memory when it
@@ -226,6 +229,10 @@ class _Cancelled(Exception):
     pass
 
 
+class _RunFailed(Exception):
+    """sd-cli exited with an error (message is user-facing)."""
+
+
 def _engine_error_text(lines, returncode):
     text = "\n".join(lines).lower()
     if "bad_alloc" in text or "out of memory" in text or "not enough space" in text \
@@ -258,7 +265,9 @@ class SdRuntime:
         engines.stop(proc)
         return True
 
-    def command(self, binary, model_file, options, output):
+    def command(self, binary, model_file, options, output, cpu_only=False, info=None):
+        info = engines.build_info(binary) if info is None else info
+        gpu_build = info.get("backend") in engines.GPU_BACKENDS
         args = [binary, "-m", model_file, "-p", options["prompt"],
                 "-W", str(options["width"]), "-H", str(options["height"]),
                 "--steps", str(options["steps"]), "--cfg-scale", f"{options['cfg_scale']:g}",
@@ -266,35 +275,23 @@ class SdRuntime:
                 "-t", str(engines.cpu_threads()), "-o", output]
         if options["negative_prompt"]:
             args += ["-n", options["negative_prompt"]]
+        if gpu_build and cpu_only:
+            # A GPU build still has the CPU backend; this keeps everything on it.
+            args += ["--backend", "cpu"]
         if options["low_memory"]:
-            # Decode the image in tiles: slower, but much less peak RAM.
+            # Decode the image in tiles: slower, but much less peak RAM/VRAM.
             args.append("--vae-tiling")
+            if gpu_build and not cpu_only:
+                # Keep weights in RAM and move them to VRAM only while needed.
+                args.append("--offload-to-cpu")
         return args
 
-    def generate(self, root, model_id, options, output_dir, before_load=None):
-        """Yield ("progress", {...}) events and finally ("image", record)."""
-        check_ready(root, model_id)
-        if not self._work.acquire(blocking=False):
-            raise ImageGenError("Another image is already being generated. Wait for it to finish.")
-        workdir = tempfile.mkdtemp(prefix="ultron-image-work-")
+    def _run(self, args, steps, state):
+        """Run one sd-cli process, yielding progress; raise _RunFailed on error."""
+        proc = engines.popen(args, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL)
         with self._lock:
-            self.busy = True
-            self.loaded_model_id = model_id
-            self._cancel.clear()
-        proc = None
-        started = time.time()
+            self._proc = proc
         try:
-            binary = engine_path()
-            if not binary:
-                raise ImageGenError(ENGINE_MISSING_MESSAGE)
-            if before_load is not None:
-                before_load()
-            output = os.path.join(workdir, "image.png")
-            yield "progress", {"stage": "loading", "step": 0, "total": options["steps"]}
-            proc = engines.popen(self.command(binary, model_path(root, model_id), options, output),
-                                 stdout=subprocess.PIPE, stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL)
-            with self._lock:
-                self._proc = proc
             if self._cancel.is_set():
                 engines.stop(proc)
             events = queue.Queue()
@@ -338,6 +335,8 @@ class SdRuntime:
                 if item is None:
                     break
                 stage, step, total = item
+                if stage in ("sampling", "decoding"):
+                    state["started"] = True
                 if stage == "decoding" and not total:
                     sampling_done = True
                 elif stage == "sampling":
@@ -353,27 +352,98 @@ class SdRuntime:
             if self._cancel.is_set():
                 raise _Cancelled()
             if proc.returncode != 0:
-                raise ImageGenError(_engine_error_text(tail, proc.returncode))
+                raise _RunFailed(_engine_error_text(tail, proc.returncode))
+        finally:
+            engines.stop(proc)
+            try:
+                proc.stdout.close()
+            except Exception:
+                pass
+            with self._lock:
+                self._proc = None
+
+    def generate(self, root, model_id, options, output_dir, before_load=None, use_gpu=True):
+        """Yield ("device", {...}), ("progress", {...}) events and finally ("image", record)."""
+        check_ready(root, model_id)
+        if not self._work.acquire(blocking=False):
+            raise ImageGenError("Another image is already being generated. Wait for it to finish.")
+        workdir = tempfile.mkdtemp(prefix="ultron-image-work-")
+        with self._lock:
+            self.busy = True
+            self.loaded_model_id = model_id
+            self._cancel.clear()
+        started = time.time()
+        try:
+            binary = engine_path()
+            if not binary:
+                raise ImageGenError(ENGINE_MISSING_MESSAGE)
+            if before_load is not None:
+                before_load()
+            info = engines.build_info(binary)
+            device = device_status(binary, use_gpu, info)
+            output = os.path.join(workdir, "image.png")
+            yield "device", device
+            yield "progress", {"stage": "loading", "step": 0, "total": options["steps"]}
+            cpu_only = not device["gpu"]
+            while True:
+                state = {"started": False}
+                args = self.command(binary, model_path(root, model_id), options, output,
+                                    cpu_only=cpu_only, info=info)
+                try:
+                    yield from self._run(args, options["steps"], state)
+                    break
+                except _RunFailed as error:
+                    # A GPU that fails before sampling (drivers, VRAM) gets one
+                    # retry on the CPU with the same settings and seed.
+                    if not cpu_only and not state["started"] and not self._cancel.is_set():
+                        cpu_only = True
+                        device = dict(device_status(binary, False, info), fallback=str(error))
+                        yield "device", device
+                        yield "progress", {"stage": "loading", "step": 0, "total": options["steps"]}
+                        continue
+                    raise ImageGenError(str(error)) from None
             if not os.path.isfile(output) or os.path.getsize(output) == 0:
                 raise ImageGenError("stable-diffusion.cpp finished without writing an image.")
             yield "progress", {"stage": "saving", "step": options["steps"], "total": options["steps"]}
-            record = save_image(output_dir, output, model_id, options, time.time() - started)
+            record = save_image(output_dir, output, model_id, options, time.time() - started,
+                                device=device["label"])
             yield "image", record
         except _Cancelled:
             raise ImageGenError("Image generation cancelled.")
         finally:
-            if proc is not None:
-                engines.stop(proc)
-                try:
-                    proc.stdout.close()
-                except Exception:
-                    pass
             with self._lock:
                 self._proc = None
                 self.busy = False
                 self.loaded_model_id = None
             shutil.rmtree(workdir, ignore_errors=True)
             self._work.release()
+
+
+def device_status(binary=None, use_gpu=True, info=None):
+    """How the Image tab will run: {"gpu", "backend", "label", "detail"}."""
+    binary = engine_path() if binary is None else binary
+    info = engines.build_info(binary) if info is None else info
+    backend = info.get("backend") or ""
+    gpus = engines.gpu_devices(info)
+    name = engines.GPU_BACKENDS.get(backend)
+    if name and use_gpu:
+        gpu_name = gpus[0].get("description") if gpus else ""
+        if gpu_name in ("", "unknown"):
+            gpu_name = ""
+        label = f"GPU · {name}"
+        detail = f"GPU with {name}" + (f": {gpu_name}." if gpu_name else ".")
+        return {"gpu": True, "backend": backend, "label": label, "detail": detail}
+    if name:
+        detail = f"CPU only (GPU turned off in Settings). The installed engine supports {name}."
+    elif not binary:
+        detail = "stable-diffusion.cpp is not installed."
+    elif backend == "cpu":
+        detail = ("CPU. The installed engine is the CPU build. If this computer has a GPU, "
+                  "rerun ./scripts/install-engines.sh to get a GPU build.")
+    else:
+        detail = "Chosen by your own sd-cli build (not installed by ULTRON)."
+    return {"gpu": False, "backend": backend or "unknown", "label": "CPU" if backend or not binary else "Auto",
+            "detail": detail}
 
 
 runtime = SdRuntime()
@@ -395,7 +465,7 @@ def image_file(output_dir, image_id):
     return os.path.join(output_dir, f"{image_id}.png")
 
 
-def save_image(output_dir, source, model_id, options, seconds):
+def save_image(output_dir, source, model_id, options, seconds, device=None):
     os.makedirs(output_dir, exist_ok=True)
     image_id = _new_image_id()
     shutil.move(source, image_file(output_dir, image_id))
@@ -412,6 +482,7 @@ def save_image(output_dir, source, model_id, options, seconds):
         "sampler": options["sampler"],
         "seed": options["seed"],
         "seconds": round(seconds, 1),
+        "device": device,
         "created_at": time.time(),
     }
     with open(os.path.join(output_dir, f"{image_id}.json"), "w", encoding="utf-8") as handle:

@@ -33,6 +33,7 @@
   const reuse = $("image-reuse");
   const gallery = $("image-gallery");
   const galleryEmpty = $("image-gallery-empty");
+  const deviceBadge = $("image-device");
 
   let models = [];
   try { models = JSON.parse(app.dataset.models || "[]"); } catch { models = []; }
@@ -59,12 +60,19 @@
   };
   const hideProgress = () => { progress.hidden = true; };
 
+  // Whether the page can generate at all (engine and a model installed).
+  // Read once from the server-rendered button, before setBusy changes it.
+  const canRun = !runButton.disabled;
+  const hasInstalled = models.some((m) => m.installed);
+
   const setBusy = (busy) => {
-    runButton.disabled = busy || !modelSelect.value || modelSelect.disabled;
-    stopButton.hidden = !busy;
+    // Update the fields first: the Generate button depends on their final
+    // state, not on the state left over from the run that just ended.
     [prompt, negative, modelSelect, width, height, steps, cfg, sampler, seed, lowmem].forEach((el) => {
-      if (el && !(el === modelSelect && !models.some((m) => m.installed))) el.disabled = busy;
+      if (el && !(el === modelSelect && !hasInstalled)) el.disabled = busy;
     });
+    runButton.disabled = busy || !canRun || !modelSelect.value;
+    stopButton.hidden = !busy;
   };
 
   const updateNegative = () => {
@@ -98,6 +106,7 @@
     const parts = [image.model_label, `${image.width}×${image.height}`, `${image.steps} step${image.steps === 1 ? "" : "s"}`,
       `guidance ${image.cfg_scale}`, `seed ${image.seed}`];
     if (image.seconds) parts.push(`${image.seconds} s`);
+    if (image.device) parts.push(image.device);
     return parts.join(" · ");
   };
 
@@ -190,7 +199,12 @@
   const handleEvent = (event) => {
     const data = event.data || {};
     if (event.name === "meta") {
+      state.label = data.label;
       setStatus(`Loading ${data.label}…`, "");
+    } else if (event.name === "device") {
+      if (deviceBadge && data.label) deviceBadge.textContent = `${data.label} · stable-diffusion.cpp`;
+      if (data.fallback) setStatus(`The GPU could not be used, retrying on the CPU… (${data.fallback})`, "");
+      else setStatus(`Loading ${state.label || "the model"} on the ${data.gpu ? "GPU" : "CPU"}…`, "");
     } else if (event.name === "progress") {
       if ((data.stage === "sampling" || data.stage === "decoding") && data.total) {
         const pct = data.total ? Math.floor((data.step * 100) / data.total) : 0;

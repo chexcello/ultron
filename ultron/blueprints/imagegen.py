@@ -7,7 +7,7 @@ from flask import (Blueprint, Response, abort, current_app, jsonify, render_temp
 
 from ..constants import DEFAULT_SETTINGS
 from ..helpers import get_settings
-from ..services import imagegen
+from ..services import hardware, imagegen
 from ..services.audio import unload_ollama_specialists
 
 bp = Blueprint("imagegen", __name__)
@@ -40,6 +40,7 @@ def index():
         sizes=imagegen.SIZES,
         samplers=imagegen.SAMPLERS,
         max_steps=imagegen.MAX_STEPS,
+        device=imagegen.device_status(use_gpu=hardware.gpu_allowed(get_settings())),
     )
 
 
@@ -115,6 +116,7 @@ def generate():
             for kind, payload in imagegen.runtime.generate(
                 root, model_id, options, target,
                 before_load=lambda: unload_ollama_specialists(base_url, specialists),
+                use_gpu=hardware.gpu_allowed(settings),
             ):
                 if kind == "image":
                     yield _sse("done", {"image": _public(payload)})

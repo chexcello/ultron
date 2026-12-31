@@ -33,6 +33,9 @@ if log:
 if mode == "fail":
     sys.stderr.write("[ERROR] stable-diffusion.cpp:123 - load model from 'x' failed\n")
     sys.exit(1)
+if mode == "gpufail" and "--backend" not in args:
+    sys.stderr.write("ggml_vulkan: Device lost: vk::Queue::submit: ErrorDeviceLost\n")
+    sys.exit(1)
 if mode == "oom":
     sys.stderr.write("ggml_new_object: not enough space in the context's memory pool\n")
     sys.exit(134)

@@ -37,11 +37,37 @@ if ! .venv/bin/python -c "import faster_whisper, av; assert int(av.__version__.s
     || echo "[ultron] Could not install faster-whisper; the Audio tab will be unavailable."
 fi
 
+# NVIDIA GPU: faster-whisper needs the CUDA 12 cuBLAS and cuDNN 9 libraries to
+# transcribe on the GPU. They are installed into the virtual environment once
+# (about 1.5 GB). Set ULTRON_SKIP_CUDA=1 to stay on the CPU.
+if [ "${ULTRON_SKIP_CUDA:-0}" != "1" ] && command -v nvidia-smi >/dev/null 2>&1 && nvidia-smi -L >/dev/null 2>&1 \
+   && .venv/bin/python -c "import faster_whisper" >/dev/null 2>&1; then
+  if ! .venv/bin/python -c "import nvidia.cublas, nvidia.cudnn" >/dev/null 2>&1; then
+    echo "[ultron] NVIDIA GPU found: installing CUDA libraries for GPU audio transcription..."
+    .venv/bin/pip install --quiet "nvidia-cublas-cu12" "nvidia-cudnn-cu12>=9,<10" \
+      || echo "[ultron] Could not install the CUDA libraries; audio transcription will use the CPU."
+  fi
+  CUDA_LIBS="$(.venv/bin/python - <<'PY' 2>/dev/null || true
+import glob, os, sys
+dirs = []
+for base in sys.path:
+    dirs += sorted(glob.glob(os.path.join(base, "nvidia", "*", "lib")))
+print(":".join(dict.fromkeys(d for d in dirs if os.path.isdir(d))))
+PY
+)"
+  if [ -n "$CUDA_LIBS" ]; then
+    export LD_LIBRARY_PATH="$CUDA_LIBS${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
+  fi
+fi
+
 # Image generation (stable-diffusion.cpp) is an optional local program. It is
 # never required to start the app.
 ENGINES_DIR="${ULTRON_ENGINES_DIR:-$SCRIPT_DIR/instance/engines}"
 if [ ! -x "$ENGINES_DIR/stable-diffusion.cpp/sd-cli" ] && ! command -v sd-cli >/dev/null 2>&1; then
   echo "[ultron] Image tab: stable-diffusion.cpp is not installed. Install it with: ./scripts/install-engines.sh"
+elif [ -f "$ENGINES_DIR/stable-diffusion.cpp/sd-cli" ] && command -v nvidia-smi >/dev/null 2>&1 && nvidia-smi -L >/dev/null 2>&1 \
+     && ! grep -qs '"backend": "\(cuda\|vulkan\)"' "$ENGINES_DIR/stable-diffusion.cpp/build-info.json"; then
+  echo "[ultron] Image tab: the installed stable-diffusion.cpp runs on the CPU. For your NVIDIA GPU, rerun: ./scripts/install-engines.sh"
 fi
 
 source "$SCRIPT_DIR/start-ollama.sh"

@@ -9,7 +9,7 @@
     <p class="page-head__desc">Describe a picture and generate it on this machine with stable-diffusion.cpp. Nothing leaves your computer, and the model is in memory only while an image is being made.</p>
   </div>
   <div class="page-head__actions">
-    <span class="count-badge">CPU · stable-diffusion.cpp</span>
+    <span class="count-badge" id="image-device" title="{{ device.detail }}">{{ device.label }} · stable-diffusion.cpp</span>
   </div>
 </div>
 
@@ -122,7 +122,7 @@
     <div class="image-body">
     <div class="image-stage" id="image-stage">
       <div class="vision-answer__empty" id="image-empty">
-        <p>Your image appears here. SDXS 512 is the quickest model; SD 1.5 can take several minutes on an older CPU.</p>
+        <p>Your image appears here. SDXS 512 is the quickest model; SD 1.5 can take several minutes on an older CPU without a GPU.</p>
       </div>
       <img id="image-result" class="image-stage__img" alt="" hidden>
     </div>
