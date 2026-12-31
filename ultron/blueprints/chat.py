@@ -613,16 +613,23 @@ def _tool_prompt_categories(query):
     text = (query or "").casefold()
     if re.search(
         r"\b(?:everything|all (?:my )?(?:workspace|data|items|tabs)|whole workspace|"
-        r"what can you do|what do you have access to|help me manage my workspace)\b",
+        r"what can you do|what do you have access to|help me manage my workspace|"
+        r"recent things|show me recent items)\b",
         text,
+    ) or (
+        len(text.split()) <= 8
+        and re.search(r"\b(?:it|that|this|them|those|same|again|there|yes|yep|go ahead)\b", text)
     ):
         return None
 
     categories = set()
     patterns = {
-        "calendar_and_memory_tools": (
+        "calendar_tools": (
             r"\b(?:calendar|event|events|appointment|meeting|schedule|scheduling|"
-            r"remind(?:er)?|remember|memory|memories|forget|personal preference)\b"
+            r"remind(?:er)?)\b"
+        ),
+        "memory_tools": (
+            r"\b(?:remember|memory|memories|forget|personal preference|what do you know about me)\b"
         ),
         "task_tools": (
             r"\b(?:tasks?|to[\s-]?dos?|projects?|deadlines?|priorit(?:y|ies)|"
@@ -663,7 +670,8 @@ def _filter_tool_prompt_sections(prompt, query):
         return prompt
 
     markers = [
-        ("calendar_and_memory_tools", "\nYou can manage the user's calendar directly"),
+        ("calendar_tools", "\nYou can manage the user's calendar directly"),
+        ("memory_tools", "\nMemory tools:"),
         ("task_tools", "\nTask tools:"),
         ("notes_tools", "\nNotes tools:"),
         ("documents_and_library_tools", "\nLibrary search:"),
@@ -832,7 +840,8 @@ def _system_prompt(query):
 def _prompt_character_breakdown(prompt):
     """Estimate which system-prompt sections contribute the most characters."""
     markers = [
-        ("calendar_and_memory_tools", "\nYou can manage the user's calendar directly"),
+        ("calendar_tools", "\nYou can manage the user's calendar directly"),
+        ("memory_tools", "\nMemory tools:"),
         ("task_tools", "\nTask tools:"),
         ("notes_tools", "\nNotes tools:"),
         ("documents_and_library_tools", "\nLibrary search:"),
