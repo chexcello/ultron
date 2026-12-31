@@ -50,6 +50,18 @@ EVOLUTION_TOOLS = {"read_experiences", "read_learning_history", "create_experien
 CHAT_TOOLS |= EVOLUTION_TOOLS
 CHAT_TOOLS |= {"web_search", "fetch_webpage"}
 
+# Mutating workspace tools require an explicit request and a successful backend result.
+WORKSPACE_MUTATION_TOOLS = {
+    "create_calendar_event", "update_calendar_event", "delete_calendar_event",
+    "create_task", "update_task", "delete_task",
+    "create_project", "update_project", "delete_project",
+    "create_note", "update_note", "delete_note", "restore_note",
+    "create_document", "edit_document", "delete_document",
+    "create_report", "update_report", "delete_report",
+    "update_settings",
+    "create_experience", "update_experience", "delete_experience",
+}
+
 
 def _tool_status(name):
     return {
@@ -154,6 +166,69 @@ def _requests_productivity_mutation(text):
     )
     return bool(target and action)
 
+
+
+def _workspace_mutation_domain(tool_name):
+    if "calendar_event" in tool_name:
+        return r"\b(?:calendar|events?|appointments?|meetings?|agenda)\b"
+    if "task" in tool_name:
+        return r"\b(?:tasks?|to[ -]?dos?|assignments?|reminders?)\b"
+    if "project" in tool_name:
+        return r"\bprojects?\b"
+    if "note" in tool_name:
+        return r"\bnotes?\b|\b(?:jot|write) (?:this )?down\b"
+    if "document" in tool_name:
+        return r"\b(?:documents?|docs?|docx|pdfs?)\b"
+    if "report" in tool_name:
+        return r"\b(?:research reports?|reports?)\b"
+    if tool_name == "update_settings":
+        return r"\b(?:settings?|theme|accent color|font|temperature|default model|thinking mode|web search enabled|memory enabled)\b"
+    if "experience" in tool_name:
+        return r"\b(?:evolution|experiences?|workflows?|approaches?|learning history)\b"
+    return None
+
+
+def _workspace_mutation_requested(text):
+    """Detect explicit write intent across the app's data-backed workspace tabs."""
+    normalized = (text or "").strip().casefold()
+    if re.match(r"^(?:how|what|why|when|where|should)\b", normalized):
+        return False
+    if _requests_productivity_mutation(normalized):
+        return True
+    target = re.search(
+        r"\b(?:projects?|notes?|documents?|docs?|docx|pdfs?|reports?|settings?|theme|"
+        r"accent color|font|evolution|experiences?|workflows?|approaches?|learning history)\b"
+        r"|\b(?:jot|write) (?:this )?down\b",
+        normalized,
+    )
+    action = re.search(
+        r"\b(?:add|create|make|put|save|write|take|start|remove|delete|trash|restore|"
+        r"update|edit|revise|change|rename|pin|archive|unarchive|complete|finish|mark|"
+        r"switch|set)\b",
+        normalized,
+    )
+    return bool(target and action)
+
+
+def _tool_matches_workspace_mutation(tool_name, text):
+    """Ensure a write tool matches both the requested workspace area and action."""
+    if tool_name not in WORKSPACE_MUTATION_TOOLS:
+        return True
+    normalized = (text or "").casefold()
+    domain = _workspace_mutation_domain(tool_name)
+    if not domain or not re.search(domain, normalized):
+        return False
+    if tool_name.startswith("create_"):
+        action = r"\b(?:add|create|make|put|save|write|take|start|schedule|set up)\b"
+    elif tool_name.startswith("update_") or tool_name == "edit_document":
+        action = r"\b(?:update|edit|revise|change|rename|move|reschedule|pin|archive|unarchive|complete|finish|mark|switch|set)\b"
+    elif tool_name.startswith("delete_"):
+        action = r"\b(?:remove|delete|trash|cancel)\b"
+    elif tool_name == "restore_note":
+        action = r"\brestore\b"
+    else:
+        return False
+    return bool(re.search(action, normalized))
 
 def _tool_matches_productivity_request(tool_name, text):
     """Ensure calendar actions match the user's request."""
@@ -1378,8 +1453,8 @@ def api_stream_reply(conversation_id):
             malformed_tool_retries = 0
             action_retries = 0
             failed_tool_signatures = set()
-            requires_productivity_mutation = _requests_productivity_mutation(latest_user_message)
-            productivity_mutation_succeeded = False
+            requires_workspace_mutation = _workspace_mutation_requested(latest_user_message)
+            workspace_mutation_succeeded = False
             stream_diagnostics = []
             while True:
                 round_chunks = []
@@ -1419,11 +1494,11 @@ def api_stream_reply(conversation_id):
                         decided = True
                         structured_candidate = False
                         if not structured_candidate and (
-                            not requires_productivity_mutation or productivity_mutation_succeeded
+                            not requires_workspace_mutation or workspace_mutation_succeeded
                         ):
                             yield _sse("token", {"token": "".join(round_chunks)})
                     elif not structured_candidate and (
-                        not requires_productivity_mutation or productivity_mutation_succeeded
+                        not requires_workspace_mutation or workspace_mutation_succeeded
                     ):
                         yield _sse("token", {"token": token})
 
@@ -1476,6 +1551,11 @@ def api_stream_reply(conversation_id):
                         }
                     elif tool_name == "create_task" and not _tool_matches_productivity_request(tool_name, latest_user_message):
                         result = {"error": "This task action does not match the kind of change the user requested.", "instruction": "Use the matching tool for the user's original request. The rejected action was not saved."}
+                    elif tool_name in WORKSPACE_MUTATION_TOOLS and not _tool_matches_workspace_mutation(tool_name, latest_user_message):
+                        result = {
+                            "error": "This write action does not match the workspace area and action the user requested.",
+                            "instruction": "Use the matching write tool for the user's original request. The rejected action was not saved.",
+                        }
                     elif tool_name == "save_memory" and settings.get("use_memory", "1") != "1":
                         result = {
                             "error": "Long-term memory is disabled in Settings.",
@@ -1506,13 +1586,8 @@ def api_stream_reply(conversation_id):
                                         failure_db.commit()
                                     finally:
                                         failure_db.close()
-                    if (
-                        tool_name in {"create_calendar_event", "update_calendar_event", "delete_calendar_event"}
-                        and "error" not in result
-                    ):
-                        productivity_mutation_succeeded = True
-                    if tool_name == "create_task" and "error" not in result:
-                        productivity_mutation_succeeded = True
+                    if tool_name in WORKSPACE_MUTATION_TOOLS and "error" not in result:
+                        workspace_mutation_succeeded = True
                     if settings.get("automatic_learning", "1") == "1" and "error" not in result and tool_name in {"create_calendar_event", "update_calendar_event"}:
                         try:
                             learning_db = sqlite3.connect(database_path, timeout=15)
@@ -1571,13 +1646,13 @@ def api_stream_reply(conversation_id):
                     reply = "I couldn't complete that action. Please restate what you want me to do."
                     yield _sse("token", {"token": reply})
                 else:
-                    if requires_productivity_mutation and not productivity_mutation_succeeded:
+                    if requires_workspace_mutation and not workspace_mutation_succeeded:
                         if action_retries == 0:
                             model_messages.extend([
                                 {"role": "assistant", "content": round_text},
                                 {"role": "user", "content": (
-                                    "The user directly requested a calendar or task change. Your reply alone does not make or save the change. "
-                                    "Call the appropriate calendar or task tool now using the original request. Do not claim success unless the tool succeeds."
+                                    "The user directly requested a workspace change. Your reply alone does not make or save the change. "
+                                    "Call the matching workspace write tool now using the original request. Do not claim success unless the tool succeeds."
                                 )},
                             ])
                             action_retries += 1
