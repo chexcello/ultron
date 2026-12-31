@@ -6,72 +6,106 @@
   <div>
     <span class="label label--muted">WORKSPACE / VISION</span>
     <h1 class="page-head__title">Vision<span class="accent">.</span></h1>
-    <p class="page-head__desc">Upload an image and ask the local vision model to describe it, explain it, or read visible text. The model is loaded only when you run a vision request.</p>
+    <p class="page-head__desc">Upload, drop, or paste an image, then ask the local vision model about it. Use a quick action or ask follow-up questions in the conversation. The model loads only while it answers.</p>
   </div>
   <div class="page-head__actions">
     <span class="count-badge">{{ vision_model }}</span>
   </div>
 </div>
 
-<div class="vision-layout" id="vision-app" data-model="{{ vision_model }}">
+<div class="vision-layout vision-layout--chat" id="vision-app" data-model="{{ vision_model }}">
   <section class="panel vision-panel">
     <div class="vision-panel__head">
       <div>
         <span class="label label--muted">IMAGE</span>
-        <h2 class="vision-panel__title">Upload and ask</h2>
+        <h2 class="vision-panel__title">What should it look at?</h2>
       </div>
-      <span class="vision-model-note">Local model · runs on demand</span>
+      <span class="vision-model-note">Ctrl+V to paste</span>
     </div>
 
-    <form id="vision-form" class="vision-form" autocomplete="off">
+    <div class="vision-form">
+      <input type="file" id="vision-image" name="image" accept="image/*" class="vision-drop__input">
       <label class="vision-drop" id="vision-drop" for="vision-image">
-        <input type="file" id="vision-image" name="image" accept="image/png,image/jpeg,image/webp" class="vision-drop__input">
-        <div class="vision-drop__empty" id="vision-drop-empty">
-          <span class="vision-drop__icon">{{ icon('upload', 22) }}</span>
+        <div class="vision-drop__empty">
+          <span class="vision-drop__icon">{{ icon('image', 24) }}</span>
           <strong>Choose an image</strong>
-          <span>PNG, JPG, or WebP. Click to select, or drop a file here.</span>
+          <span>Photos, screenshots, diagrams, or scanned pages. Click to select, drop a file here, or paste with Ctrl+V. Large images are resized automatically.</span>
         </div>
-        <img id="vision-preview" class="vision-preview" alt="Selected image preview" hidden>
       </label>
 
-      <div class="field">
-        <label for="vision-prompt">Question</label>
-        <textarea id="vision-prompt" name="prompt" rows="4" maxlength="4000" placeholder="Describe this image. What stands out? If there is text, transcribe it."></textarea>
-        <span class="field__hint">Ask for a description, explanation, summary, or visible text. This uses the Vision model only.</span>
+      <div class="vision-viewer" id="vision-viewer" hidden>
+        <div class="vision-viewer__stage" id="vision-stage">
+          <img id="vision-preview" class="vision-viewer__img" alt="Selected image">
+        </div>
+        <div class="vision-viewer__bar">
+          <div class="vision-viewer__info">
+            <strong id="vision-file-name"></strong>
+            <span id="vision-file-meta"></span>
+          </div>
+          <button class="btn btn--icon" type="button" id="vision-zoom" title="Actual size" aria-pressed="false" aria-label="Toggle actual size">{{ icon('search', 15) }}</button>
+          <button class="btn btn--icon" type="button" id="vision-full" title="View full screen" aria-label="View full screen">{{ icon('expand', 15) }}</button>
+          <label class="btn btn--small" for="vision-image" id="vision-replace">Replace</label>
+          <button class="btn btn--small" type="button" id="vision-clear">Clear</button>
+        </div>
       </div>
 
-      <div class="vision-actions">
-        <button class="btn btn--primary" type="submit" id="vision-run">{{ icon('spark', 14) }} Analyze image</button>
-        <button class="btn" type="button" id="vision-stop" hidden>Stop</button>
-        <button class="btn" type="button" id="vision-clear">Clear</button>
-        <span class="vision-status" id="vision-status" role="status" aria-live="polite">Ready.</span>
+      <div class="vision-quick">
+        <span class="label label--muted">QUICK ACTIONS</span>
+        <div class="vision-quick__grid" id="vision-quick">
+          <button class="vision-chip" type="button" data-prompt="Describe this image in detail: the main subject, the setting, and anything notable.">
+            <b>Describe</b><span>What's in the picture</span></button>
+          <button class="vision-chip" type="button" data-prompt="Transcribe all visible text in this image exactly as written, keeping line breaks and order. If there is no text, say so.">
+            <b>Read text</b><span>Copy out every word</span></button>
+          <button class="vision-chip" type="button" data-prompt="Explain what this image shows and what it means. If it is a chart, diagram, form, or screenshot, walk through it step by step.">
+            <b>Explain</b><span>Charts, diagrams, screens</span></button>
+          <button class="vision-chip" type="button" data-prompt="Summarize the key information in this image in 3 to 5 short bullet points.">
+            <b>Summarize</b><span>Key points as bullets</span></button>
+          <button class="vision-chip" type="button" data-prompt="Write concise alt text for this image in one or two sentences, suitable for a screen reader.">
+            <b>Alt text</b><span>For accessibility</span></button>
+          <button class="vision-chip" type="button" data-prompt="Look for errors, problems, or anything unusual in this image, such as bugs in a screenshot, mistakes in a document, or issues in a photo. List what you find.">
+            <b>Spot problems</b><span>Errors and oddities</span></button>
+        </div>
       </div>
-      <div class="vision-progress" id="vision-progress" hidden>
-        <div class="vision-progress__bar is-indeterminate" id="vision-progress-bar"><span></span></div>
-        <span class="vision-progress__label" id="vision-progress-label">Preparing request…</span>
+    </div>
+  </section>
+
+  <section class="panel vision-panel vision-chat">
+    <div class="vision-panel__head">
+      <div>
+        <span class="label label--muted">CONVERSATION</span>
+        <h2 class="vision-panel__title">Ask about the image</h2>
+      </div>
+      <div class="audio-tools">
+        <button class="btn btn--small" type="button" id="vision-save" disabled title="Save this conversation in Documents">{{ icon('file-plus', 12) }} Save</button>
+        <button class="btn btn--small" type="button" id="vision-new" disabled title="Start a new conversation about the same image">{{ icon('plus', 12) }} New chat</button>
+      </div>
+    </div>
+
+    <div class="vision-thread" id="vision-thread" aria-live="polite">
+      <div class="vision-answer__empty vision-thread__empty" id="vision-empty">
+        <p>Pick an image, then choose a quick action or type a question below. You can keep asking follow-up questions about the same image.</p>
+        <p class="vision-thread__tip">On low-end PCs, close other heavy model tasks while Vision is answering.</p>
+      </div>
+    </div>
+
+    <form class="vision-composer" id="vision-form" autocomplete="off">
+      <textarea id="vision-prompt" name="prompt" rows="2" maxlength="4000" placeholder="Ask about the image… (Enter to send, Shift+Enter for a new line)"></textarea>
+      <div class="vision-composer__row">
+        <span class="vision-status" id="vision-status" role="status" aria-live="polite">Ready.</span>
+        <button class="btn" type="button" id="vision-stop" hidden>Stop</button>
+        <button class="btn btn--primary" type="submit" id="vision-run">{{ icon('send', 14) }} Ask</button>
       </div>
     </form>
   </section>
+</div>
 
-  <section class="panel vision-panel">
-    <div class="vision-panel__head">
-      <div>
-        <span class="label label--muted">ANSWER</span>
-        <h2 class="vision-panel__title">Model response</h2>
-      </div>
-      <button class="btn btn--small" type="button" id="vision-copy" disabled>Copy</button>
-    </div>
-    <div class="vision-answer" id="vision-answer" aria-live="polite">
-      <div class="vision-answer__empty" id="vision-answer-empty">
-        <p>The answer will appear here. For low-end PCs, keep other heavy model tasks closed while using Vision.</p>
-      </div>
-      <div class="vision-answer__body" id="vision-answer-body"></div>
-    </div>
-  </section>
+<div class="vision-lightbox" id="vision-lightbox" hidden role="dialog" aria-modal="true" aria-label="Image preview">
+  <button class="btn btn--icon vision-lightbox__close" type="button" id="vision-lightbox-close" aria-label="Close preview">{{ icon('close', 16) }}</button>
+  <img id="vision-lightbox-img" alt="Selected image, full size">
 </div>
 {% endblock %}
 
 {% block scripts %}
 <script src="{{ url_for('static', filename='js/markdown.js', v=2) }}" defer></script>
-<script src="{{ url_for('static', filename='js/vision.js', v=1) }}" defer></script>
+<script src="{{ url_for('static', filename='js/vision.js', v=2) }}" defer></script>
 {% endblock %}

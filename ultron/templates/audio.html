@@ -6,37 +6,65 @@
   <div>
     <span class="label label--muted">WORKSPACE / AUDIO</span>
     <h1 class="page-head__title">Audio<span class="accent">.</span></h1>
-    <p class="page-head__desc">Transcribe a recording on this machine with faster-whisper. Speech stays in its original language. The model loads only while you transcribe.</p>
+    <p class="page-head__desc">Play a recording and transcribe it on this machine with faster-whisper. Click any line of the transcript to hear that moment. Speech stays in its original language, and the model loads only while you transcribe.</p>
   </div>
   <div class="page-head__actions">
     <span class="count-badge">CPU · INT8</span>
   </div>
 </div>
 
-<div class="vision-layout" id="audio-app">
+<div class="audio-layout" id="audio-app">
   <section class="panel vision-panel">
     <div class="vision-panel__head">
       <div>
         <span class="label label--muted">RECORDING</span>
-        <h2 class="vision-panel__title">Upload and transcribe</h2>
+        <h2 class="vision-panel__title">Listen and transcribe</h2>
       </div>
       <span class="vision-model-note">Local model · runs on demand</span>
     </div>
 
     <form id="audio-form" class="vision-form" autocomplete="off">
+      <input type="file" id="audio-file" name="audio" accept="{{ accept }}" class="vision-drop__input">
       <label class="vision-drop audio-drop" id="audio-drop" for="audio-file">
-        <input type="file" id="audio-file" name="audio" accept="{{ accept }}" class="vision-drop__input">
-        <div class="vision-drop__empty" id="audio-drop-empty">
+        <div class="vision-drop__empty">
           <span class="vision-drop__icon">{{ icon('mic', 22) }}</span>
           <strong>Choose an audio file</strong>
           <span>MP3, WAV, M4A, OGG, OPUS, FLAC, WebM, and other common formats up to {{ max_mb }} MB. Click to select, or drop a file here.</span>
         </div>
-        <div class="audio-file" id="audio-file-info" hidden>
-          <span class="vision-drop__icon">{{ icon('mic', 18) }}</span>
-          <strong id="audio-file-name"></strong>
-          <span id="audio-file-size"></span>
-        </div>
       </label>
+
+      <div class="audio-player" id="audio-player" hidden>
+        <div class="audio-player__head">
+          <span class="audio-player__icon">{{ icon('mic', 16) }}</span>
+          <div class="audio-player__file">
+            <strong id="audio-file-name"></strong>
+            <span id="audio-file-meta"></span>
+          </div>
+          <label class="btn btn--small" for="audio-file" id="audio-replace">Replace</label>
+        </div>
+
+        <div class="audio-wave" id="audio-wave" role="slider" tabindex="0" aria-label="Seek in recording" aria-valuemin="0" aria-valuemax="0" aria-valuenow="0" aria-valuetext="0:00">
+          <canvas id="audio-canvas"></canvas>
+          <span class="audio-wave__hover" id="audio-wave-hover" hidden></span>
+          <span class="audio-wave__note" id="audio-wave-note">Reading waveform…</span>
+        </div>
+
+        <div class="audio-controls">
+          <button class="btn btn--icon" type="button" id="audio-back" title="Back 5 seconds (←)" aria-label="Back 5 seconds">{{ icon('back-5', 17) }}</button>
+          <button class="audio-play" type="button" id="audio-play" title="Play (Space)" aria-label="Play">
+            <span class="audio-play__play">{{ icon('play', 18) }}</span>
+            <span class="audio-play__pause" hidden>{{ icon('pause', 18) }}</span>
+          </button>
+          <button class="btn btn--icon" type="button" id="audio-fwd" title="Forward 5 seconds (→)" aria-label="Forward 5 seconds">{{ icon('fwd-5', 17) }}</button>
+          <span class="audio-time"><b id="audio-current">0:00</b> / <span id="audio-duration">0:00</span></span>
+          <span class="audio-controls__spacer"></span>
+          <button class="btn btn--small audio-speed" type="button" id="audio-speed" title="Playback speed">1×</button>
+          <button class="btn btn--icon" type="button" id="audio-mute" title="Mute (M)" aria-label="Mute" aria-pressed="false">{{ icon('volume', 16) }}</button>
+          <input class="audio-volume" type="range" id="audio-volume" min="0" max="1" step="0.05" value="1" aria-label="Volume">
+        </div>
+        <p class="audio-keys">Space play/pause · ← → skip 5 s · click the waveform or a transcript line to jump</p>
+        <audio id="audio-element" preload="metadata"></audio>
+      </div>
 
       <div class="field">
         <label for="audio-model">Transcription model</label>
@@ -68,25 +96,47 @@
     </form>
   </section>
 
-  <section class="panel vision-panel">
+  <section class="panel vision-panel audio-transcript-panel">
     <div class="vision-panel__head">
       <div>
         <span class="label label--muted">TRANSCRIPT</span>
         <h2 class="vision-panel__title">Recognized text</h2>
       </div>
-      <button class="btn btn--small" type="button" id="audio-copy" disabled>Copy</button>
-    </div>
-    <div class="vision-answer" aria-live="polite">
-      <div class="vision-answer__empty" id="audio-text-empty">
-        <p>The transcript will appear here as it is recognized. Long recordings can take a while on older CPUs.</p>
+      <div class="audio-tools">
+        <button class="btn btn--small" type="button" id="audio-copy" disabled>{{ icon('copy', 12) }} Copy</button>
+        <button class="btn btn--small" type="button" id="audio-save" disabled title="Save the transcript in Documents">{{ icon('file-plus', 12) }} Save</button>
       </div>
-      <div class="audio-meta" id="audio-meta" hidden></div>
-      <div class="vision-answer__body audio-transcript" id="audio-text"></div>
+    </div>
+
+    <div class="audio-toolbar" id="audio-toolbar" hidden>
+      <div class="audio-search">
+        {{ icon('search', 13) }}
+        <input type="search" id="audio-search" placeholder="Search transcript" aria-label="Search transcript">
+        <span class="audio-search__count" id="audio-search-count"></span>
+      </div>
+      <div class="audio-toggles">
+        <button class="btn btn--small audio-toggle" type="button" id="audio-follow" aria-pressed="true" title="Scroll the transcript with playback">Follow</button>
+        <button class="btn btn--small audio-toggle" type="button" id="audio-stamps" aria-pressed="true" title="Include timestamps when copying">Timestamps</button>
+      </div>
+      <div class="audio-export">
+        <span>{{ icon('download', 12) }} Download</span>
+        <button class="btn btn--small" type="button" data-export="txt">TXT</button>
+        <button class="btn btn--small" type="button" data-export="srt" title="Subtitles (SubRip)">SRT</button>
+        <button class="btn btn--small" type="button" data-export="vtt" title="Subtitles (WebVTT)">VTT</button>
+      </div>
+    </div>
+
+    <div class="audio-meta" id="audio-meta" hidden></div>
+    <div class="vision-answer audio-scroll" id="audio-scroll" aria-live="polite">
+      <div class="vision-answer__empty" id="audio-text-empty">
+        <p>The transcript appears here line by line, each with its timestamp. Click a line to play from that moment. Long recordings can take a while on older CPUs.</p>
+      </div>
+      <ol class="audio-segments" id="audio-segments"></ol>
     </div>
   </section>
 </div>
 {% endblock %}
 
 {% block scripts %}
-<script src="{{ url_for('static', filename='js/audio.js', v=1) }}" defer></script>
+<script src="{{ url_for('static', filename='js/audio.js', v=2) }}" defer></script>
 {% endblock %}

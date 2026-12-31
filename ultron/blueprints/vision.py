@@ -12,6 +12,8 @@ bp = Blueprint("vision", __name__)
 
 MAX_IMAGE_BYTES = 12 * 1024 * 1024
 MAX_PROMPT_LENGTH = 4000
+MAX_HISTORY_TURNS = 20
+MAX_HISTORY_CHARS = 24000
 ALLOWED_MIME = {"image/png", "image/jpeg", "image/webp"}
 EXT_TO_MIME = {".png": "image/png", ".jpg": "image/jpeg", ".jpeg": "image/jpeg", ".webp": "image/webp"}
 
@@ -27,6 +29,39 @@ def index():
     )
 
 
+def _parse_history(raw):
+    """Validate earlier turns sent by the Vision tab for a follow-up question."""
+    if not raw:
+        return []
+    try:
+        turns = json.loads(raw)
+    except ValueError as error:
+        raise ValueError("Conversation history is not valid.") from error
+    if not isinstance(turns, list):
+        raise ValueError("Conversation history is not valid.")
+    history = []
+    for turn in turns[-MAX_HISTORY_TURNS:]:
+        if not isinstance(turn, dict):
+            continue
+        role = turn.get("role")
+        content = turn.get("content")
+        if role not in ("user", "assistant") or not isinstance(content, str) or not content.strip():
+            continue
+        history.append({"role": role, "content": content.strip()})
+    # Keep the most recent turns that fit, so a long thread cannot crowd out the image.
+    total = 0
+    kept = []
+    for turn in reversed(history):
+        total += len(turn["content"])
+        if total > MAX_HISTORY_CHARS:
+            break
+        kept.append(turn)
+    kept.reverse()
+    while kept and kept[0]["role"] != "user":
+        kept.pop(0)
+    return kept
+
+
 @bp.post("/api/vision/ask")
 def ask():
     uploaded = request.files.get("image")
@@ -37,6 +72,10 @@ def ask():
         prompt = "Describe this image clearly and accurately. If there is text, transcribe it."
     if len(prompt) > MAX_PROMPT_LENGTH:
         return jsonify(error=f"Prompt must be {MAX_PROMPT_LENGTH} characters or fewer."), 400
+    try:
+        history = _parse_history(request.form.get("history"))
+    except ValueError as error:
+        return jsonify(error=str(error)), 400
 
     filename = uploaded.filename.lower()
     mime = uploaded.mimetype or ""
@@ -72,6 +111,7 @@ def ask():
                 mime_type=mime,
                 num_ctx=num_ctx,
                 temperature=temperature,
+                history=history,
             ):
                 chunks.append(token)
                 yield "event: token\ndata: " + json.dumps({"token": token}, ensure_ascii=False) + "\n\n"

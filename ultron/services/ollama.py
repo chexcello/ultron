@@ -161,17 +161,29 @@ def ocr_image(base_url, model, image_bytes, mime_type="image/png", timeout=300, 
         raise OllamaError(f"OCR request failed: {error}") from error
 
 
-def describe_image(base_url, model, image_bytes, prompt, mime_type="image/png", timeout=300, num_ctx=None, temperature=0.2):
-    """Ask a vision model about an image and yield answer chunks."""
+def describe_image(base_url, model, image_bytes, prompt, mime_type="image/png", timeout=300, num_ctx=None, temperature=0.2, history=None):
+    """Ask a vision model about an image and yield answer chunks.
+
+    ``history`` holds earlier turns about the same image as
+    ``{"role": "user"|"assistant", "content": str}`` dicts. The image is
+    attached to the first user turn so follow-up questions keep it in view.
+    """
     if len(image_bytes) > 12 * 1024 * 1024:
         raise OllamaError("Image is too large (maximum 12 MB).")
+    messages = [
+        {"role": turn["role"], "content": turn["content"]}
+        for turn in (history or [])
+        if turn.get("role") in ("user", "assistant") and (turn.get("content") or "").strip()
+    ]
+    messages.append({
+        "role": "user",
+        "content": (prompt or "Describe this image clearly and accurately.").strip(),
+    })
+    first_user = next(message for message in messages if message["role"] == "user")
+    first_user["images"] = [base64.b64encode(image_bytes).decode("ascii")]
     payload = {
         "model": model,
-        "messages": [{
-            "role": "user",
-            "content": (prompt or "Describe this image clearly and accurately.").strip(),
-            "images": [base64.b64encode(image_bytes).decode("ascii")],
-        }],
+        "messages": messages,
         "stream": True,
         "keep_alive": 0,
         "options": {"temperature": temperature, "num_ctx": normalize_num_ctx(num_ctx or DEFAULT_NUM_CTX)},

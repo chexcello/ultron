@@ -6,8 +6,8 @@ Ultron is a local AI workspace for chat, research, writing, planning, and notes.
 
 - **Chat:** Talk to a local model, search your workspace, and ask it to work with saved Ultron data. Optional web search is available for questions that need current information.
 - **Deep Research:** Search the web, read sources, and save a cited Markdown report in the research library.
-- **Vision:** Upload an image and ask the local vision model to describe it, explain it, or read visible text. The vision model loads only when you use the Vision tab.
-- **Audio:** Upload a recording and transcribe it on your machine with [faster-whisper](https://github.com/SYSTRAN/faster-whisper). Speech is kept in its original language, and the Whisper model loads only while transcribing.
+- **Vision:** Upload, drop, or paste an image, zoom in or view it full screen, and ask the local vision model about it. Quick actions describe the image, read its text, explain a chart or screenshot, summarize it, write alt text, or spot problems, and you can ask follow-up questions in the same conversation. Large images are resized automatically, and conversations can be saved to Documents. The vision model loads only while it answers.
+- **Audio:** Play a recording with a waveform, skip and speed controls, and transcribe it on your machine with [faster-whisper](https://github.com/SYSTRAN/faster-whisper). Each transcript line has a timestamp: click it to hear that moment, and the current line is highlighted while the recording plays. Search the transcript, download it as TXT, SRT, or VTT subtitles, or save it to Documents. Speech is kept in its original language, and the Whisper model loads only while transcribing.
 - **Documents:** Write and edit documents, import common text formats and Word files, and export your work. Import images and scanned PDFs to extract their text with OCR.
 - **Notes, Calendar, Tasks, and Projects:** Keep everyday information together and ask chat to find or manage it when requested.
 - **Skills:** Save reusable instructions, run them in Chat with slash commands such as `/eli5`, or ask Chat to manage them.
