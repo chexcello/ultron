@@ -37,16 +37,10 @@ if ! .venv/bin/python -c "import faster_whisper, av; assert int(av.__version__.s
     || echo "[ultron] Could not install faster-whisper; the Audio tab will be unavailable."
 fi
 
-# NVIDIA GPU: faster-whisper needs the CUDA 12 cuBLAS and cuDNN 9 libraries to
-# transcribe on the GPU. They are installed into the virtual environment once
-# (about 1.5 GB). Set ULTRON_SKIP_CUDA=1 to stay on the CPU.
-if [ "${ULTRON_SKIP_CUDA:-0}" != "1" ] && command -v nvidia-smi >/dev/null 2>&1 && nvidia-smi -L >/dev/null 2>&1 \
+# Export any existing pip-installed NVIDIA CUDA libraries for faster-whisper
+# without auto-downloading ~1.5 GB of CUDA packages.
+if command -v nvidia-smi >/dev/null 2>&1 && nvidia-smi -L >/dev/null 2>&1 \
    && .venv/bin/python -c "import faster_whisper" >/dev/null 2>&1; then
-  if ! .venv/bin/python -c "import nvidia.cublas, nvidia.cudnn" >/dev/null 2>&1; then
-    echo "[ultron] NVIDIA GPU found: installing CUDA libraries for GPU audio transcription..."
-    .venv/bin/pip install --quiet "nvidia-cublas-cu12" "nvidia-cudnn-cu12>=9,<10" \
-      || echo "[ultron] Could not install the CUDA libraries; audio transcription will use the CPU."
-  fi
   CUDA_LIBS="$(.venv/bin/python - <<'PY' 2>/dev/null || true
 import glob, os, sys
 dirs = []

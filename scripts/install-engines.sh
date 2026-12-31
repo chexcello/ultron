@@ -7,17 +7,16 @@
 # checked against its SHA-256. The script picks the build for this computer's
 # graphics card so images are made on the GPU:
 #
-#   NVIDIA GPU (nvidia-smi works)   -> CUDA 12 build (~1.1 GB download)
+#   any GPU with a Vulkan driver    -> Vulkan build (~40 MB; NVIDIA, AMD, Intel)
 #   AMD GPU with ROCm installed     -> ROCm build
-#   any GPU with a Vulkan driver    -> Vulkan build (~40 MB)
 #   Apple Silicon                   -> Metal (the macOS build)
 #   no usable GPU                   -> CPU build
 #
 # Each GPU build is tried in that order and kept only if it runs and sees a
 # GPU (sd-cli --list-devices); otherwise the next one is tried, ending with
-# the CPU build. Set ULTRON_SD_BACKEND=cpu|cuda|vulkan|rocm to choose one.
+# the CPU build. Set ULTRON_SD_BACKEND=cpu|vulkan|rocm to choose one.
 # Elsewhere, or when no prebuilt program runs (for example an older Linux),
-# it is built from source with CUDA, Vulkan or Metal when their SDKs are
+# it is built from source with Vulkan or Metal when their SDKs are
 # present, which can take a long time. Set ULTRON_SD_FROM_SOURCE=1 to always
 # build.
 #
@@ -42,8 +41,6 @@ SD_LINUX_X64_ZIP="sd-master-400a530-bin-Linux-Ubuntu-24.04-x86_64.zip"
 SD_LINUX_X64_SHA256="d4ea6a1a1e3d98ae55efb136ea62c1e86406547896766fc14dd75cc75e9393dd"
 SD_MACOS_ARM64_ZIP="sd-master-400a530-bin-Darwin-macOS-26.7.3-arm64.zip"
 SD_MACOS_ARM64_SHA256="102e391f5a3cebfba1c31aa78d00bf3f26a6f5fcb013e5100797234af396a904"
-SD_LINUX_X64_CUDA_ZIP="sd-master-400a530-bin-Linux-Ubuntu-24.04-x86_64-cuda12.zip"
-SD_LINUX_X64_CUDA_SHA256="371de58a09cde25469771796e8d7fdd49d81d902bd8c722ec7bf110aa2abb4ef"
 SD_LINUX_X64_VULKAN_ZIP="sd-master-400a530-bin-Linux-Ubuntu-24.04-x86_64-vulkan.zip"
 SD_LINUX_X64_VULKAN_SHA256="62a5d3f3913ec80cda499c2d2bd52e6d2e49eff6aa021dfbb2a5aa2bb8193d61"
 SD_LINUX_X64_ROCM_ZIP="sd-master-400a530-bin-Linux-Ubuntu-24.04-x86_64-rocm-10.1.0.zip"
@@ -109,16 +106,13 @@ BIN_DIR="$ENGINES_DIR/stable-diffusion.cpp"
 # GPU builds worth trying on this machine, best first, then "cpu".
 backend_candidates() {
   case "$SD_BACKEND" in
-    cpu|cuda|vulkan|rocm) echo "$SD_BACKEND"; [ "$SD_BACKEND" = "cpu" ] || echo cpu; return ;;
+    cpu|vulkan|rocm) echo "$SD_BACKEND"; [ "$SD_BACKEND" = "cpu" ] || echo cpu; return ;;
   esac
-  if command -v nvidia-smi >/dev/null 2>&1 && nvidia-smi -L >/dev/null 2>&1; then
-    echo cuda
+  if has_vulkan_loader; then
+    echo vulkan
   fi
   if [ -d /opt/rocm ] || command -v rocminfo >/dev/null 2>&1; then
     echo rocm
-  fi
-  if has_vulkan_loader; then
-    echo vulkan
   fi
   echo cpu
 }
@@ -173,8 +167,8 @@ try_prebuilt() {
     log "Checksum mismatch for $zip."
     rm -rf "$tmp"; return 1
   fi
-  # Extract keeping the archive's symlinks (the CUDA build uses them for its
-  # libraries) and flatten folders such as build/bin into one directory.
+  # Extract keeping the archive's symlinks and flatten folders such as build/bin
+  # into one directory.
   if ! "$PYTHON_BIN" - "$tmp/sd.zip" "$tmp/x" <<'PY'
 import os, stat, sys, zipfile
 src, dest = sys.argv[1], sys.argv[2]
@@ -243,7 +237,6 @@ install_sd_prebuilt() {
   local backend
   for backend in $(backend_candidates); do
     case "$backend" in
-      cuda) try_prebuilt cuda "$SD_LINUX_X64_CUDA_ZIP" "$SD_LINUX_X64_CUDA_SHA256" "CUDA (NVIDIA GPU)" && return 0 ;;
       rocm) try_prebuilt rocm "$SD_LINUX_X64_ROCM_ZIP" "$SD_LINUX_X64_ROCM_SHA256" "ROCm (AMD GPU)" && return 0 ;;
       vulkan) try_prebuilt vulkan "$SD_LINUX_X64_VULKAN_ZIP" "$SD_LINUX_X64_VULKAN_SHA256" "Vulkan (GPU)" && return 0 ;;
       cpu) try_prebuilt cpu "$SD_LINUX_X64_ZIP" "$SD_LINUX_X64_SHA256" "CPU" && return 0 ;;
@@ -257,9 +250,6 @@ install_sd_prebuilt() {
 source_backend() {
   if [ "$(uname -s)" = "Darwin" ]; then echo metal; return; fi
   case "$SD_BACKEND" in cpu) echo cpu; return ;; esac
-  if { [ "$SD_BACKEND" = "auto" ] || [ "$SD_BACKEND" = "cuda" ]; } && command -v nvcc >/dev/null 2>&1; then
-    echo cuda; return
-  fi
   if { [ "$SD_BACKEND" = "auto" ] || [ "$SD_BACKEND" = "vulkan" ]; } && command -v glslc >/dev/null 2>&1 && has_vulkan_loader; then
     echo vulkan; return
   fi
@@ -269,7 +259,6 @@ source_backend() {
 configure_sd() {
   local dir="$1" backend="$2" flags=()
   case "$backend" in
-    cuda) flags+=(-DSD_CUDA=ON) ;;
     vulkan) flags+=(-DSD_VULKAN=ON) ;;
     metal) flags+=(-DSD_METAL=ON) ;;
   esac
