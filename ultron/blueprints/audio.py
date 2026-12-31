@@ -1,4 +1,4 @@
-"""Audio tab: transcribe recordings locally with whisper.cpp."""
+"""Audio tab: transcribe recordings locally with faster-whisper."""
 
 import json
 import os
@@ -60,13 +60,6 @@ def cancel(model_id):
         return jsonify(error="Unknown audio model."), 400
     if not audio.downloads.cancel(model_id):
         return jsonify(error="That model is not downloading."), 400
-    return jsonify(ok=True)
-
-
-@bp.post("/api/audio/transcribe/cancel")
-def cancel_transcription():
-    if not audio.runtime.cancel():
-        return jsonify(error="No transcription is running."), 400
     return jsonify(ok=True)
 
 

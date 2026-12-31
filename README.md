@@ -7,8 +7,7 @@ ULTRON is a local AI workspace for chat, research, writing, planning, and notes.
 - **Chat:** Talk to a local model, search your workspace, and ask it to work with saved ULTRON data. Optional web search is available for questions that need current information.
 - **Deep Research:** Search the web, read sources, and save a cited Markdown report in the research library.
 - **Vision:** Upload, drop, or paste an image, zoom in or view it full screen, and ask the local vision model about it. Quick actions describe the image, read its text, explain a chart or screenshot, summarize it, write alt text, or spot problems, and you can ask follow-up questions in the same conversation. Large images are resized automatically, and conversations can be saved to Documents. The vision model loads only while it answers.
-- **Audio:** Play a recording with a waveform, skip and speed controls, and transcribe it on your machine with [whisper.cpp](https://github.com/ggml-org/whisper.cpp). Each transcript line has a timestamp: click it to hear that moment, and the current line is highlighted while the recording plays. Search the transcript, download it as TXT, SRT, or VTT subtitles, or save it to Documents. Speech is kept in its original language, and the Whisper model is in memory only while it transcribes.
-- **Image:** Describe a picture and generate it on your machine with [stable-diffusion.cpp](https://github.com/leejet/stable-diffusion.cpp). The tab shows real step-by-step progress, and you can stop a generation, reuse an image's prompt and seed, and download or delete images from the local gallery. Image models download only when you install them.
+- **Audio:** Play a recording with a waveform, skip and speed controls, and transcribe it on your machine with [faster-whisper](https://github.com/SYSTRAN/faster-whisper). Each transcript line has a timestamp: click it to hear that moment, and the current line is highlighted while the recording plays. Search the transcript, download it as TXT, SRT, or VTT subtitles, or save it to Documents. Speech is kept in its original language, and the Whisper model loads only while transcribing.
 - **Documents:** Write and edit documents, import common text formats and Word files, and export your work. Import images and scanned PDFs to extract their text with OCR.
 - **Notes, Calendar, Tasks, and Projects:** Keep everyday information together and ask chat to find or manage it when requested.
 - **Memory and Evolution:** Review saved facts and preferences, and manage reusable approaches recorded from successful work.
@@ -24,7 +23,7 @@ ULTRON is a local AI workspace for chat, research, writing, planning, and notes.
    ```
 
 3. Open a new terminal and run `ultron`, then open <http://127.0.0.1:5000>.
-4. Optional: install the OCR and Vision models from **Settings → AI engine**, a Whisper model from **Settings → Audio transcription** for the Audio tab, and an image model from **Settings → Image generation** for the Image tab.
+4. Optional: install the OCR and Vision models from **Settings → AI engine**, and a Whisper model from **Settings → Audio transcription** for the Audio tab.
 
 The sections below cover each step in more detail.
 
@@ -33,7 +32,6 @@ The sections below cover each step in more detail.
 - Python 3.10 or newer
 - Ollama installed and running locally
 - An Ollama model for chat
-- Optional, for the Audio and Image tabs: `git`, `cmake`, and a C++ compiler to build the local engines (see [Local audio and image engines](#local-audio-and-image-engines)), and optionally FFmpeg
 
 ULTRON is designed to run locally. Model performance depends on your hardware and the model you choose.
 
@@ -53,9 +51,9 @@ Run the installer:
 curl -fsSL https://raw.githubusercontent.com/chexcello/ultron/main/install.sh | bash
 ```
 
-It clones ULTRON into `~/ultron`, installs the local audio and image engines (skip them with `ULTRON_SKIP_ENGINES=1`), and adds `ultron` and `ultron-agent` commands to your Bash, Zsh, or Fish shell configuration. Open a new terminal, or source the configuration file named by the installer.
+It clones ULTRON into `~/ultron` and adds `ultron` and `ultron-agent` commands to your Bash, Zsh, or Fish shell configuration. Open a new terminal, or source the configuration file named by the installer.
 
-To install from a clone instead, run `./run.sh` from the repository directory, and `./scripts/install-engines.sh` for the Audio and Image tabs.
+To install from a clone instead, run `./run.sh` from the repository directory.
 
 ## Install models
 
@@ -79,68 +77,31 @@ ollama pull openbmb/minicpm-v4.6
 
 You can also install them from **Settings → AI engine** after Ollama is running. To use a different OCR or vision model, install it in Ollama and pick it under **OCR model** or **Vision model** in **Settings → AI engine**. ULTRON lists models Ollama has installed; choose your chat model there. Existing conversations continue using their own selected model. The Vision tab uses its own vision model and does not load it for chat or other tabs.
 
-### Local audio and image engines
-
-The Audio and Image tabs do not use Ollama. They run two local programs as needed:
-
-- **[whisper.cpp](https://github.com/ggml-org/whisper.cpp)** (`whisper-cli`) for speech-to-text.
-- **[stable-diffusion.cpp](https://github.com/leejet/stable-diffusion.cpp)** (`sd-cli`) for text-to-image.
-
-The Linux and macOS installer sets them up. To install them yourself, or again later, run this from the ULTRON folder:
-
-```bash
-./scripts/install-engines.sh          # both
-./scripts/install-engines.sh whisper  # Audio tab only
-./scripts/install-engines.sh sd       # Image tab only
-```
-
-whisper.cpp is built from source, which takes a few minutes and needs `git`, `cmake`, and a C++ compiler (on Debian/Ubuntu, `sudo apt install build-essential cmake`; on macOS, `xcode-select --install`). It is built CPU-only and tuned for your processor. On Linux x86_64 and Apple Silicon Macs, stable-diffusion.cpp uses the project's official prebuilt CPU release. The script checks the release's SHA-256, and the program picks the best code path for your CPU when it runs, from SSE4.2 processors up. On other systems, or where the prebuilt program does not run (for example an older Linux), it is built from source. That build is large and can take 20 minutes or more on older machines.
-
-Each program goes in its own folder under `instance/engines/`. ULTRON also finds `whisper-cli` and `sd-cli` on your `PATH`, or at the paths given in `ULTRON_WHISPER_CLI` and `ULTRON_SD_CLI`. The tabs show a clear message when an engine is missing, and the rest of ULTRON works without them. FFmpeg is optional. With FFmpeg installed, the Audio tab reads almost any audio or video format. Without it, the Audio tab reads only WAV, MP3, FLAC, and OGG Vorbis files.
-
 ### Audio transcription models
 
-Whisper models are whisper.cpp GGML files. They are downloaded only when you ask for one:
+The Audio tab uses **faster-whisper**, not Ollama. Its Python package is listed in `requirements.txt`, and `run.sh` installs it automatically. Whisper models are downloaded separately and only when you ask for them:
 
 1. Open **Settings → Audio transcription**.
-2. Click **Install** next to a model. The row shows the real download progress, and you can cancel it.
+2. Click **Install** next to a model. The row shows real download progress, and you can cancel it.
 3. Choose the **Default audio model** and click **Save settings**.
 
 | Model | Download | Notes |
 | --- | --- | --- |
-| Tiny (Q5_1) | ~31 MB | Smallest and fastest. For very old or 4 GB RAM PCs. |
-| Tiny | ~74 MB | Fast, least accurate. |
-| Base (Q5_1) | ~57 MB | Default. Recommended for low-end PCs and 8 GB RAM, CPU only. |
-| Base | ~141 MB | Unquantized Base. |
-| Small (Q5_1) | ~181 MB | More accurate, noticeably slower on older CPUs. |
-| Small | ~465 MB | Unquantized Small. Needs about 1 GB of free RAM. |
-| Medium (Q5_0) | ~514 MB | Slow on CPU; needs about 2 GB of free RAM. |
-| Large v3 Turbo (Q5_0) | ~547 MB | Most accurate here. Slow on CPU; best on strong hardware. |
+| Tiny | ~75 MB | Fastest, least accurate. |
+| Base | ~145 MB | Default. Recommended for 8 GB RAM and CPU-only machines. |
+| Small | ~485 MB | More accurate, noticeably slower on older CPUs. |
+| Medium | ~1.5 GB | Slow on CPU; needs several GB of free RAM. |
+| Large (v3) | ~3.1 GB | Very slow on CPU; best on strong hardware. |
 
-All of these are multilingual models, so speech stays in the language it was spoken in. Q5 models are quantized: they are smaller and use less RAM, with little loss in accuracy. Models download from the official `ggerganov/whisper.cpp` Hugging Face repository into `instance/models/audio/`, separate from Ollama's chat, OCR, and vision models. ULTRON checks each file's size and SHA-256 before it counts as installed. An interrupted download never counts as installed, and the next **Install** (shown as **Resume**) continues where it stopped. Once installed, transcription runs fully offline. Use **Uninstall** in the same list to free the disk space.
+Models download from Hugging Face into `instance/models/audio/`, apart from Ollama’s chat, OCR, and vision models. ULTRON verifies the files before marking a model as installed. An interrupted download is never treated as installed, and the next install resumes it. After installation, transcription runs fully offline. Use **Uninstall** in the same list to free the disk space.
 
-Transcription runs on the CPU. whisper-cli loads the model when you click **Transcribe** and frees all its memory when the transcription finishes, so no audio model stays in RAM. Before it starts, ULTRON asks Ollama to release the OCR and vision models if they are still loaded. Models from the earlier faster-whisper version of ULTRON are not used and can be deleted from `instance/models/audio/`.
-
-### Image generation models
-
-Image models are stable-diffusion.cpp GGUF files, installed the same way from **Settings → Image generation**:
-
-| Model | Download | Notes |
-| --- | --- | --- |
-| SDXS 512 (Q8_0) | ~651 MB | Default. One step at 512×512; the fastest choice for low-end PCs. |
-| SD-Turbo (Q8_0) | ~1.9 GB | Better detail in about 4 steps. Needs about 3 GB of free RAM. |
-| Stable Diffusion 1.5 (Q4_0) | ~1.5 GB | Classic SD 1.5 with negative prompts. Slow on CPU (20 steps). |
-
-Models download into `instance/models/image/` and are checked against their SHA-256 before use. Each model starts with the settings it was made for. SDXS and SD-Turbo are distilled to run with guidance 1, so they ignore negative prompts. sd-cli loads the model only while it generates an image and frees the memory when the image is done.
+Transcription runs on the CPU with INT8 by default. Only one Whisper model is loaded at a time. It loads when you click **Transcribe**, stays loaded for 5 minutes so back-to-back recordings start quickly, and then unloads. Before loading, ULTRON asks Ollama to release the OCR and vision models if they are still in memory.
 
 Optional environment variables:
 
-- `ULTRON_AUDIO_MODELS_DIR` and `ULTRON_IMAGE_MODELS_DIR`: where models are stored (default `instance/models/audio` and `instance/models/image`).
-- `ULTRON_IMAGES_DIR`: where generated images are saved (default `instance/images`).
-- `ULTRON_ENGINES_DIR`: where the engines are installed (default `instance/engines`).
-- `ULTRON_WHISPER_CLI`, `ULTRON_SD_CLI`, and `ULTRON_FFMPEG`: full paths to the programs, to use builds you made yourself.
-- `ULTRON_ENGINE_THREADS`: CPU threads for both engines (default: up to 4).
-- `ULTRON_AUDIO_GPU=1`: let a GPU-enabled whisper.cpp build use the GPU. ULTRON runs it on the CPU by default.
+- `ULTRON_AUDIO_KEEP_ALIVE`: seconds to keep the Whisper model loaded after a transcription (default `300`; `0` unloads immediately).
+- `ULTRON_AUDIO_MODELS_DIR`: where audio models are stored (default `instance/models/audio`).
+- `ULTRON_AUDIO_DEVICE` and `ULTRON_AUDIO_COMPUTE_TYPE`: override the default `cpu` and `int8`, for example `cuda` and `float16` on a machine with an NVIDIA GPU.
 
 ## Start the web app
 
@@ -160,11 +121,7 @@ You can also attach supported files in chat with the paperclip button. The extra
 
 ### Transcribe audio
 
-Open **Audio**, choose a recording (MP3, WAV, M4A, AAC, OGG, OPUS, FLAC, WebM, MP4, and other common formats, up to 512 MB), pick an installed model, and click **Transcribe**. The transcript appears as it is recognized, with progress through the recording. Use **Copy** to copy it, **Stop** to stop early, and **Clear** to start over. Without FFmpeg, only WAV, MP3, FLAC, and OGG Vorbis files can be read. Long recordings work, but take longer on older CPUs; Tiny (Q5_1) and Base (Q5_1) are the quickest.
-
-### Generate images
-
-Open **Image**, describe the picture, and click **Generate** (or press Ctrl+Enter). Progress shows the model loading, each sampling step, and the decoding. **Stop** cancels at once. Under **Advanced settings** you can change the size (256 to 768 pixels), steps, guidance, sampler, and seed (−1 picks a random one), and turn on **Low memory mode**, which decodes the image in tiles to use less RAM. Every image is saved with its prompt and settings in the gallery below the result. Click a thumbnail to view it, use **Reuse settings** to make variations, and **Download** to save the PNG. SDXS 512 is by far the quickest model; SD 1.5 runs 20 steps and can take several minutes per image on an older CPU.
+Open **Audio**, choose a recording (MP3, WAV, M4A, AAC, OGG, OPUS, FLAC, WebM, MP4, and other common formats, up to 512 MB), pick an installed model, and click **Transcribe**. The transcript appears as it is recognized, with progress through the recording. Use **Copy** to copy it, **Stop** to stop early, and **Clear** to start over. Long recordings work, but take a while on older CPUs: with Base on a CPU-only machine, expect roughly real-time or slower.
 
 ## Use ultron-agent
 
@@ -190,7 +147,7 @@ Optional environment variables for the agent:
 
 ## Local data and privacy
 
-ULTRON stores its database at `instance/ultron.db` inside the ULTRON repository. The web app listens on `127.0.0.1:5000`, and chat inference uses the Ollama URL configured in **Settings**. Web search is optional; when enabled, search queries are sent to DuckDuckGo. Audio transcription and image generation run locally. Their only network access is the model download from Hugging Face when you click **Install**, and fetching the engines when you run the engine installer. Prompts, recordings, transcripts, and images stay on your computer.
+ULTRON stores its database at `instance/ultron.db` inside the ULTRON repository. The web app listens on `127.0.0.1:5000`, and chat inference uses the Ollama URL configured in **Settings**. Web search is optional; when enabled, search queries are sent to DuckDuckGo. Audio transcription runs locally; the only network access is the model download from Hugging Face when you click **Install**.
 
 The web assistant works with ULTRON’s built-in workspace data. It does not browse or modify arbitrary computer files, run shell commands, or use Git. Those project tools belong to `ultron-agent`, which you launch from a terminal in the project you want to work on.
 
@@ -199,10 +156,9 @@ The web assistant works with ULTRON’s built-in workspace data. It does not bro
 - **Ollama connection failed:** Start Ollama and check the URL in **Settings → AI engine**. The default local URL is `http://localhost:11434`.
 - **Model not found:** Install the model through Settings or run `ollama pull MODEL_NAME` in a terminal.
 - **OCR failed:** Confirm the OCR model chosen in Settings (default `openbmb/minicpm-ocr1.0`) is installed and Ollama is reachable. OCR can take longer on CPU-only machines.
-- **Audio or Image tab says whisper.cpp or stable-diffusion.cpp is not installed:** Run `./scripts/install-engines.sh` from the ULTRON folder, then restart ULTRON. If the build fails, install `git`, `cmake`, and a C++ compiler first; the error names the build log.
-- **Model download failed:** Check your internet connection and click **Resume**; it continues where it stopped. A file that fails its SHA-256 check is deleted, and the next install starts again.
-- **Audio file could not be read:** The file may be damaged or in an unusual format. Install FFmpeg, or convert it to WAV or MP3 and try again.
-- **Not enough memory for an image:** Turn on **Low memory mode**, pick a smaller size, or use SDXS 512. Close other apps that use a lot of RAM.
+- **Audio tab says faster-whisper is not installed:** Restart with `run.sh`, or run `.venv/bin/pip install -r requirements.txt`.
+- **Audio model download failed:** Check your internet connection and click **Install** again; it resumes where it stopped.
+- **Audio file could not be read:** The file may be damaged or in an unusual format. Convert it to MP3 or WAV and try again.
 - **ultron-agent stops partway through a long task:** Raise the context with `/context 16k` or `/context 32k` if your machine has the memory, or run `/clear` and continue in a fresh session. On a slow machine, set a longer `ULTRON_REQUEST_TIMEOUT`.
 - **Python dependencies changed:** Restart with `run.sh` or `run-agent.sh` so the launcher can update the virtual environment.
 

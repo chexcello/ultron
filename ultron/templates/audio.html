@@ -6,10 +6,10 @@
   <div>
     <span class="label label--muted">WORKSPACE / AUDIO</span>
     <h1 class="page-head__title">Audio<span class="accent">.</span></h1>
-    <p class="page-head__desc">Play a recording and transcribe it on this machine with whisper.cpp. Click any line of the transcript to hear that moment. Speech stays in its original language, and the model is in memory only while you transcribe.</p>
+    <p class="page-head__desc">Play a recording and transcribe it on this machine with faster-whisper. Click any line of the transcript to hear that moment. Speech stays in its original language, and the model loads only while you transcribe.</p>
   </div>
   <div class="page-head__actions">
-    <span class="count-badge">CPU · whisper.cpp</span>
+    <span class="count-badge">CPU · INT8</span>
   </div>
 </div>
 
@@ -77,9 +77,7 @@
         {% if not audio_status.engine_available %}
         <span class="field__hint audio-hint--error">{{ audio_status.engine_error }}</span>
         {% elif not installed %}
-        <span class="field__hint">Install an audio model in <a href="{{ url_for('settings.index') }}#audio-settings">Settings → Audio transcription</a>. Base (Q5_1) is recommended for low-end PCs.</span>
-        {% elif not audio_status.ffmpeg_available %}
-        <span class="field__hint">FFmpeg was not found, so only WAV, MP3, FLAC, and OGG Vorbis files can be transcribed. Manage audio models in <a href="{{ url_for('settings.index') }}#audio-settings">Settings → Audio transcription</a>.</span>
+        <span class="field__hint">Install an audio model in <a href="{{ url_for('settings.index') }}#audio-settings">Settings → Audio transcription</a>. Base is recommended for 8 GB RAM.</span>
         {% else %}
         <span class="field__hint">Manage audio models in <a href="{{ url_for('settings.index') }}#audio-settings">Settings → Audio transcription</a>.</span>
         {% endif %}
@@ -140,5 +138,5 @@
 {% endblock %}
 
 {% block scripts %}
-<script src="{{ url_for('static', filename='js/audio.js', v=3) }}" defer></script>
+<script src="{{ url_for('static', filename='js/audio.js', v=2) }}" defer></script>
 {% endblock %}

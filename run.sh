@@ -30,14 +30,11 @@ if ! .venv/bin/python -c "import docx, fitz" >/dev/null 2>&1; then
   .venv/bin/pip install --quiet -r requirements.txt
 fi
 
-# Audio transcription (whisper.cpp) and image generation (stable-diffusion.cpp)
-# are optional local programs. They are never required to start the app.
-ENGINES_DIR="${ULTRON_ENGINES_DIR:-$SCRIPT_DIR/instance/engines}"
-if [ ! -x "$ENGINES_DIR/whisper.cpp/whisper-cli" ] && ! command -v whisper-cli >/dev/null 2>&1; then
-  echo "[ultron] Audio tab: whisper.cpp is not installed. Install it with: ./scripts/install-engines.sh whisper"
-fi
-if [ ! -x "$ENGINES_DIR/stable-diffusion.cpp/sd-cli" ] && ! command -v sd-cli >/dev/null 2>&1; then
-  echo "[ultron] Image tab: stable-diffusion.cpp is not installed. Install it with: ./scripts/install-engines.sh sd"
+# Audio transcription is optional: a failed install must not stop the app.
+if ! .venv/bin/python -c "import faster_whisper, av; assert int(av.__version__.split('.')[0]) < 19" >/dev/null 2>&1; then
+  echo "[ultron] Installing audio transcription support (faster-whisper)..."
+  .venv/bin/pip install --quiet "faster-whisper>=1.1,<2" "av>=11,<19" \
+    || echo "[ultron] Could not install faster-whisper; the Audio tab will be unavailable."
 fi
 
 source "$SCRIPT_DIR/start-ollama.sh"

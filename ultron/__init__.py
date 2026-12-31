@@ -23,30 +23,11 @@ def create_app(test_config=None):
 
     if test_config:
         app.config.update(test_config)
-    # whisper.cpp and stable-diffusion.cpp models live here, apart from
-    # Ollama's chat/OCR/vision models.
+    # faster-whisper models live here, apart from Ollama's chat/OCR/vision models.
     app.config.setdefault(
         "AUDIO_MODELS_DIR",
         os.environ.get("ULTRON_AUDIO_MODELS_DIR") or os.path.join(app.instance_path, "models", "audio"),
     )
-    app.config.setdefault(
-        "IMAGE_MODELS_DIR",
-        os.environ.get("ULTRON_IMAGE_MODELS_DIR") or os.path.join(app.instance_path, "models", "image"),
-    )
-    # Generated images are kept here until the user deletes them.
-    app.config.setdefault(
-        "GENERATED_IMAGES_DIR",
-        os.environ.get("ULTRON_IMAGES_DIR") or os.path.join(app.instance_path, "images"),
-    )
-    # whisper-cli and sd-cli installed by scripts/install-engines.sh, each in
-    # its own subfolder (instance/engines/whisper.cpp, .../stable-diffusion.cpp).
-    app.config.setdefault(
-        "ENGINES_DIR",
-        os.environ.get("ULTRON_ENGINES_DIR") or os.path.join(app.instance_path, "engines"),
-    )
-    from .services import engines
-
-    engines.configure(app.config["ENGINES_DIR"])
 
     os.makedirs(app.instance_path, exist_ok=True)
 
@@ -59,7 +40,6 @@ def create_app(test_config=None):
     from .blueprints.documents import bp as documents_bp
     from .blueprints.evolution import bp as evolution_bp
     from .blueprints.home import bp as home_bp
-    from .blueprints.imagegen import bp as imagegen_bp
     from .blueprints.memory import bp as memory_bp
     from .blueprints.notes import bp as notes_bp
     from .blueprints.marketing import bp as marketing_bp
@@ -78,7 +58,6 @@ def create_app(test_config=None):
         documents_bp,
         vision_bp,
         audio_bp,
-        imagegen_bp,
         calendar_bp,
         tasks_projects_bp,
         evolution_bp,
