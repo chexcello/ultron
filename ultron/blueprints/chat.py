@@ -608,6 +608,86 @@ def api_delete_conversation(conversation_id):
     return jsonify(ok=True)
 
 
+def _tool_prompt_categories(query):
+    """Return relevant tool groups, or None when the request is too broad to narrow safely."""
+    text = (query or "").casefold()
+    if re.search(
+        r"\b(?:everything|all (?:my )?(?:workspace|data|items|tabs)|whole workspace|"
+        r"what can you do|what do you have access to|help me manage my workspace)\b",
+        text,
+    ):
+        return None
+
+    categories = set()
+    patterns = {
+        "calendar_and_memory_tools": (
+            r"\b(?:calendar|event|events|appointment|meeting|schedule|scheduling|"
+            r"remind(?:er)?|remember|memory|memories|forget|personal preference)\b"
+        ),
+        "task_tools": (
+            r"\b(?:tasks?|to[\s-]?dos?|projects?|deadlines?|priorit(?:y|ies)|"
+            r"assignments?)\b"
+        ),
+        "notes_tools": r"\bnotes?\b|\b(?:jot|write) (?:this )?down\b|\bsave a note\b",
+        "documents_and_library_tools": (
+            r"\b(?:documents?|docx|pdfs?|library|research reports?|reports?)\b"
+        ),
+        "settings_tools": (
+            r"\b(?:settings?|theme|accent color|font|temperature|default model|"
+            r"thinking mode|web search enabled|memory enabled)\b"
+        ),
+        "evolution_tools": (
+            r"\b(?:evolution|experiences?|learning history|saved workflows?)\b"
+        ),
+        "web_search": (
+            r"\b(?:search the web|web search|search online|search the internet|"
+            r"browse the web|look online|latest news|current sources)\b"
+        ),
+    }
+    for category, pattern in patterns.items():
+        if re.search(pattern, text):
+            categories.add(category)
+
+    # Planning a schedule often involves both calendar events and tasks.
+    if re.search(r"\b(?:plan|organize)\b", text) and re.search(
+        r"\b(?:week|day|schedule|routine)\b", text
+    ):
+        categories.update({"calendar_and_memory_tools", "task_tools"})
+    return categories
+
+
+def _filter_tool_prompt_sections(prompt, query):
+    """Keep detailed tool instructions relevant to this request; broad requests keep all."""
+    categories = _tool_prompt_categories(query)
+    if categories is None:
+        return prompt
+
+    markers = [
+        ("calendar_and_memory_tools", "\nYou can manage the user's calendar directly"),
+        ("task_tools", "\nTask tools:"),
+        ("notes_tools", "\nNotes tools:"),
+        ("documents_and_library_tools", "\nLibrary search:"),
+        ("settings_tools", "\nSettings tools:"),
+        ("evolution_tools", "\nEvolution tools:"),
+        ("web_search", "\nWhen the user explicitly asks to search the web"),
+    ]
+    positions = []
+    for name, marker in markers:
+        position = prompt.find(marker)
+        if position >= 0:
+            positions.append((position, name))
+    positions.sort()
+
+    # Remove from right to left so earlier offsets remain valid.
+    for index in range(len(positions) - 1, -1, -1):
+        start, name = positions[index]
+        if name in categories:
+            continue
+        end = positions[index + 1][0] if index + 1 < len(positions) else len(prompt)
+        prompt = prompt[:start] + prompt[end:]
+    return prompt
+
+
 def _system_prompt(query):
     settings = get_settings()
     prompt = (settings.get("system_prompt") or "").strip()
@@ -699,16 +779,13 @@ def _system_prompt(query):
         "You may use web_search(query, max_results?) and fetch_webpage(url) for web research."
     )
     prompt += (
-        "\nWORKSPACE ACCESS AND TRUTHFULNESS (highest priority): The web app has working, server-side tools "
-        "for the user's Calendar, Notes, Tasks, Projects, Documents, Research reports, Memory, Settings, and Evolution data. "
-        "Never tell the user that you cannot access or manage one of these sections merely because it is a separate tab. "
-        "When a request asks what is in a section, to list, find, read, or check an item, call the matching read/search tool before answering. "
-        "When the user asks to create, edit, complete, archive, restore, or delete an item, use the matching tool and rely on its result. "
-        "Do not guess, fabricate, or infer workspace contents. A tool result is the source of truth. "
-        "Only say access is unavailable if the matching tool is genuinely unavailable or its execution returned an error; "
-        "if a tool fails, say it failed and do not imply the action succeeded. "
-        "After a successful write, confirm only the exact change shown in the returned result. "
-        "Never claim to have listed, read, saved, changed, or deleted anything unless the corresponding tool succeeded."
+        "\nWORKSPACE ACCESS AND TRUTHFULNESS (highest priority): When a request concerns the user's workspace, "
+        "use the matching documented tool included in this prompt. Never claim a workspace area is inaccessible merely "
+        "because it is a separate tab. For requests to list, find, read, or check an item, use the matching read/search tool. "
+        "For requested changes, use the matching write tool. Never guess or fabricate workspace contents; tool results are "
+        "the source of truth. Say access is unavailable only when the matching tool is genuinely unavailable or errors, "
+        "and report failures honestly. Confirm only exact changes shown by successful results. Never claim an action "
+        "succeeded unless its tool succeeded."
     )
     prompt += (
         f"\nMachine-local date and time: {now_str()}. Interpret relative calendar dates "
@@ -749,7 +826,7 @@ def _system_prompt(query):
     if failures:
         cautions = [f"- Prior failure (not a confirmed solution): {item['details'][:450]}" for item in failures]
         prompt += "\n\nRelevant prior failures; avoid repeating the same failed action and do not treat these as resolved:\n" + "\n".join(cautions)
-    return prompt
+    return _filter_tool_prompt_sections(prompt, query)
 
 
 def _prompt_character_breakdown(prompt):
