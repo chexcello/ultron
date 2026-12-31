@@ -618,7 +618,7 @@ def _tool_prompt_categories(query):
         text,
     ) or (
         len(text.split()) <= 8
-        and re.search(r"\b(?:it|that|this|them|those|same|again|there|yes|yep|go ahead)\b", text)
+        and re.search(r"\b(?:it|that|this|them|those|same|again|yes|yep|go ahead)\b", text)
     ):
         return None
 
@@ -677,6 +677,9 @@ def _filter_tool_prompt_sections(prompt, query):
         ("documents_and_library_tools", "\nLibrary search:"),
         ("settings_tools", "\nSettings tools:"),
         ("evolution_tools", "\nEvolution tools:"),
+        ("local_capabilities", "\nYou do not have tools for the user's computer files"),
+        ("workspace_truthfulness", "\nWORKSPACE ACCESS AND TRUTHFULNESS (highest priority):"),
+        ("local_clock", "\nMachine-local date and time:"),
         ("web_search", "\nWhen the user explicitly asks to search the web"),
     ]
     positions = []
@@ -689,7 +692,9 @@ def _filter_tool_prompt_sections(prompt, query):
     # Remove from right to left so earlier offsets remain valid.
     for index in range(len(positions) - 1, -1, -1):
         start, name = positions[index]
-        if name in categories:
+        if name in categories or name in {
+            "local_capabilities", "workspace_truthfulness", "local_clock", "web_search"
+        }:
             continue
         end = positions[index + 1][0] if index + 1 < len(positions) else len(prompt)
         prompt = prompt[:start] + prompt[end:]
