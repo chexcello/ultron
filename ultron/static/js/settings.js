@@ -354,6 +354,7 @@
       if (audioSelect) {
         const option = [...audioSelect.options].find((item) => item.value === model.id);
         if (option) {
+          option.disabled = !model.installed;
           option.textContent = `${model.label} — ${model.note}${model.installed ? "" : " · not installed"}`;
         }
       }
@@ -363,8 +364,15 @@
       try {
         const status = await Ultron.api("/api/audio/models");
         status.models.forEach(renderRow);
-        if (window.UltronSelects && typeof window.UltronSelects.refresh === "function" && audioSelect) {
-          window.UltronSelects.refresh(audioSelect);
+        if (audioSelect) {
+          const current = [...audioSelect.options].find((item) => item.value === audioSelect.value);
+          if (current && current.disabled) {
+            const firstInstalled = [...audioSelect.options].find((item) => !item.disabled);
+            if (firstInstalled) audioSelect.value = firstInstalled.value;
+          }
+          if (window.UltronSelects && typeof window.UltronSelects.refresh === "function") {
+            window.UltronSelects.refresh(audioSelect);
+          }
         }
         const downloading = status.models.some((model) => model.state === "downloading");
         window.clearTimeout(pollTimer);
@@ -469,7 +477,10 @@
 
       if (select) {
         const option = [...select.options].find((item) => item.value === model.id);
-        if (option) option.textContent = `${model.label} — ${model.note}${model.installed ? "" : " · not installed"}`;
+        if (option) {
+          option.disabled = !model.installed;
+          option.textContent = `${model.label} — ${model.note}${model.installed ? "" : " · not installed"}`;
+        }
       }
     };
 
@@ -477,8 +488,15 @@
       try {
         const status = await Ultron.api("/api/image/models");
         status.models.forEach(renderRow);
-        if (window.UltronSelects && typeof window.UltronSelects.refresh === "function" && select) {
-          window.UltronSelects.refresh(select);
+        if (select) {
+          const current = [...select.options].find((item) => item.value === select.value);
+          if (current && current.disabled) {
+            const firstInstalled = [...select.options].find((item) => !item.disabled);
+            if (firstInstalled) select.value = firstInstalled.value;
+          }
+          if (window.UltronSelects && typeof window.UltronSelects.refresh === "function") {
+            window.UltronSelects.refresh(select);
+          }
         }
         const downloading = status.models.some((model) => model.state === "downloading");
         window.clearTimeout(pollTimer);

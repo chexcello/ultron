@@ -221,7 +221,7 @@
         <label for="audio_model">Default audio model</label>
         <select id="audio_model" name="audio_model">
           {% for row in audio_status.models %}
-          <option value="{{ row.id }}"{% if audio_model == row.id %} selected{% endif %}>{{ row.label }} — {{ row.note }}{% if not row.installed %} · not installed{% endif %}</option>
+          <option value="{{ row.id }}"{% if audio_model == row.id %} selected{% endif %}{% if not row.installed %} disabled{% endif %}>{{ row.label }} — {{ row.note }}{% if not row.installed %} · not installed{% endif %}</option>
           {% endfor %}
         </select>
         <span class="field__hint">Used by the Audio tab. Runs on the CPU with INT8 (or an NVIDIA GPU if CUDA is available). Loads only while transcribing. Base is recommended for 8 GB RAM.</span>
@@ -267,7 +267,7 @@
         <label for="image_model">Default image model</label>
         <select id="image_model" name="image_model">
           {% for row in image_status.models %}
-          <option value="{{ row.id }}"{% if image_model == row.id %} selected{% endif %}>{{ row.label }} — {{ row.note }}{% if not row.installed %} · not installed{% endif %}</option>
+          <option value="{{ row.id }}"{% if image_model == row.id %} selected{% endif %}{% if not row.installed %} disabled{% endif %}>{{ row.label }} — {{ row.note }}{% if not row.installed %} · not installed{% endif %}</option>
           {% endfor %}
         </select>
         <span class="field__hint">Used by the Image tab. stable-diffusion.cpp runs on the GPU when its GPU build is installed (otherwise the CPU), one image at a time, and frees the model when the image is done. SDXS-512 is the smallest and fastest.</span>
