@@ -35,7 +35,11 @@ class PromptCompositionTests(unittest.TestCase):
         )
         self.assertEqual(
             chat_blueprint._tool_prompt_categories("What's on my calendar tomorrow?"),
-            {"calendar_and_memory_tools"},
+            {"calendar_tools"},
+        )
+        self.assertEqual(
+            chat_blueprint._tool_prompt_categories("Remember that I prefer concise answers"),
+            {"memory_tools"},
         )
         self.assertEqual(
             chat_blueprint._tool_prompt_categories("Search the web for recent Linux news"),
@@ -46,6 +50,7 @@ class PromptCompositionTests(unittest.TestCase):
         prompt = (
             "Core instructions."
             "\nYou can manage the user's calendar directly. Calendar tools."
+            "\nMemory tools: read_memory(...)."
             "\nTask tools: create_task(...)."
             "\nNotes tools: create_note(...)."
             "\nLibrary search: search_library(...)."
@@ -60,6 +65,7 @@ class PromptCompositionTests(unittest.TestCase):
         self.assertIn("Task tools:", task_prompt)
         self.assertIn("WORKSPACE ACCESS AND TRUTHFULNESS", task_prompt)
         self.assertNotIn("Calendar tools.", task_prompt)
+        self.assertNotIn("Memory tools:", task_prompt)
         self.assertNotIn("Notes tools:", task_prompt)
         self.assertNotIn("Settings tools:", task_prompt)
         self.assertNotIn("Evolution tools:", task_prompt)
@@ -68,11 +74,16 @@ class PromptCompositionTests(unittest.TestCase):
         prompt = (
             "Core instructions."
             "\nYou can manage the user's calendar directly. Calendar tools."
+            "\nMemory tools: read_memory(...)."
             "\nTask tools: create_task(...)."
             "\nNotes tools: create_note(...)."
         )
         self.assertEqual(
             chat_blueprint._filter_tool_prompt_sections(prompt, "Show me everything in my workspace"),
+            prompt,
+        )
+        self.assertEqual(
+            chat_blueprint._filter_tool_prompt_sections(prompt, "Yes, do that"),
             prompt,
         )
 
