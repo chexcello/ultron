@@ -215,6 +215,8 @@ def _tool_matches_workspace_mutation(tool_name, text):
     if tool_name not in WORKSPACE_MUTATION_TOOLS:
         return True
     normalized = (text or "").casefold()
+    if re.match(r"^(?:how|what|why|when|where|should)\\b", normalized.strip()):
+        return False
     domain = _workspace_mutation_domain(tool_name)
     if not domain or not re.search(domain, normalized):
         return False
