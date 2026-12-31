@@ -30,7 +30,7 @@ ULTRON is a local AI workspace for chat, research, vision, audio transcription, 
    ```bash
    ultron
    ```
-4. Open <http://127.0.0.1:5000> in your browser.
+4. Open <http://localhost:5000> in your browser.
 5. *(Optional)* Install the OCR and Vision models in **Settings → AI engine**, a Whisper model in **Settings → Audio transcription**, and an image model in **Settings → Image generation**.
 
 ---
@@ -121,7 +121,7 @@ If GPU inference fails (missing drivers/libraries or insufficient VRAM), image g
 
 ## Using ULTRON
 
-- **Web app:** Run `ultron` (or `./run.sh` from a clone) and open <http://127.0.0.1:5000>.
+- **Web app:** Run `ultron` (or `./run.sh` from a clone) and open <http://localhost:5000>.
   - **Documents & OCR:** Click **IMPORT** in **Documents** (or use the paperclip button in **Chat**) to import text files, Word documents, PDFs, or PNG/JPG/WebP images. Scanned PDFs (up to 20 pages) and images are transcribed via OCR.
   - **Audio:** Open **Audio**, select a recording (MP3, WAV, M4A, AAC, OGG, OPUS, FLAC, WebM, MP4, etc., up to 512 MB), choose a model, and click **Transcribe**.
   - **Image:** Open **Image**, enter a prompt, and press `Ctrl+Enter` or click **Generate**. Use **Advanced settings** for size (`256`–`768`), steps, guidance, sampler, seed (`-1` for random), and **Low memory mode**.
@@ -160,7 +160,7 @@ If GPU inference fails (missing drivers/libraries or insufficient VRAM), image g
 
 ## Local data & privacy
 
-- The web app listens on `127.0.0.1:5000` and stores workspace data in `instance/ultron.db`.
+- The web app is available locally at <http://localhost:5000> (bound to `127.0.0.1:5000`) and stores workspace data in `instance/ultron.db`.
 - Chat, OCR, and vision run through your configured Ollama instance.
 - Web search (optional) sends search queries to DuckDuckGo.
 - Audio and image models run locally; network access is used only when installing models (Hugging Face) or downloading the image engine.
