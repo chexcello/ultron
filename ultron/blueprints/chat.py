@@ -614,7 +614,7 @@ def _tool_prompt_categories(query):
     if re.search(
         r"\b(?:everything|all (?:my )?(?:workspace|data|items|tabs)|whole workspace|"
         r"what can you do|what do you have access to|help me manage my workspace|"
-        r"recent things|show me recent items)\b",
+        r"recent things|show me recent items|recent activity|recent stuff|what's new in my workspace)\b",
         text,
     ) or (
         len(text.split()) <= 8
