@@ -678,40 +678,40 @@ def _tool_prompt_categories(query):
 def _explicit_calendar_read_range(query, today=None):
     """Resolve explicit calendar-period questions without relying on the model."""
     text = (query or "").casefold()
-    if not re.search(r"\\b(?:calendar|events?|appointments?|meetings?|agenda)\\b", text):
+    if not re.search(r"\b(?:calendar|events?|appointments?|meetings?|agenda)\b", text):
         return None
     if re.search(
-        r"\\b(?:add|create|schedule|book|move|reschedule|update|edit|delete|remove|cancel)\\b",
+        r"\b(?:add|create|schedule|book|move|reschedule|update|edit|delete|remove|cancel)\b",
         text,
     ):
         return None
     if not re.search(
-        r"\\b(?:what|show|list|find|check|see|look|any|do i have|is there|are there|"
-        r"tell me|give me|upcoming)\\b",
+        r"\b(?:what|show|list|find|check|see|look|any|do i have|is there|are there|"
+        r"tell me|give me|upcoming)\b",
         text,
     ):
         return None
 
     today = today or date.today()
-    if re.search(r"\\bthis month\\b", text):
+    if re.search(r"\bthis month\b", text):
         start = today.replace(day=1)
         next_month = (start.replace(day=28) + timedelta(days=4)).replace(day=1)
         end = next_month - timedelta(days=1)
-    elif re.search(r"\\bnext month\\b", text):
+    elif re.search(r"\bnext month\b", text):
         start = (today.replace(day=28) + timedelta(days=4)).replace(day=1)
         end = (start.replace(day=28) + timedelta(days=4)).replace(day=1) - timedelta(days=1)
-    elif re.search(r"\\bthis week\\b", text):
+    elif re.search(r"\bthis week\b", text):
         start = today - timedelta(days=today.weekday())
         end = start + timedelta(days=6)
-    elif re.search(r"\\bnext week\\b", text):
+    elif re.search(r"\bnext week\b", text):
         start = today - timedelta(days=today.weekday()) + timedelta(days=7)
         end = start + timedelta(days=6)
-    elif re.search(r"\\bthis weekend\\b", text):
+    elif re.search(r"\bthis weekend\b", text):
         start = today + timedelta(days=(5 - today.weekday()) % 7)
         end = start + timedelta(days=1)
-    elif re.search(r"\\btomorrow\\b", text):
+    elif re.search(r"\btomorrow\b", text):
         start = end = today + timedelta(days=1)
-    elif re.search(r"\\btoday\\b", text):
+    elif re.search(r"\btoday\b", text):
         start = end = today
     else:
         return None
@@ -749,7 +749,7 @@ def _format_calendar_read_reply(events, date_from, date_to):
         description = (event.get("description") or "").strip()
         if description:
             lines.append(f"  {description}")
-    return "\\n".join(lines)
+    return "\n".join(lines)
 
 
 def _filter_tool_prompt_sections(prompt, query):
