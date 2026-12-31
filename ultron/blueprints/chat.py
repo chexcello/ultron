@@ -625,7 +625,7 @@ def _tool_prompt_categories(query):
     categories = set()
     patterns = {
         "calendar_tools": (
-            r"\b(?:calendar|event|events|appointment|meeting|schedule|scheduling|"
+            r"\b(?:calendar|event|events|appointment|meeting|agenda|schedule|scheduling|"
             r"remind(?:er)?)\b"
         ),
         "memory_tools": (
@@ -637,7 +637,7 @@ def _tool_prompt_categories(query):
         ),
         "notes_tools": r"\bnotes?\b|\b(?:jot|write) (?:this )?down\b|\bsave a note\b",
         "documents_and_library_tools": (
-            r"\b(?:documents?|docx|pdfs?|library|research reports?|reports?)\b"
+            r"\b(?:documents?|docx|pdfs?|library|research reports?|reports?|conversations?|chat history)\b"
         ),
         "settings_tools": (
             r"\b(?:settings?|theme|accent color|font|temperature|default model|"
