@@ -170,7 +170,7 @@ def retrieve_context(db, query, max_items=6, max_characters=5000, include_memori
     selected, total = [], 0
     seen = set()
     lower_query = query.casefold()
-    note_requested = re.search(r"\\bnotes?\\b", lower_query) is not None
+    note_requested = re.search(r"\bnotes?\b", lower_query) is not None
 
     # Explicit note requests should not depend on FTS matching the word
     # "notes", nor on the generic 30-day recent-items window.
