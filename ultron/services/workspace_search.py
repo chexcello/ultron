@@ -175,6 +175,7 @@ def _explicit_workspace_types(query):
         "conversations": r"\b(?:conversations?|chats?|chat history)\b",
         "calendar": r"\b(?:calendar|events?)\b",
         "research": r"\b(?:research|reports?)\b",
+        "memories": r"\bmemories?\b",
     }
     return [kind for kind, pattern in patterns.items() if re.search(pattern, text)]
 
@@ -244,15 +245,18 @@ def retrieve_context(db, query, max_items=6, max_characters=5000, include_memori
     ) is not None
     # An explicitly named workspace must not be polluted by other tabs.
     if explicit_types:
-        types = explicit_types
+        types = [kind for kind in explicit_types if include_memories or kind != "memories"]
     else:
         types = None if include_memories else [kind for kind in SEARCH_TYPES if kind != "memories"]
-    result = search_workspace(db, query, types=types, limit=max_items)
+    if explicit_types and not types:
+        result = {"results": [], "fts": _has_fts(db)}
+    else:
+        result = search_workspace(db, query, types=types, limit=max_items)
     selected, total = [], 0
     seen = set()
 
     # Listing/recent requests use direct database rows, not FTS keyword guesses.
-    if explicit_types and list_request:
+    if explicit_types and list_request and "memories" not in explicit_types:
         direct_rows = _direct_workspace_rows(db, explicit_types, max_items)
         allowed_sources = {SEARCH_TYPES[k][0] for k in explicit_types}
         for item in direct_rows:
