@@ -753,61 +753,61 @@ def _tool_prompt_categories(query):
 def _explicit_calendar_read_range(query, today=None):
     """Resolve explicit calendar-period questions without relying on model interpretation."""
     text = (query or "").casefold()
-    if not re.search(r"\\b(?:calendar|events?|appointments?|meetings?|agenda)\\b", text):
+    if not re.search(r"\b(?:calendar|events?|appointments?|meetings?|agenda)\b", text):
         return None
     if re.search(
-        r"\\b(?:add|create|schedule|book|move|reschedule|update|edit|delete|remove|cancel)\\b",
+        r"\b(?:add|create|schedule|book|move|reschedule|update|edit|delete|remove|cancel)\b",
         text,
     ):
         return None
 
     today = today or date.today()
     period_match = re.search(
-        r"\\b(?:this month|next month|this week|next week|this weekend|tomorrow|today|"
-        r"next 7 days|next 30 days)\\b",
+        r"\b(?:this month|next month|this week|next week|this weekend|tomorrow|today|"
+        r"next 7 days|next 30 days)\b",
         text,
     )
     month_match = re.search(
-        r"\\b(january|february|march|april|may|june|july|august|september|october|november|december)"
-        r"(?:\\s+(\\d{4}))?\\b",
+        r"\b(january|february|march|april|may|june|july|august|september|october|november|december)"
+        r"(?:\s+(\d{4}))?\b",
         text,
     )
-    year_month_match = re.search(r"\\b(20\\d{2})-(0[1-9]|1[0-2])\\b", text)
+    year_month_match = re.search(r"\b(20\d{2})-(0[1-9]|1[0-2])\b", text)
     if not period_match and not month_match and not year_month_match:
         return None
 
     # A period is sufficient evidence of a read request. This deliberately
     # accepts short natural-language queries such as "events next month".
     if not re.search(
-        r"\\b(?:what|show|list|find|check|see|look|any|do i have|is there|are there|"
-        r"tell me|give me|upcoming|events?|calendar|appointments?|meetings?|agenda)\\b",
+        r"\b(?:what|show|list|find|check|see|look|any|do i have|is there|are there|"
+        r"tell me|give me|upcoming|events?|calendar|appointments?|meetings?|agenda)\b",
         text,
     ):
         return None
 
-    if re.search(r"\\bthis month\\b", text):
+    if re.search(r"\bthis month\b", text):
         start = today.replace(day=1)
         next_month = (start.replace(day=28) + timedelta(days=4)).replace(day=1)
         end = next_month - timedelta(days=1)
-    elif re.search(r"\\bnext month\\b", text):
+    elif re.search(r"\bnext month\b", text):
         start = (today.replace(day=28) + timedelta(days=4)).replace(day=1)
         end = (start.replace(day=28) + timedelta(days=4)).replace(day=1) - timedelta(days=1)
-    elif re.search(r"\\bthis week\\b", text):
+    elif re.search(r"\bthis week\b", text):
         start = today - timedelta(days=today.weekday())
         end = start + timedelta(days=6)
-    elif re.search(r"\\bnext week\\b", text):
+    elif re.search(r"\bnext week\b", text):
         start = today - timedelta(days=today.weekday()) + timedelta(days=7)
         end = start + timedelta(days=6)
-    elif re.search(r"\\bthis weekend\\b", text):
+    elif re.search(r"\bthis weekend\b", text):
         start = today + timedelta(days=(5 - today.weekday()) % 7)
         end = start + timedelta(days=1)
-    elif re.search(r"\\btomorrow\\b", text):
+    elif re.search(r"\btomorrow\b", text):
         start = end = today + timedelta(days=1)
-    elif re.search(r"\\btoday\\b", text):
+    elif re.search(r"\btoday\b", text):
         start = end = today
-    elif re.search(r"\\bnext 7 days\\b", text):
+    elif re.search(r"\bnext 7 days\b", text):
         start, end = today, today + timedelta(days=6)
-    elif re.search(r"\\bnext 30 days\\b", text):
+    elif re.search(r"\bnext 30 days\b", text):
         start, end = today, today + timedelta(days=29)
     elif year_month_match:
         year, month = int(year_month_match.group(1)), int(year_month_match.group(2))
