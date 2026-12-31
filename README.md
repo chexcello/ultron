@@ -1,10 +1,10 @@
-# Ultron
+# ULTRON
 
-Ultron is a local AI workspace for chat, research, writing, planning, and notes. It uses [Ollama](https://ollama.com) to run models on your machine and SQLite to store your workspace data locally.
+ULTRON is a local AI workspace for chat, research, writing, planning, and notes. It uses [Ollama](https://ollama.com) to run models on your machine and SQLite to store your workspace data locally.
 
-## What Ultron includes
+## What ULTRON includes
 
-- **Chat:** Talk to a local model, search your workspace, and ask it to work with saved Ultron data. Optional web search is available for questions that need current information.
+- **Chat:** Talk to a local model, search your workspace, and ask it to work with saved ULTRON data. Optional web search is available for questions that need current information.
 - **Deep Research:** Search the web, read sources, and save a cited Markdown report in the research library.
 - **Vision:** Upload, drop, or paste an image, zoom in or view it full screen, and ask the local vision model about it. Quick actions describe the image, read its text, explain a chart or screenshot, summarize it, write alt text, or spot problems, and you can ask follow-up questions in the same conversation. Large images are resized automatically, and conversations can be saved to Documents. The vision model loads only while it answers.
 - **Audio:** Play a recording with a waveform, skip and speed controls, and transcribe it on your machine with [faster-whisper](https://github.com/SYSTRAN/faster-whisper). Each transcript line has a timestamp: click it to hear that moment, and the current line is highlighted while the recording plays. Search the transcript, download it as TXT, SRT, or VTT subtitles, or save it to Documents. Speech is kept in its original language, and the Whisper model loads only while transcribing.
@@ -17,7 +17,7 @@ Ultron is a local AI workspace for chat, research, writing, planning, and notes.
 ## Quick start
 
 1. Install [Ollama](https://ollama.com/download) and pull a chat model: `ollama pull openbmb/minicpm5-2b`.
-2. Install Ultron on Linux or macOS:
+2. Install ULTRON on Linux or macOS:
 
    ```bash
    curl -fsSL https://raw.githubusercontent.com/chexcello/ultron/main/install.sh | bash
@@ -33,17 +33,16 @@ The sections below cover each step in more detail.
 - Python 3.10 or newer
 - Ollama installed and running locally
 - An Ollama model for chat
-- Optional: a Whisper audio model for the Audio tab, installed from Settings (about 145 MB for the recommended Base model)
 
-Ultron is designed to run locally. Model performance depends on your hardware and the model you choose.
+ULTRON is designed to run locally. Model performance depends on your hardware and the model you choose.
 
 ## Install Ollama
 
-Install Ollama for your operating system from the [official downloads page](https://ollama.com/download). Ultron’s web page can check the connection and pull models, but Ollama itself must be installed with its operating system installer.
+Install Ollama for your operating system from the [official downloads page](https://ollama.com/download). ULTRON’s web page can check the connection and pull models, but Ollama itself must be installed with its operating system installer.
 
 On Linux and macOS, the launch scripts start `ollama serve` when the Ollama command is installed and a local server is not already running.
 
-## Install Ultron
+## Install ULTRON
 
 ### Linux and macOS
 
@@ -53,7 +52,7 @@ Run the installer:
 curl -fsSL https://raw.githubusercontent.com/chexcello/ultron/main/install.sh | bash
 ```
 
-It clones Ultron into `~/ultron` and adds `ultron` and `ultron-agent` commands to your Bash, Zsh, or Fish shell configuration. Open a new terminal, or source the configuration file named by the installer.
+It clones ULTRON into `~/ultron` and adds `ultron` and `ultron-agent` commands to your Bash, Zsh, or Fish shell configuration. Open a new terminal, or source the configuration file named by the installer.
 
 To install from a clone instead, run `./run.sh` from the repository directory.
 
@@ -77,7 +76,7 @@ For the Vision tab (image questions and descriptions), install **`openbmb/minicp
 ollama pull openbmb/minicpm-v4.6
 ```
 
-The model names above do not include a `:latest` suffix. You can also install them from **Settings → AI engine** after Ollama is running. Ultron lists models Ollama has installed; choose your chat model there. Existing conversations continue using their own selected model. The Vision tab uses its own vision model and does not load it for chat or other tabs.
+The model names above do not include a `:latest` suffix. You can also install them from **Settings → AI engine** after Ollama is running. ULTRON lists models Ollama has installed; choose your chat model there. Existing conversations continue using their own selected model. The Vision tab uses its own vision model and does not load it for chat or other tabs.
 
 ### Audio transcription models
 
@@ -95,9 +94,9 @@ The Audio tab uses **faster-whisper**, not Ollama. Its Python package is listed 
 | Medium | ~1.5 GB | Slow on CPU; needs several GB of free RAM. |
 | Large (v3) | ~3.1 GB | Very slow on CPU; best on strong hardware. |
 
-Models download from Hugging Face into `instance/models/audio/`, apart from Ollama’s chat, OCR, and vision models. Ultron verifies the files before marking a model as installed. An interrupted download is never treated as installed, and the next install resumes it. After installation, transcription runs fully offline. Use **Uninstall** in the same list to free the disk space.
+Models download from Hugging Face into `instance/models/audio/`, apart from Ollama’s chat, OCR, and vision models. ULTRON verifies the files before marking a model as installed. An interrupted download is never treated as installed, and the next install resumes it. After installation, transcription runs fully offline. Use **Uninstall** in the same list to free the disk space.
 
-Transcription runs on the CPU with INT8 by default. Only one Whisper model is loaded at a time. It loads when you click **Transcribe**, stays loaded for 5 minutes so back-to-back recordings start quickly, and then unloads. Before loading, Ultron asks Ollama to release the OCR and vision models if they are still in memory.
+Transcription runs on the CPU with INT8 by default. Only one Whisper model is loaded at a time. It loads when you click **Transcribe**, stays loaded for 5 minutes so back-to-back recordings start quickly, and then unloads. Before loading, ULTRON asks Ollama to release the OCR and vision models if they are still in memory.
 
 Optional environment variables:
 
@@ -117,7 +116,7 @@ From a cloned repository, use `./run.sh`. Open [http://localhost:5000](http://lo
 
 ### Import documents and use OCR
 
-Open **Documents** and click **IMPORT**. Ultron can import supported text files, Word documents, PDFs, and PNG, JPG, or WebP images. Text-based PDFs are imported directly. Images and scanned PDF pages are transcribed by the OCR model and saved as editable documents. Scanned PDF imports are limited to 20 pages.
+Open **Documents** and click **IMPORT**. ULTRON can import supported text files, Word documents, PDFs, and PNG, JPG, or WebP images. Text-based PDFs are imported directly. Images and scanned PDF pages are transcribed by the OCR model and saved as editable documents. Scanned PDF imports are limited to 20 pages.
 
 You can also attach supported files in chat with the paperclip button. The extracted document is saved in Documents and attached to that conversation.
 
@@ -149,9 +148,9 @@ Optional environment variables for the agent:
 
 ## Local data and privacy
 
-Ultron stores its database at `instance/ultron.db` inside the Ultron repository. The web app listens on `127.0.0.1:5000`, and chat inference uses the Ollama URL configured in **Settings**. Web search is optional; when enabled, search queries are sent to DuckDuckGo. Audio transcription runs locally; the only network access is the model download from Hugging Face when you click **Install**.
+ULTRON stores its database at `instance/ultron.db` inside the ULTRON repository. The web app listens on `127.0.0.1:5000`, and chat inference uses the Ollama URL configured in **Settings**. Web search is optional; when enabled, search queries are sent to DuckDuckGo. Audio transcription runs locally; the only network access is the model download from Hugging Face when you click **Install**.
 
-The web assistant works with Ultron’s built-in workspace data. It does not browse or modify arbitrary computer files, run shell commands, or use Git. Those project tools belong to `ultron-agent`, which you launch from a terminal in the project you want to work on.
+The web assistant works with ULTRON’s built-in workspace data. It does not browse or modify arbitrary computer files, run shell commands, or use Git. Those project tools belong to `ultron-agent`, which you launch from a terminal in the project you want to work on.
 
 ## Troubleshooting
 
