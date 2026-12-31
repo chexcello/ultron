@@ -693,9 +693,9 @@ def _filter_tool_prompt_sections(prompt, query):
         ("workspace_truthfulness", "\nWORKSPACE ACCESS AND TRUTHFULNESS (highest priority):"),
         ("local_clock", "\nMachine-local date and time:"),
         ("web_search", "\nWhen the user explicitly asks to search the web"),
-        ("long_term_memory", "\\n\\nLong-term memory about the user"),
-        ("experiences", "\\n\\nRelevant confirmed workflow experiences"),
-        ("prior_failures", "\\n\\nRelevant prior failures"),
+        ("long_term_memory", "\n\nLong-term memory about the user"),
+        ("experiences", "\n\nRelevant confirmed workflow experiences"),
+        ("prior_failures", "\n\nRelevant prior failures"),
     ]
     positions = []
     for name, marker in markers:
