@@ -253,6 +253,10 @@ class GlobalWorkspaceTests(unittest.TestCase):
                 "INSERT INTO notes(title,content,created_at,updated_at) VALUES(?,?,?,?)",
                 ("Latest note", "The newest saved note", "2026-12-30", "2026-12-30"),
             )
+            db.execute(
+                "INSERT INTO documents(title,content,created_at,updated_at) VALUES(?,?,?,?)",
+                ("Vision image file", "An unrelated document", "2026-12-31", "2026-12-31"),
+            )
             db.commit()
             context = retrieve_context(
                 db, "Do I have any recent notes?", max_items=8, max_characters=3500,
@@ -260,6 +264,7 @@ class GlobalWorkspaceTests(unittest.TestCase):
             )
         notes = [item for item in context if item["type"] == "note"]
         self.assertEqual([item["title"] for item in notes], ["Latest note", "Old project note"])
+        self.assertTrue(all(item["type"] == "note" for item in context))
 
     def test_pdf_text_extraction_when_a_lightweight_extractor_exists(self):
         import shutil

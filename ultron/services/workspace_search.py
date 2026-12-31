@@ -166,11 +166,17 @@ def _resolve(db, source, item_id, title, content):
 def retrieve_context(db, query, max_items=6, max_characters=5000, include_memories=True):
     """Return a bounded set of relevant snippets for an assistant turn."""
     types = None if include_memories else [kind for kind in SEARCH_TYPES if kind != "memories"]
+    lower_query = query.casefold()
+    note_requested = re.search(r"\bnotes?\b", lower_query) is not None
+    notes_only_request = note_requested and (
+        re.search(r"\b(recent|recently|latest|newest)\b", lower_query) is not None
+        or re.search(r"\b(do i have|show me|list|find|what are)\b", lower_query) is not None
+    )
+    if notes_only_request:
+        types = ["notes"]
     result = search_workspace(db, query, types=types, limit=max_items)
     selected, total = [], 0
     seen = set()
-    lower_query = query.casefold()
-    note_requested = re.search(r"\bnotes?\b", lower_query) is not None
 
     # Explicit note requests should not depend on FTS matching the word
     # "notes", nor on the generic 30-day recent-items window.
@@ -189,6 +195,8 @@ def retrieve_context(db, query, max_items=6, max_characters=5000, include_memori
                 total += len(item["snippet"])
 
     for item in result["results"]:
+        if notes_only_request and item["type"] != "note":
+            continue
         if item["type"] == "memory" and (
             not item["metadata"].get("active") or not item["metadata"].get("approved")
         ):
@@ -217,6 +225,8 @@ def retrieve_context(db, query, max_items=6, max_characters=5000, include_memori
             f"ORDER BY {recent_order} LIMIT 16", (cutoff, cutoff, cutoff, cutoff)
         ).fetchall()
         for row in recent_rows:
+            if notes_only_request and row["source"] != "note":
+                continue
             item = _resolve(db, row["source"], row["id"], row["title"], row["content"])
             key = (item["type"], item["id"]) if item else None
             if item and key not in seen and total < max_characters:
