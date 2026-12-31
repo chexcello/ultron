@@ -346,7 +346,7 @@ def _open_chat_with_think_fallback(base_url, payload, timeout, model, accept="ap
         raise OllamaError(_friendly_error(detail or f"Ollama HTTP {error.code}.", model)) from error
 
 
-def stream_chat(base_url, model, messages, temperature=0.7, timeout=300, include_thinking=False, think=False, num_ctx=None):
+def stream_chat(base_url, model, messages, temperature=0.7, timeout=300, include_thinking=False, think=False, num_ctx=None, metrics_callback=None):
     """Yield answer chunks, and optionally separate reasoning chunks."""
     payload = {
         "model": model,
@@ -379,6 +379,15 @@ def stream_chat(base_url, model, messages, temperature=0.7, timeout=300, include
                 if content:
                     yield content
                 if event.get("done"):
+                    if callable(metrics_callback):
+                        metrics_callback({
+                            key: event[key]
+                            for key in (
+                                "total_duration", "load_duration", "prompt_eval_count",
+                                "prompt_eval_duration", "eval_count", "eval_duration",
+                            )
+                            if key in event
+                        })
                     break
     except HTTPError as error:
         detail = ""
