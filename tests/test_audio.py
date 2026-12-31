@@ -46,12 +46,15 @@ class FakeWhisperModel:
 
     def __init__(self, path, device, compute_type, cpu_threads):
         self.path, self.device, self.compute_type = path, device, compute_type
+        self.calls = []
+        self._alive_counted = True
         FakeWhisperModel.instances.append(weakref.ref(self))
         FakeWhisperModel.alive += 1
-        self.calls = []
 
     def __del__(self):
-        FakeWhisperModel.alive -= 1
+        if getattr(self, "_alive_counted", False):
+            FakeWhisperModel.alive -= 1
+            self._alive_counted = False
 
     def transcribe(self, path, **kwargs):
         self.calls.append(kwargs)
