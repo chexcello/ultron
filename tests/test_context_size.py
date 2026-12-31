@@ -91,6 +91,7 @@ class WebContextSizeTests(unittest.TestCase):
         with patch.object(ollama, "_open_chat_stream", side_effect=fake_open):
             list(ollama.stream_chat("http://x", "m", [], num_ctx=4096))
         self.assertEqual(captured["options"]["num_ctx"], 4096)
+        self.assertIs(captured["think"], False)
 
 
 class AgentContextSizeTests(unittest.TestCase):

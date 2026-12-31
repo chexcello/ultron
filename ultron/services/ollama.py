@@ -188,7 +188,7 @@ def pull_model(base_url, model, timeout=1800):
         raise OllamaError(f"Cannot reach Ollama at {normalize_base_url(base_url)}. Make sure it is running.") from error
 
 
-def ocr_image(base_url, model, image_bytes, mime_type="image/png", timeout=300, num_ctx=None):
+def ocr_image(base_url, model, image_bytes, mime_type="image/png", timeout=300, num_ctx=None, think=False):
     """Extract visible text from one image with an installed vision model."""
     if len(image_bytes) > 12 * 1024 * 1024:
         raise OllamaError("Image is too large for OCR (maximum 12 MB).")
@@ -203,24 +203,21 @@ def ocr_image(base_url, model, image_bytes, mime_type="image/png", timeout=300, 
         }],
         "options": {"temperature": 0, "num_ctx": normalize_num_ctx(num_ctx or DEFAULT_NUM_CTX)},
     }
-    req = urlrequest.Request(f"{normalize_base_url(base_url)}/api/chat", data=json.dumps(payload).encode("utf-8"), headers={"Content-Type": "application/json", "Accept": "application/json"}, method="POST")
+    if think is not None:
+        payload["think"] = bool(think)
     try:
-        with urlrequest.urlopen(req, timeout=timeout) as response:
+        with _open_chat_with_think_fallback(base_url, payload, timeout, model, accept="application/json") as response:
             result = json.loads(response.read().decode("utf-8"))
         text = ((result.get("message") or {}).get("content") or "").strip()
         if not text: raise OllamaError("The OCR model returned no text.")
         return text
-    except HTTPError as error:
-        detail = error.read().decode("utf-8", "replace")
-        try: detail = json.loads(detail).get("error", detail)
-        except ValueError: pass
-        raise OllamaError(_friendly_error(str(detail), model)) from error
+    except OllamaError:
+        raise
     except (URLError, TimeoutError, OSError, ValueError) as error:
-        if isinstance(error, OllamaError): raise
         raise OllamaError(f"OCR request failed: {error}") from error
 
 
-def describe_image(base_url, model, image_bytes, prompt, mime_type="image/png", timeout=300, num_ctx=None, temperature=0.2, history=None):
+def describe_image(base_url, model, image_bytes, prompt, mime_type="image/png", timeout=300, num_ctx=None, temperature=0.2, history=None, think=False, include_thinking=False):
     """Ask a vision model about an image and yield answer chunks.
 
     ``history`` holds earlier turns about the same image as
@@ -247,14 +244,10 @@ def describe_image(base_url, model, image_bytes, prompt, mime_type="image/png", 
         "keep_alive": 0,
         "options": {"temperature": temperature, "num_ctx": normalize_num_ctx(num_ctx or DEFAULT_NUM_CTX)},
     }
-    req = urlrequest.Request(
-        f"{normalize_base_url(base_url)}/api/chat",
-        data=json.dumps(payload).encode("utf-8"),
-        headers={"Content-Type": "application/json", "Accept": "application/x-ndjson"},
-        method="POST",
-    )
+    if think is not None:
+        payload["think"] = bool(think)
     try:
-        with urlrequest.urlopen(req, timeout=timeout) as response:
+        with _open_chat_with_think_fallback(base_url, payload, timeout, model, accept="application/x-ndjson") as response:
             for raw_line in response:
                 line = raw_line.decode("utf-8", "replace").strip()
                 if not line:
@@ -265,36 +258,73 @@ def describe_image(base_url, model, image_bytes, prompt, mime_type="image/png", 
                     continue
                 if event.get("error"):
                     raise OllamaError(_friendly_error(str(event["error"]), model))
-                content = ((event.get("message") or {}).get("content") or "")
+                message = event.get("message") or {}
+                thinking = message.get("thinking", "")
+                if include_thinking and thinking:
+                    yield {"type": "thinking", "text": thinking}
+                content = message.get("content", "")
                 if content:
                     yield content
                 if event.get("done"):
                     break
-    except HTTPError as error:
-        detail = error.read().decode("utf-8", "replace")
-        try: detail = json.loads(detail).get("error", detail)
-        except ValueError: pass
-        raise OllamaError(_friendly_error(str(detail), model)) from error
+    except OllamaError:
+        raise
     except (URLError, TimeoutError, OSError) as error:
         raise OllamaError(f"Cannot reach Ollama at {normalize_base_url(base_url)}. Make sure it is running (ollama serve).") from error
 
 
 
 
-def _open_chat_stream(base_url, payload, timeout):
+def _open_chat_request(base_url, payload, timeout, accept):
     request = urlrequest.Request(
         f"{normalize_base_url(base_url)}/api/chat",
         data=json.dumps(payload).encode("utf-8"),
         headers={
             "Content-Type": "application/json",
-            "Accept": "application/x-ndjson",
+            "Accept": accept,
         },
         method="POST",
     )
     return urlrequest.urlopen(request, timeout=timeout)
 
 
-def stream_chat(base_url, model, messages, temperature=0.7, timeout=300, include_thinking=False, think=True, num_ctx=None):
+def _open_chat_stream(base_url, payload, timeout):
+    return _open_chat_request(base_url, payload, timeout, "application/x-ndjson")
+
+
+def _open_chat_with_think_fallback(base_url, payload, timeout, model, accept="application/x-ndjson"):
+    """Open an Ollama /api/chat response, stripping 'think' if the model rejects it."""
+    def open_request(body):
+        if accept == "application/x-ndjson":
+            return _open_chat_stream(base_url, body, timeout)
+        return _open_chat_request(base_url, body, timeout, accept)
+
+    try:
+        return open_request(payload)
+    except HTTPError as error:
+        detail = error.read().decode("utf-8", "replace").strip()
+        if "think" in detail.casefold() and "support" in detail.casefold() and "think" in payload:
+            fallback = dict(payload)
+            fallback.pop("think")
+            try:
+                return open_request(fallback)
+            except HTTPError as fallback_error:
+                fallback_detail = fallback_error.read().decode("utf-8", "replace")
+                try:
+                    fallback_detail = json.loads(fallback_detail).get("error", "")
+                except ValueError:
+                    fallback_detail = ""
+                raise OllamaError(
+                    _friendly_error(fallback_detail or f"Ollama HTTP {fallback_error.code}.", model)
+                ) from fallback_error
+        try:
+            detail = json.loads(detail).get("error", "")
+        except ValueError:
+            pass
+        raise OllamaError(_friendly_error(detail or f"Ollama HTTP {error.code}.", model)) from error
+
+
+def stream_chat(base_url, model, messages, temperature=0.7, timeout=300, include_thinking=False, think=False, num_ctx=None):
     """Yield answer chunks, and optionally separate reasoning chunks."""
     payload = {
         "model": model,
@@ -307,30 +337,7 @@ def stream_chat(base_url, model, messages, temperature=0.7, timeout=300, include
         payload["think"] = bool(think)
 
     try:
-        try:
-            response = _open_chat_stream(base_url, payload, timeout)
-        except HTTPError as error:
-            detail = error.read().decode("utf-8", "replace").strip()
-            if "think" in detail.casefold() and "support" in detail.casefold() and "think" in payload:
-                fallback = dict(payload)
-                fallback.pop("think")
-                try:
-                    response = _open_chat_stream(base_url, fallback, timeout)
-                except HTTPError as fallback_error:
-                    fallback_detail = fallback_error.read().decode("utf-8", "replace")
-                    try:
-                        fallback_detail = json.loads(fallback_detail).get("error", "")
-                    except ValueError:
-                        fallback_detail = ""
-                    raise OllamaError(
-                        _friendly_error(fallback_detail or f"Ollama HTTP {fallback_error.code}.", model)
-                    ) from fallback_error
-            else:
-                try:
-                    detail = json.loads(detail).get("error", "")
-                except ValueError:
-                    pass
-                raise OllamaError(_friendly_error(detail or f"Ollama HTTP {error.code}.", model)) from error
+        response = _open_chat_with_think_fallback(base_url, payload, timeout, model)
         with response:
             for raw_line in response:
                 line = raw_line.decode("utf-8", "replace").strip()

@@ -41,6 +41,48 @@ class DescribeImageTests(unittest.TestCase):
         self.assertEqual(len(payload["messages"]), 1)
         self.assertEqual(payload["messages"][0]["content"], "What now?")
         self.assertIn("images", payload["messages"][0])
+        self.assertIs(payload["think"], False)
+
+    def test_ocr_and_describe_fall_back_when_model_rejects_think(self):
+        from urllib.error import HTTPError
+
+        seen_describe = []
+        def fake_describe_urlopen(req, timeout=None):
+            payload = json.loads(req.data)
+            seen_describe.append(payload)
+            if "think" in payload:
+                raise HTTPError(req.full_url, 400, "Bad Request", {}, io.BytesIO(b'{"error":"vis does not support thinking"}'))
+            return FakeResponse([{"message": {"content": "Ok"}}, {"done": True}])
+
+        with mock.patch.object(ollama.urlrequest, "urlopen", fake_describe_urlopen):
+            tokens = list(ollama.describe_image("http://x", "vis", PNG, "Describe"))
+        self.assertEqual(tokens, ["Ok"])
+        self.assertIs(seen_describe[0]["think"], False)
+        self.assertNotIn("think", seen_describe[1])
+
+        seen_ocr = []
+        class FakeOcrResponse:
+            def __init__(self, body):
+                self._body = body
+            def read(self):
+                return self._body
+            def __enter__(self):
+                return self
+            def __exit__(self, *exc):
+                return False
+
+        def fake_ocr_urlopen(req, timeout=None):
+            payload = json.loads(req.data)
+            seen_ocr.append(payload)
+            if "think" in payload:
+                raise HTTPError(req.full_url, 400, "Bad Request", {}, io.BytesIO(b'{"error":"ocr does not support thinking"}'))
+            return FakeOcrResponse(b'{"message":{"content":"Text"}}')
+
+        with mock.patch.object(ollama.urlrequest, "urlopen", fake_ocr_urlopen):
+            text = ollama.ocr_image("http://x", "ocr", PNG)
+        self.assertEqual(text, "Text")
+        self.assertIs(seen_ocr[0]["think"], False)
+        self.assertNotIn("think", seen_ocr[1])
 
     def test_history_keeps_image_on_first_user_turn(self):
         history = [
@@ -110,8 +152,31 @@ class VisionRouteTests(unittest.TestCase):
 
     def test_page_renders_conversation_ui(self):
         html = self.client.get("/vision").get_data(as_text=True)
-        for marker in ('id="vision-thread"', 'id="vision-quick"', 'id="vision-lightbox"', "data-prompt="):
+        for marker in ('id="vision-thread"', 'id="vision-quick"', 'id="vision-lightbox"', 'id="vision-thinking"', 'aria-pressed="false"', "data-prompt="):
             self.assertIn(marker, html)
+
+    def test_thinking_toggle_defaults_off_and_streams_when_enabled(self):
+        seen = {}
+
+        def fake(**kwargs):
+            seen.update(kwargs)
+            if kwargs.get("include_thinking"):
+                yield {"type": "thinking", "text": "Looking closely..."}
+            yield "Blue."
+
+        with mock.patch.object(ollama, "describe_image", fake):
+            body_off = self.post().get_data(as_text=True)
+        self.assertIs(seen["think"], False)
+        self.assertIs(seen["include_thinking"], False)
+        self.assertNotIn("event: thinking", body_off)
+
+        with mock.patch.object(ollama, "describe_image", fake):
+            body_on = self.post(thinking="1").get_data(as_text=True)
+        self.assertIs(seen["think"], True)
+        self.assertIs(seen["include_thinking"], True)
+        self.assertIn("event: thinking", body_on)
+        self.assertIn("Looking closely...", body_on)
+        self.assertIn("event: done", body_on)
 
     def test_history_is_passed_to_model(self):
         seen = {}

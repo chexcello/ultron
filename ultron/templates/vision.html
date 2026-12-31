@@ -91,6 +91,10 @@
     <form class="vision-composer" id="vision-form" autocomplete="off">
       <textarea id="vision-prompt" name="prompt" rows="2" maxlength="4000" placeholder="Ask about the image… (Enter to send, Shift+Enter for a new line)"></textarea>
       <div class="vision-composer__row">
+        <button class="composer__thinking" type="button" id="vision-thinking" aria-pressed="false"
+                title="Toggle model thinking (slower, deeper reasoning)">
+          {{ icon('spark', 11) }} <span>Thinking</span>
+        </button>
         <span class="vision-status" id="vision-status" role="status" aria-live="polite">Ready.</span>
         <button class="btn" type="button" id="vision-stop" hidden>Stop</button>
         <button class="btn btn--primary" type="submit" id="vision-run">{{ icon('send', 14) }} Ask</button>

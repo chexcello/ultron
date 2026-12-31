@@ -99,6 +99,7 @@ def ask():
     base_url = settings.get("ollama_url", "http://localhost:11434")
     num_ctx = settings.get("num_ctx")
     temperature = min(max(float(settings.get("temperature", "0.7")), 0.0), 2.0)
+    thinking = (request.form.get("thinking") or "").strip().lower() in ("1", "true", "yes", "on")
 
     def generate():
         yield "event: meta\ndata: " + json.dumps({"model": model}, ensure_ascii=False) + "\n\n"
@@ -113,9 +114,14 @@ def ask():
                 num_ctx=num_ctx,
                 temperature=temperature,
                 history=history,
+                think=thinking,
+                include_thinking=thinking,
             ):
-                chunks.append(token)
-                yield "event: token\ndata: " + json.dumps({"token": token}, ensure_ascii=False) + "\n\n"
+                if isinstance(token, dict) and token.get("type") == "thinking":
+                    yield "event: thinking\ndata: " + json.dumps({"text": token.get("text", "")}, ensure_ascii=False) + "\n\n"
+                elif isinstance(token, str) and token:
+                    chunks.append(token)
+                    yield "event: token\ndata: " + json.dumps({"token": token}, ensure_ascii=False) + "\n\n"
         except ollama.OllamaError as error:
             yield "event: error\ndata: " + json.dumps({"error": str(error)}, ensure_ascii=False) + "\n\n"
             return

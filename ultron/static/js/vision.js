@@ -23,6 +23,7 @@
   const empty = $("vision-empty");
   const form = $("vision-form");
   const prompt = $("vision-prompt");
+  const thinkingBtn = $("vision-thinking");
   const runBtn = $("vision-run");
   const stopBtn = $("vision-stop");
   const status = $("vision-status");
@@ -47,6 +48,13 @@
     savedDocId: null,
   };
 
+  let thinkingEnabled = false;
+  thinkingBtn?.addEventListener("click", () => {
+    if (state.busy) return;
+    thinkingEnabled = !thinkingEnabled;
+    thinkingBtn.setAttribute("aria-pressed", thinkingEnabled ? "true" : "false");
+  });
+
   const formatBytes = (bytes) => bytes >= 1024 * 1024
     ? `${(bytes / (1024 * 1024)).toFixed(1)} MB`
     : `${Math.max(1, Math.round(bytes / 1024))} KB`;
@@ -62,6 +70,7 @@
     runBtn.disabled = state.busy || !hasImage;
     runBtn.hidden = state.busy;
     stopBtn.hidden = !state.busy;
+    if (thinkingBtn) thinkingBtn.disabled = state.busy;
     input.disabled = state.busy;
     clearBtn.disabled = state.busy;
     replaceBtn.classList.toggle("is-disabled", state.busy);
@@ -257,6 +266,10 @@
     el.className = "vision-msg vision-msg--assistant is-waiting";
     el.innerHTML = `
       <div class="vision-msg__head"><span class="vision-msg__model"></span><span class="vision-msg__time"></span></div>
+      <div class="msg__thinking" hidden>
+        <div class="msg__thinking-label">Thinking</div>
+        <div class="msg__thinking-content"></div>
+      </div>
       <div class="vision-msg__body msg__body"><span class="vision-typing"><i></i><i></i><i></i></span> <span class="vision-msg__wait">Loading the vision model…</span></div>
       <div class="vision-msg__actions" hidden>
         <button class="btn btn--small" type="button" data-copy>Copy</button>
@@ -302,6 +315,7 @@
     const body = new FormData();
     body.append("image", state.upload.blob, state.upload.resized ? "image.jpg" : (state.original.name || "image.png"));
     body.append("prompt", question);
+    body.append("thinking", thinkingEnabled ? "1" : "0");
     if (history.length) body.append("history", JSON.stringify(history));
 
     state.busy = true;
@@ -312,6 +326,8 @@
 
     const started = performance.now();
     const msgEl = assistantTurn.el;
+    const thinkingWrap = msgEl.querySelector(".msg__thinking");
+    const thinkingEl = msgEl.querySelector(".msg__thinking-content");
     const bodyEl = msgEl.querySelector(".vision-msg__body");
     const timeEl = msgEl.querySelector(".vision-msg__time");
     const waitEl = msgEl.querySelector(".vision-msg__wait");
@@ -356,7 +372,15 @@
         while (boundary !== -1) {
           const event = parseSse(buffer.slice(0, boundary));
           buffer = buffer.slice(boundary + 2);
-          if (event && event.name === "token") {
+          if (event && event.name === "thinking") {
+            if (event.data.text) {
+              if (thinkingWrap) thinkingWrap.hidden = false;
+              if (thinkingEl) thinkingEl.textContent += event.data.text;
+              setStatus("Thinking…", "");
+              const nearBottom = thread.scrollHeight - thread.scrollTop - thread.clientHeight < 120;
+              if (nearBottom) scrollThread();
+            }
+          } else if (event && event.name === "token") {
             if (!firstToken) {
               firstToken = true;
               msgEl.classList.remove("is-waiting");
