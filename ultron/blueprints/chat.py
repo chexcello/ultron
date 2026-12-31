@@ -767,13 +767,16 @@ def _explicit_calendar_read_range(query, today=None):
         r"next 7 days|next 30 days)\b",
         text,
     )
+    month_names_pattern = (
+        r"(january|february|march|april|may|june|july|august|september|october|november|december)"
+    )
     month_match = re.search(
-        r"\b(january|february|march|april|may|june|july|august|september|october|november|december)"
-        r"(?:\s+(\d{4}))?\b",
+        r"\b(?:in|for|during|of)\s+(?:the\s+)?" + month_names_pattern + r"(?:\s+(20\d{2}))?\b",
         text,
     )
+    month_year_match = re.search(r"\b" + month_names_pattern + r"\s+(20\d{2})\b", text)
     year_month_match = re.search(r"\b(20\d{2})-(0[1-9]|1[0-2])\b", text)
-    if not period_match and not month_match and not year_month_match:
+    if not period_match and not month_match and not month_year_match and not year_month_match:
         return None
 
     # A period is sufficient evidence of a read request. This deliberately
@@ -813,15 +816,16 @@ def _explicit_calendar_read_range(query, today=None):
         year, month = int(year_month_match.group(1)), int(year_month_match.group(2))
         start = date(year, month, 1)
         end = (start.replace(day=28) + timedelta(days=4)).replace(day=1) - timedelta(days=1)
-    elif month_match:
+    elif month_match or month_year_match:
         month_names = {
             "january": 1, "february": 2, "march": 3, "april": 4,
             "may": 5, "june": 6, "july": 7, "august": 8,
             "september": 9, "october": 10, "november": 11, "december": 12,
         }
-        month = month_names[month_match.group(1)]
-        year = int(month_match.group(2)) if month_match.group(2) else today.year
-        if not month_match.group(2) and month < today.month:
+        matched_month = month_match or month_year_match
+        month = month_names[matched_month.group(1)]
+        year = int(matched_month.group(2)) if matched_month.group(2) else today.year
+        if not matched_month.group(2) and month < today.month:
             year += 1
         start = date(year, month, 1)
         end = (start.replace(day=28) + timedelta(days=4)).replace(day=1) - timedelta(days=1)
