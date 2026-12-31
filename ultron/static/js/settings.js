@@ -46,6 +46,14 @@
       if (accentVal) document.documentElement.dataset.accent = accentVal;
       if (fontVal) document.documentElement.dataset.font = fontVal;
 
+      // The sidebar engine card is shared across pages and otherwise stays stale
+      // after an AJAX settings save until the next full page render.
+      const defaultModel = formData.get("default_model");
+      if (defaultModel) {
+        const engineModel = document.getElementById("engine-model");
+        if (engineModel) engineModel.textContent = defaultModel;
+      }
+
       Ultron.toast(data.message || "Settings saved locally.", "success");
     } catch (error) {
       Ultron.toast(error.message || "Could not save settings.", "error");
