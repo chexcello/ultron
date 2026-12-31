@@ -17,7 +17,16 @@ fi
 
 echo "[ultron] Cloning repository into $INSTALL_DIR..."
 git clone "$REPO_URL" "$INSTALL_DIR"
-chmod +x "$INSTALL_DIR/run.sh" "$INSTALL_DIR/run-agent.sh"
+chmod +x "$INSTALL_DIR/run.sh" "$INSTALL_DIR/run-agent.sh" "$INSTALL_DIR/scripts/install-engines.sh"
+
+# Local engine for the Image tab (stable-diffusion.cpp). It is optional: a
+# failure here never stops the install. Set ULTRON_SKIP_ENGINES=1 to skip it
+# and run scripts/install-engines.sh later.
+if [ "${ULTRON_SKIP_ENGINES:-0}" != "1" ]; then
+  echo "[ultron] Installing the local image engine (stable-diffusion.cpp)..."
+  "$INSTALL_DIR/scripts/install-engines.sh" \
+    || echo "[ultron] The image engine was not installed. The Image tab needs it; run $INSTALL_DIR/scripts/install-engines.sh later."
+fi
 
 SHELL_NAME="$(basename "${SHELL:-bash}")"
 case "$SHELL_NAME" in

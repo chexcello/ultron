@@ -402,4 +402,118 @@
 
     if (audioHost.querySelector('[data-state="downloading"]')) refreshAudio();
   }
+
+  // Image models (stable-diffusion.cpp) — install, resume, cancel, uninstall.
+  const imageHost = document.getElementById("image-models");
+  if (imageHost) {
+    const STATE_LABELS = {
+      installed: "Installed",
+      downloading: "Downloading…",
+      unavailable: "Unavailable",
+      not_installed: "Not installed",
+    };
+    const mb = (bytes) => (bytes >= 1024 * 1024 * 1024
+      ? `${(bytes / (1024 * 1024 * 1024)).toFixed(2)} GB`
+      : `${(bytes / (1024 * 1024)).toFixed(bytes >= 100 * 1024 * 1024 ? 0 : 1)} MB`);
+    const sizeText = (row) => (row.approx_mb >= 1024 ? `~${(row.approx_mb / 1024).toFixed(1)} GB` : `~${row.approx_mb} MB`);
+    const select = document.getElementById("image_model");
+    const lastStatus = {};
+    let pollTimer = null;
+
+    const renderRow = (model) => {
+      const row = imageHost.querySelector(`[data-model-id="${model.id}"]`);
+      if (!row) return;
+      row.dataset.state = model.state;
+      row.querySelector('[data-role="state"]').textContent = STATE_LABELS[model.state] || model.state;
+      const install = row.querySelector('[data-model-action="install"]');
+      install.hidden = model.state !== "not_installed";
+      install.textContent = model.partial_bytes ? "Resume" : "Install";
+      row.querySelector('[data-model-action="cancel"]').hidden = model.state !== "downloading";
+      row.querySelector('[data-model-action="uninstall"]').hidden = model.state !== "installed";
+      row.querySelector(".audio-model__meta").textContent = `${sizeText(model)} · ${model.note}`;
+
+      const progress = row.querySelector('[data-role="progress"]');
+      const bar = row.querySelector('[data-role="bar"]');
+      const fill = bar.querySelector("span");
+      const label = row.querySelector('[data-role="label"]');
+      const job = model.download;
+      if (model.state === "downloading" && job) {
+        progress.hidden = false;
+        if (job.total) {
+          // Real byte counts as they arrive; no estimated percentages.
+          const pct = Math.min(100, Math.floor((job.downloaded * 100) / job.total));
+          bar.classList.remove("is-indeterminate");
+          fill.style.width = `${pct}%`;
+          label.textContent = `${pct}% · ${mb(job.downloaded)} of ${mb(job.total)}`;
+        } else {
+          bar.classList.add("is-indeterminate");
+          fill.style.width = "";
+          label.textContent = job.downloaded ? `${mb(job.downloaded)} downloaded` : "Starting download…";
+        }
+      } else if (model.state === "not_installed" && job && job.status === "failed") {
+        progress.hidden = false;
+        bar.classList.remove("is-indeterminate");
+        fill.style.width = "0%";
+        label.textContent = job.error || "Download failed.";
+      } else {
+        progress.hidden = true;
+      }
+
+      const previous = lastStatus[model.id];
+      if (previous === "downloading" && job) {
+        if (job.status === "installed") Ultron.toast(`${model.label} image model installed.`, "success");
+        else if (job.status === "failed") Ultron.toast(job.error || `${model.label} download failed.`, "error");
+        else if (job.status === "cancelled") Ultron.toast(`${model.label} download cancelled.`, "success");
+      }
+      lastStatus[model.id] = model.state;
+
+      if (select) {
+        const option = [...select.options].find((item) => item.value === model.id);
+        if (option) option.textContent = `${model.label} — ${model.note}${model.installed ? "" : " · not installed"}`;
+      }
+    };
+
+    const refresh = async () => {
+      try {
+        const status = await Ultron.api("/api/image/models");
+        status.models.forEach(renderRow);
+        if (window.UltronSelects && typeof window.UltronSelects.refresh === "function" && select) {
+          window.UltronSelects.refresh(select);
+        }
+        const downloading = status.models.some((model) => model.state === "downloading");
+        window.clearTimeout(pollTimer);
+        if (downloading) pollTimer = window.setTimeout(refresh, 1000);
+      } catch (error) {
+        window.clearTimeout(pollTimer);
+        pollTimer = window.setTimeout(refresh, 3000);
+      }
+    };
+
+    imageHost.querySelectorAll("[data-model-id]").forEach((row) => {
+      lastStatus[row.dataset.modelId] = row.dataset.state;
+    });
+
+    imageHost.addEventListener("click", async (event) => {
+      const button = event.target.closest("[data-model-action]");
+      if (!button) return;
+      const row = button.closest("[data-model-id]");
+      const id = row.dataset.modelId;
+      const action = button.dataset.modelAction;
+      const name = row.querySelector(".audio-model__name").textContent;
+      if (action === "uninstall" && !window.confirm(`Uninstall the ${name} image model? You can download it again later.`)) return;
+      button.disabled = true;
+      try {
+        await Ultron.api(`/api/image/models/${encodeURIComponent(id)}/${action}`, { method: "POST", body: {} });
+        if (action === "uninstall") Ultron.toast(`${name} image model removed.`, "success");
+        if (action === "install") lastStatus[id] = "downloading";
+      } catch (error) {
+        Ultron.toast(error.message || "Model action failed.", "error");
+      } finally {
+        button.disabled = false;
+        refresh();
+      }
+    });
+
+    if (imageHost.querySelector('[data-state="downloading"]')) refresh();
+  }
 })();

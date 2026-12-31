@@ -50,6 +50,8 @@ DEFAULT_SETTINGS = {
     "vision_model": DEFAULT_VISION_MODEL,
     # Local faster-whisper model for the Audio tab (not an Ollama model).
     "audio_model": "base",
+    # Local stable-diffusion.cpp model for the Image tab (not an Ollama model).
+    "image_model": "sdxs-512",
     "ollama_url": "http://localhost:11434",
     "system_prompt": (
         "You are ultron, a local-first AI assistant running on the user's machine. "

@@ -37,6 +37,13 @@ if ! .venv/bin/python -c "import faster_whisper, av; assert int(av.__version__.s
     || echo "[ultron] Could not install faster-whisper; the Audio tab will be unavailable."
 fi
 
+# Image generation (stable-diffusion.cpp) is an optional local program. It is
+# never required to start the app.
+ENGINES_DIR="${ULTRON_ENGINES_DIR:-$SCRIPT_DIR/instance/engines}"
+if [ ! -x "$ENGINES_DIR/stable-diffusion.cpp/sd-cli" ] && ! command -v sd-cli >/dev/null 2>&1; then
+  echo "[ultron] Image tab: stable-diffusion.cpp is not installed. Install it with: ./scripts/install-engines.sh"
+fi
+
 source "$SCRIPT_DIR/start-ollama.sh"
 ultron_start_ollama "$PYTHON_BIN"
 

@@ -233,6 +233,54 @@
       </div>
     </section>
 
+    <section class="panel settings-section settings-section--wide" id="image-settings">
+      <div class="settings-section__head">
+        <span class="settings-section__icon">{{ icon('image', 16) }}</span>
+        <div>
+          <h2>Image generation</h2>
+          <p>Local text-to-image with stable-diffusion.cpp on the CPU. Separate from audio transcription and the Ollama models.</p>
+        </div>
+      </div>
+      <div class="field">
+        <label for="image_model">Default image model</label>
+        <select id="image_model" name="image_model">
+          {% for row in image_status.models %}
+          <option value="{{ row.id }}"{% if image_model == row.id %} selected{% endif %}>{{ row.label }} — {{ row.note }}{% if not row.installed %} · not installed{% endif %}</option>
+          {% endfor %}
+        </select>
+        <span class="field__hint">Used by the Image tab. stable-diffusion.cpp runs on the CPU, one image at a time, and frees the model when the image is done. SDXS-512 is the smallest and fastest.</span>
+      </div>
+      <div class="field">
+        <label>Image models</label>
+        <span class="field__hint">Image models download from Hugging Face only when you click Install, are checked against their SHA-256, then run fully offline. They are large files: check your free disk space first.</span>
+        <div class="audio-models" id="image-models" data-model-manager="image" data-engine="{{ '1' if image_status.engine_available else '0' }}">
+          {% for row in image_status.models %}
+          <div class="audio-model" data-image-model="{{ row.id }}" data-model-id="{{ row.id }}" data-state="{{ row.state }}">
+            <div class="audio-model__info">
+              <span class="audio-model__name">{{ row.label }}</span>
+              <span class="audio-model__meta">{% if row.approx_mb >= 1024 %}~{{ '%.1f' % (row.approx_mb / 1024) }} GB{% else %}~{{ row.approx_mb }} MB{% endif %} · {{ row.note }}</span>
+            </div>
+            <span class="audio-model__state" data-role="state">{{ {'installed': 'Installed', 'downloading': 'Downloading…', 'unavailable': 'Unavailable', 'not_installed': 'Not installed'}[row.state] }}</span>
+            <div class="audio-model__actions">
+              <button class="btn btn--small" type="button" data-model-action="install"{% if row.state != 'not_installed' %} hidden{% endif %}>{% if row.partial_bytes %}Resume{% else %}Install{% endif %}</button>
+              <button class="btn btn--small" type="button" data-model-action="cancel"{% if row.state != 'downloading' %} hidden{% endif %}>Cancel</button>
+              <button class="btn btn--small btn--danger" type="button" data-model-action="uninstall"{% if row.state != 'installed' %} hidden{% endif %}>Uninstall</button>
+            </div>
+            <div class="audio-model__progress" data-role="progress" hidden>
+              <div class="vision-progress__bar" data-role="bar"><span></span></div>
+              <span class="vision-progress__label" data-role="label"></span>
+            </div>
+          </div>
+          {% endfor %}
+        </div>
+        {% if not image_status.engine_available %}
+        <span class="engine-check__state is-error" id="image-engine-state">{{ image_status.engine_error }}</span>
+        {% else %}
+        <span class="engine-check__state is-ok" id="image-engine-state">{{ image_status.engine }} found.</span>
+        {% endif %}
+      </div>
+    </section>
+
     <section class="panel settings-section settings-section--wide">
       <div class="settings-section__head">
         <span class="settings-section__icon">{{ icon('spark', 16) }}</span>
@@ -304,5 +352,5 @@
 {% endblock %}
 
 {% block scripts %}
-<script src="{{ url_for('static', filename='js/settings.js', v=4) }}" defer></script>
+<script src="{{ url_for('static', filename='js/settings.js', v=5) }}" defer></script>
 {% endblock %}
