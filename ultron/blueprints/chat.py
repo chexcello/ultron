@@ -756,7 +756,7 @@ def _temperature():
 
 
 def _is_possible_tool_call_prefix(candidate):
-    """Hold only prefixes that may be a structured tool call, not ordinary JSON/code."""
+    """Hold only the opening of a possible tool envelope until its first key is known."""
     candidate = (candidate or "").lstrip()
     lowered = candidate.casefold()
     if any(tag.startswith(lowered) or lowered.startswith(tag) for tag in ("<function", "<tool_call", "<tool>")):
@@ -777,9 +777,16 @@ def _is_possible_tool_call_prefix(candidate):
     key_match = re.match(r'"([^"]*)', remainder)
     if not key_match:
         return True
+
+    # Keep every wrapper/name field understood by parse_tool_call() private.
+    # As soon as a complete, unrelated first key is present, ordinary JSON can
+    # stream immediately instead of waiting for the closing brace.
     key = key_match.group(1).casefold()
-    tool_keys = ("ultron_tool", "ultrontool", "tool", "tool_name")
-    return any(tool_key.startswith(key) or key == tool_key for tool_key in tool_keys)
+    tool_keys = (
+        "ultron_tool", "ultrontool", "tool", "tool_name", "name",
+        "function_call", "tool_call", "call",
+    )
+    return any(tool_key.startswith(key) for tool_key in tool_keys)
 
 
 def _sse(event, data):
