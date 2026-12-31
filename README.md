@@ -9,6 +9,7 @@ Ultron is a local AI workspace for chat, research, writing, planning, and notes.
 - **Vision:** Upload an image and ask the local vision model to describe it, explain it, or read visible text. The vision model loads only when you use the Vision tab.
 - **Documents:** Write and edit documents, import common text formats and Word files, and export your work. Import images and scanned PDFs to extract their text with OCR.
 - **Notes, Calendar, Tasks, and Projects:** Keep everyday information together and ask chat to find or manage it when requested.
+- **Skills:** Save reusable instructions, run them in Chat with slash commands such as `/eli5`, or ask Chat to manage them.
 - **Memory and Evolution:** Review saved facts and preferences, and manage reusable approaches recorded from successful work.
 - **ultron-agent:** Run a separate terminal coding agent in a project directory. It can inspect and edit project files, work with Git, and run commands with confirmation for actions that need it.
 

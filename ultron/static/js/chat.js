@@ -447,16 +447,16 @@
     }
 
     if (!conversationId) {
+      if (input.readOnly) return;
+      input.readOnly = true;
       try {
         const data = await Ultron.api("/api/conversations", {
           method: "POST",
-          body: { message: content, thinking: thinkingEnabled },
+          body: { first_message: content },
         });
-        if (data && data.redirect) {
-          window.location.assign(data.redirect);
-          return;
-        }
+        window.location.assign(`/chat/${data.id}?autosend=1`);
       } catch (error) {
+        input.readOnly = false;
         Ultron.toast(error.message, "error");
       }
       return;
