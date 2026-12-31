@@ -390,6 +390,9 @@
       if (streamMetrics.ollama?.ollama_rounds) {
         console.table(streamMetrics.ollama.ollama_rounds);
       }
+      if (streamMetrics.ollama?.prompt_breakdown) {
+        console.info("[ULTRON prompt breakdown]", streamMetrics.ollama.prompt_breakdown);
+      }
     }
     return received;
   };
