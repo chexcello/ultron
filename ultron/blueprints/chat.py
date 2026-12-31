@@ -616,10 +616,11 @@ def _tool_prompt_categories(query):
         r"what can you do|what do you have access to|help me manage my workspace|"
         r"recent things|show me recent items|recent activity|recent stuff|what's new in my workspace)\b",
         text,
-    ) or (
-        len(text.split()) <= 8
-        and re.search(r"\b(?:it|that|this|them|those|same|again|yes|yep|go ahead)\b", text)
-    ):
+    ) or re.match(
+        r"^(?:yes|yep|yeah|sure|okay|ok|go ahead|do that|do it|continue|"
+        r"that one|this one|same again|try again)(?:[\s.!?,]|$)",
+        text,
+    ): 
         return None
 
     categories = set()
@@ -655,6 +656,17 @@ def _tool_prompt_categories(query):
         if re.search(pattern, text):
             categories.add(category)
 
+    # Written-note requests often use phrasing such as "save this as a note".
+    if re.search(r"\b(?:save|take|create|write)\b.{0,50}\bnotes?\b", text):
+        categories.add("notes_tools")
+
+    # Unknown requests retain the full tool set; only obvious small talk is safe to narrow.
+    if not categories and not re.match(
+        r"^(?:hi|hello|hey|thanks|thank you|good morning|good afternoon|good evening)(?:[\s.!?,]|$)",
+        text,
+    ):
+        return None
+
     # Planning a schedule often involves both calendar events and tasks.
     if re.search(r"\b(?:plan|organize)\b", text) and re.search(
         r"\b(?:week|day|schedule|routine)\b", text
@@ -681,6 +693,9 @@ def _filter_tool_prompt_sections(prompt, query):
         ("workspace_truthfulness", "\nWORKSPACE ACCESS AND TRUTHFULNESS (highest priority):"),
         ("local_clock", "\nMachine-local date and time:"),
         ("web_search", "\nWhen the user explicitly asks to search the web"),
+        ("long_term_memory", "\\n\\nLong-term memory about the user"),
+        ("experiences", "\\n\\nRelevant confirmed workflow experiences"),
+        ("prior_failures", "\\n\\nRelevant prior failures"),
     ]
     positions = []
     for name, marker in markers:
@@ -693,7 +708,8 @@ def _filter_tool_prompt_sections(prompt, query):
     for index in range(len(positions) - 1, -1, -1):
         start, name = positions[index]
         if name in categories or name in {
-            "local_capabilities", "workspace_truthfulness", "local_clock"
+            "local_capabilities", "workspace_truthfulness", "local_clock",
+            "long_term_memory", "experiences", "prior_failures"
         }:
             continue
         end = positions[index + 1][0] if index + 1 < len(positions) else len(prompt)
