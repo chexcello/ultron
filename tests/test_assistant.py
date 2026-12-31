@@ -478,6 +478,41 @@ class GlobalWorkspaceTests(unittest.TestCase):
         self.assertNotIn("Previous month event", body)
         self.assertNotIn("Next month event", body)
 
+    def test_short_calendar_period_query_bypasses_model_even_with_attached_document(self):
+        today = date.today()
+        next_month_start = (today.replace(day=28) + timedelta(days=4)).replace(day=1)
+        following_month_start = (next_month_start.replace(day=28) + timedelta(days=4)).replace(day=1)
+        self.client.post(
+            "/api/events",
+            json={"title": "Next month event", "date": next_month_start.isoformat()},
+        )
+        self.client.post(
+            "/api/events",
+            json={"title": "Following month event", "date": following_month_start.isoformat()},
+        )
+        document = self.client.post(
+            "/api/documents",
+            json={"title": "Calendar context", "content": "This document is unrelated."},
+        ).get_json()["document"]
+        conversation = self.client.post(
+            "/api/conversations",
+            json={"first_message": "Events next month", "document_id": document["id"]},
+        ).get_json()
+        with patch.object(
+            chat_blueprint.ollama,
+            "stream_chat",
+            side_effect=AssertionError("explicit calendar reads must use database records"),
+        ):
+            response = self.client.post(
+                f"/api/conversations/{conversation['id']}/stream",
+                json={},
+                buffered=True,
+            )
+        body = response.get_data(as_text=True)
+        self.assertIn("Checking your calendar", body)
+        self.assertIn("Next month event", body)
+        self.assertNotIn("Following month event", body)
+
     def test_explicit_calendar_period_ranges(self):
         today = date(2027, 1, 1)
         self.assertEqual(
@@ -486,6 +521,18 @@ class GlobalWorkspaceTests(unittest.TestCase):
         )
         self.assertEqual(
             chat_blueprint._explicit_calendar_read_range("Show my calendar next month", today),
+            {"date_from": "2027-02-01", "date_to": "2027-02-28"},
+        )
+        self.assertEqual(
+            chat_blueprint._explicit_calendar_read_range("Events next month", today),
+            {"date_from": "2027-02-01", "date_to": "2027-02-28"},
+        )
+        self.assertEqual(
+            chat_blueprint._explicit_calendar_read_range("What events do I have in March 2027?", today),
+            {"date_from": "2027-03-01", "date_to": "2027-03-31"},
+        )
+        self.assertEqual(
+            chat_blueprint._explicit_calendar_read_range("My calendar for 2027-02", today),
             {"date_from": "2027-02-01", "date_to": "2027-02-28"},
         )
         self.assertIsNone(
