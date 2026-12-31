@@ -55,6 +55,31 @@ class PromptCompositionTests(unittest.TestCase):
             {"documents_and_library_tools"},
         )
 
+
+    def test_workspace_mutations_require_matching_explicit_intent(self):
+        self.assertTrue(chat_blueprint._workspace_mutation_requested(
+            "Create a note titled Study plan"
+        ))
+        self.assertTrue(chat_blueprint._workspace_mutation_requested(
+            "Change my settings to use the dark theme"
+        ))
+        self.assertFalse(chat_blueprint._workspace_mutation_requested(
+            "How do I create a note?"
+        ))
+        self.assertTrue(chat_blueprint._tool_matches_workspace_mutation(
+            "create_note", "Create a note titled Study plan"
+        ))
+        self.assertFalse(chat_blueprint._tool_matches_workspace_mutation(
+            "create_task", "Create a note titled Study plan"
+        ))
+        self.assertFalse(chat_blueprint._tool_matches_workspace_mutation(
+            "delete_note", "Archive my note"
+        ))
+        self.assertTrue(chat_blueprint._tool_matches_workspace_mutation(
+            "update_note", "Archive my note"
+        ))
+
+
     def test_tool_prompt_filter_keeps_selected_sections_and_truthfulness(self):
         prompt = (
             "Core instructions. Use the documented JSON tool protocol."
@@ -431,6 +456,47 @@ class GlobalWorkspaceTests(unittest.TestCase):
         self.assertIn("Finish science project", tasks_body)
         self.assertNotIn("Actual saved note", tasks_body)
         self.assertNotIn("Editor-only file", tasks_body)
+
+
+    def test_note_write_is_not_confirmed_until_backend_tool_succeeds(self):
+        conversation = self.client.post(
+            "/api/conversations",
+            json={"first_message": "Create a note titled Study plan with content: Review algebra."},
+        ).get_json()
+        calls = []
+
+        def fake_stream_chat(**kwargs):
+            calls.append(kwargs["messages"])
+            if len(calls) == 1:
+                yield "I've created the note for you."
+            elif len(calls) == 2:
+                yield json.dumps({
+                    "ultron_tool": "create_note",
+                    "arguments": {"title": "Study plan", "content": "Review algebra."},
+                })
+            else:
+                yield "Created the Study plan note."
+
+        with patch.object(chat_blueprint.ollama, "stream_chat", fake_stream_chat):
+            response = self.client.post(
+                f"/api/conversations/{conversation['id']}/stream",
+                json={},
+                buffered=True,
+            )
+
+        body = response.get_data(as_text=True)
+        self.assertEqual(len(calls), 3)
+        self.assertNotIn("I've created the note for you.", body)
+        self.assertIn("Created the Study plan note.", body)
+        with self.app.app_context():
+            from ultron.db import get_db
+            note = get_db().execute(
+                "SELECT title, content FROM notes WHERE title = ?",
+                ("Study plan",),
+            ).fetchone()
+        self.assertIsNotNone(note)
+        self.assertEqual(note["content"], "Review algebra.")
+
 
     def test_calendar_month_question_reads_exact_month_without_model(self):
         today = date.today()
