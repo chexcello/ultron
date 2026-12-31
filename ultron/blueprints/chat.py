@@ -159,7 +159,7 @@ def _requests_productivity_mutation(text):
     normalized = (text or "").strip().casefold()
     if re.match(r"^(how|what|why|when|where)\b", normalized):
         return False
-    target = re.search(r"\b(?:calendar|events?|reminders?|tasks?)\b|\bremind me to\b", normalized)
+    target = re.search(r"\b(?:calendar|events?|appointments?|meetings?|agenda|reminders?|tasks?)\b|\bremind me to\b", normalized)
     action = re.search(
         r"\b(add|create|make|put|schedule|set up|remove|delete|complete|finish|mark|update|edit|change|move|reschedule|remind)\b",
         normalized,
@@ -172,7 +172,7 @@ def _workspace_mutation_domain(tool_name):
     if "calendar_event" in tool_name:
         return r"\b(?:calendar|events?|appointments?|meetings?|agenda)\b"
     if "task" in tool_name:
-        return r"\b(?:tasks?|to[ -]?dos?|assignments?|reminders?)\b"
+        return r"\b(?:tasks?|to[ -]?dos?|assignments?|reminders?)\b|\bremind me\b"
     if "project" in tool_name:
         return r"\bprojects?\b"
     if "note" in tool_name:
@@ -219,7 +219,7 @@ def _tool_matches_workspace_mutation(tool_name, text):
     if not domain or not re.search(domain, normalized):
         return False
     if tool_name.startswith("create_"):
-        action = r"\b(?:add|create|make|put|save|write|take|start|schedule|set up)\b"
+        action = r"\b(?:add|create|make|put|save|write|take|start|schedule|set up|remind)\b"
     elif tool_name.startswith("update_") or tool_name == "edit_document":
         action = r"\b(?:update|edit|revise|change|rename|move|reschedule|pin|archive|unarchive|complete|finish|mark|switch|set)\b"
     elif tool_name.startswith("delete_"):
