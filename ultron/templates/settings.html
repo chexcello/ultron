@@ -159,10 +159,11 @@
       </div>
       <div class="field" style="margin-top:12px;">
         <label>Install models through Ollama</label>
-        <span class="field__hint">The chat model and OCR model download only when you choose to install them.</span>
-        <div class="engine-check">
+        <span class="field__hint">The chat, OCR, and vision models download only when you choose to install them. The vision model is used only by the Vision tab.</span>
+        <div class="engine-check" style="flex-wrap:wrap;gap:8px;">
           <button class="btn btn--small" type="button" data-pull-model="chat">Install openbmb/minicpm5-2b</button>
           <button class="btn btn--small" type="button" data-pull-model="ocr">Install OCR model (MiniCPM)</button>
+          <button class="btn btn--small" type="button" data-pull-model="vision">Install vision model (MiniCPM-V 4.6)</button>
         </div>
         <span class="engine-check__state" id="model-pull-state" aria-live="polite"></span>
       </div>

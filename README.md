@@ -6,6 +6,7 @@ Ultron is a local AI workspace for chat, research, writing, planning, and notes.
 
 - **Chat:** Talk to a local model, search your workspace, and ask it to work with saved Ultron data. Optional web search is available for questions that need current information.
 - **Deep Research:** Search the web, read sources, and save a cited Markdown report in the research library.
+- **Vision:** Upload an image and ask the local vision model to describe it, explain it, or read visible text. The vision model loads only when you use the Vision tab.
 - **Documents:** Write and edit documents, import common text formats and Word files, and export your work. Import images and scanned PDFs to extract their text with OCR.
 - **Notes, Calendar, Tasks, and Projects:** Keep everyday information together and ask chat to find or manage it when requested.
 - **Memory and Evolution:** Review saved facts and preferences, and manage reusable approaches recorded from successful work.
@@ -53,7 +54,13 @@ For image OCR and scanned PDF pages, install **`openbmb/minicpm-ocr1.0`**:
 ollama pull openbmb/minicpm-ocr1.0
 ```
 
-The model names above do not include a `:latest` suffix. You can also install them from **Settings → AI engine** after Ollama is running. Ultron lists models Ollama has installed; choose your chat model there. Existing conversations continue using their own selected model.
+For the Vision tab (image questions and descriptions), install **`openbmb/minicpm-v4.6`**:
+
+```bash
+ollama pull openbmb/minicpm-v4.6
+```
+
+The model names above do not include a `:latest` suffix. You can also install them from **Settings → AI engine** after Ollama is running. Ultron lists models Ollama has installed; choose your chat model there. Existing conversations continue using their own selected model. The Vision tab uses its own vision model and does not load it for chat or other tabs.
 
 ## Start the web app
 

@@ -552,6 +552,54 @@
   }
 
   if (importButton && importFileInput) {
+    const importStatus = document.getElementById("doc-import-status");
+    const importStatusText = document.getElementById("doc-import-status-text");
+    const importStatusPct = document.getElementById("doc-import-status-pct");
+    const importStatusBar = document.getElementById("doc-import-status-bar");
+    const importBarFill = importStatusBar ? importStatusBar.querySelector("span") : null;
+
+    const setImportState = ({ text, tone = "", pct = null, indeterminate = true, visible = true }) => {
+      if (!importStatus) return;
+      importStatus.classList.toggle("is-visible", visible);
+      importStatusText.textContent = text;
+      importStatusText.className = "doc-import-status__text" + (tone ? ` is-${tone}` : "");
+      importStatusPct.textContent = pct === null ? "" : `${pct}%`;
+      importStatusBar.classList.toggle("is-indeterminate", indeterminate);
+      if (importBarFill) importBarFill.style.width = indeterminate ? "" : `${pct || 0}%`;
+    };
+
+    const importFile = (file) => new Promise((resolve, reject) => {
+      const folderVal = folderFilter.value === "none" ? null : (folderFilter.value || null);
+      const body = new FormData();
+      body.append("file", file);
+      if (folderVal) body.append("folder_id", folderVal);
+
+      const xhr = new XMLHttpRequest();
+      xhr.open("POST", "/api/documents/import");
+      xhr.setRequestHeader("Accept", "application/json");
+
+      xhr.upload.addEventListener("progress", (event) => {
+        if (event.lengthComputable && event.total > 0) {
+          const pct = Math.min(100, Math.round((event.loaded / event.total) * 100));
+          const stage = pct >= 100 ? "Upload complete. Processing file…" : "Uploading file…";
+          setImportState({ text: stage, pct, indeterminate: false });
+          if (pct >= 100) setImportState({ text: "Upload complete. Processing file (OCR can take a while)…", pct: 100, indeterminate: true });
+        } else {
+          setImportState({ text: "Uploading file…", pct: null, indeterminate: true });
+        }
+      });
+
+      xhr.addEventListener("load", () => {
+        let data = null;
+        try { data = JSON.parse(xhr.responseText || "null"); } catch { data = null; }
+        if (xhr.status >= 200 && xhr.status < 300) resolve(data);
+        else reject(new Error((data && data.error) || `Import failed (${xhr.status}).`));
+      });
+      xhr.addEventListener("error", () => reject(new Error("Import failed because the network request was interrupted.")));
+      xhr.addEventListener("abort", () => reject(new Error("Import was cancelled.")));
+      xhr.send(body);
+    });
+
     importButton.addEventListener("click", () => {
       importFileInput.click();
     });
@@ -559,20 +607,23 @@
     importFileInput.addEventListener("change", async () => {
       const file = importFileInput.files[0];
       if (!file) return;
-
+      importButton.disabled = true;
+      setImportState({ text: `Preparing ${file.name}…`, pct: 0, indeterminate: false });
       try {
-        const folderVal = folderFilter.value === "none" ? null : (folderFilter.value || null);
-        const body = new FormData();
-        body.append("file", file);
-        if (folderVal) body.append("folder_id", folderVal);
-        const result = await Ultron.api("/api/documents/import", { method: "POST", body });
-
+        const result = await importFile(file);
         if (result && result.document) {
+          setImportState({ text: "Import complete. Opening document…", tone: "success", pct: 100, indeterminate: false });
+          await refreshList();
           window.location.href = pageUrl(`doc=${result.document.id}`);
+          return;
         }
+        setImportState({ text: "Import finished, but no document was returned.", tone: "error", pct: 100, indeterminate: false });
       } catch (err) {
-        Ultron.toast("Failed to import document: " + (err.message || err), "error");
+        const message = err && err.message ? err.message : String(err);
+        setImportState({ text: `Import failed: ${message}`, tone: "error", pct: null, indeterminate: false });
+        Ultron.toast("Failed to import document: " + message, "error");
       } finally {
+        importButton.disabled = false;
         importFileInput.value = "";
       }
     });

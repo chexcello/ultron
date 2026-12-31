@@ -38,6 +38,13 @@
       <input type="file" id="doc-import-file" accept=".pdf,.docx,.txt,.md,.markdown,.mdx,.rst,.csv,.tsv,.json,.jsonl,.ipynb,.xml,.html,.htm,.css,.js,.mjs,.ts,.tsx,.jsx,.vue,.svelte,.py,.sql,.sh,.bash,.zsh,.java,.kt,.go,.rs,.c,.h,.cpp,.hpp,.php,.rb,.swift,.dart,.pl,.r,.yaml,.yml,.toml,.ini,.cfg,.conf,.log,.tex,.properties,.gradle,.mk,.png,.jpg,.jpeg,.webp" style="display:none" aria-label="Upload document, PDF, or image for OCR">
       <button class="btn btn--primary btn--block" type="button" id="new-document-btn-rail">{{ icon('plus', 14) }} New</button>
     </div>
+    <div class="doc-import-status" id="doc-import-status" aria-live="polite">
+      <div class="doc-import-status__row">
+        <span class="doc-import-status__text" id="doc-import-status-text">Importing…</span>
+        <span class="doc-import-status__pct" id="doc-import-status-pct"></span>
+      </div>
+      <div class="doc-import-status__bar is-indeterminate" id="doc-import-status-bar"><span></span></div>
+    </div>
     <div class="doc-list" id="doc-list" role="list">
       {% for doc in documents %}
       <a class="doc-item{% if selected_id == doc.id %} is-active{% endif %}" href="{{ url_for(documents_endpoint) }}?doc={{ doc.id }}" data-doc-id="{{ doc.id }}" role="listitem">

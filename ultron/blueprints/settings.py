@@ -279,9 +279,15 @@ def ollama_pull():
     data = request.get_json(silent=True) or {}
     model = data.get("model")
     settings = get_settings()
-    permitted = {settings.get("default_model", DEFAULT_MODEL), "openbmb/minicpm5-2b", settings.get("ocr_model", "openbmb/minicpm-ocr1.0")}
+    permitted = {
+        settings.get("default_model", DEFAULT_MODEL),
+        "openbmb/minicpm5-2b",
+        settings.get("ocr_model", "openbmb/minicpm-ocr1.0"),
+        settings.get("vision_model", "openbmb/minicpm-v4.6"),
+        "openbmb/minicpm-v4.6",
+    }
     if model not in permitted or not ollama.valid_model_name(model):
-        return jsonify(error="Only the configured chat or OCR model can be installed here."), 400
+        return jsonify(error="Only the configured chat, OCR, or vision model can be installed here."), 400
     base_url = settings.get("ollama_url", DEFAULT_SETTINGS["ollama_url"])
 
     def generate():

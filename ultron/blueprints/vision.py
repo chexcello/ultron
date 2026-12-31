@@ -1,0 +1,90 @@
+"""Vision tab: ask a local vision model about an uploaded image."""
+
+import base64
+import json
+
+from flask import Blueprint, Response, jsonify, render_template, request, stream_with_context
+
+from ..helpers import get_settings
+from ..services import ollama
+
+bp = Blueprint("vision", __name__)
+
+MAX_IMAGE_BYTES = 12 * 1024 * 1024
+MAX_PROMPT_LENGTH = 4000
+ALLOWED_MIME = {"image/png", "image/jpeg", "image/webp"}
+EXT_TO_MIME = {".png": "image/png", ".jpg": "image/jpeg", ".jpeg": "image/jpeg", ".webp": "image/webp"}
+
+
+@bp.get("/vision")
+def index():
+    settings = get_settings()
+    return render_template(
+        "vision.html",
+        page="vision",
+        page_title="Vision",
+        vision_model=settings.get("vision_model", "openbmb/minicpm-v4.6"),
+    )
+
+
+@bp.post("/api/vision/ask")
+def ask():
+    uploaded = request.files.get("image")
+    prompt = (request.form.get("prompt") or "").strip()
+    if not uploaded or not uploaded.filename:
+        return jsonify(error="Choose an image to analyze."), 400
+    if not prompt:
+        prompt = "Describe this image clearly and accurately. If there is text, transcribe it."
+    if len(prompt) > MAX_PROMPT_LENGTH:
+        return jsonify(error=f"Prompt must be {MAX_PROMPT_LENGTH} characters or fewer."), 400
+
+    filename = uploaded.filename.lower()
+    mime = uploaded.mimetype or ""
+    if mime not in ALLOWED_MIME:
+        for ext, mapped in EXT_TO_MIME.items():
+            if filename.endswith(ext):
+                mime = mapped
+                break
+    if mime not in ALLOWED_MIME:
+        return jsonify(error="Unsupported image type. Use PNG, JPG, or WebP."), 400
+
+    payload = uploaded.read()
+    if not payload:
+        return jsonify(error="The selected image is empty."), 400
+    if len(payload) > MAX_IMAGE_BYTES:
+        return jsonify(error="Image is too large (maximum 12 MB)."), 400
+
+    settings = get_settings()
+    model = settings.get("vision_model", "openbmb/minicpm-v4.6")
+    base_url = settings.get("ollama_url", "http://localhost:11434")
+    num_ctx = settings.get("num_ctx")
+    temperature = min(max(float(settings.get("temperature", "0.7")), 0.0), 2.0)
+
+    def generate():
+        yield "event: meta\ndata: " + json.dumps({"model": model}, ensure_ascii=False) + "\n\n"
+        chunks = []
+        try:
+            for token in ollama.describe_image(
+                base_url=base_url,
+                model=model,
+                image_bytes=payload,
+                prompt=prompt,
+                mime_type=mime,
+                num_ctx=num_ctx,
+                temperature=temperature,
+            ):
+                chunks.append(token)
+                yield "event: token\ndata: " + json.dumps({"token": token}, ensure_ascii=False) + "\n\n"
+        except ollama.OllamaError as error:
+            yield "event: error\ndata: " + json.dumps({"error": str(error)}, ensure_ascii=False) + "\n\n"
+            return
+        answer = "".join(chunks).strip()
+        if not answer:
+            yield "event: error\ndata: " + json.dumps({"error": "The vision model returned no answer."}, ensure_ascii=False) + "\n\n"
+            return
+        yield "event: done\ndata: " + json.dumps({"answer": answer, "model": model}, ensure_ascii=False) + "\n\n"
+
+    response = Response(stream_with_context(generate()), mimetype="text/event-stream")
+    response.headers["Cache-Control"] = "no-cache"
+    response.headers["X-Accel-Buffering"] = "no"
+    return response

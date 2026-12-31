@@ -9,11 +9,6 @@
   const emptyEl = document.getElementById("chat-empty");
   const form = document.getElementById("chat-form");
   const input = document.getElementById("chat-input");
-  const attachButton = document.getElementById("chat-attach");
-  const attachmentInput = document.getElementById("chat-attachment-file");
-  const attachmentChip = document.getElementById("chat-attachment");
-  const attachmentName = document.getElementById("chat-attachment-name");
-  const attachmentRemove = document.getElementById("chat-attachment-remove");
   const sendBtn = document.getElementById("chat-send");
   const stopBtn = document.getElementById("chat-stop");
   const thinkingBtn = document.getElementById("composer-thinking");
@@ -36,8 +31,6 @@
 
   let streaming = false;
   let activeController = null;
-  let pendingAttachment = null;
-  let uploadingAttachment = false;
   let thinkingEnabled = app.dataset.thinking === "1";
 
   const syncThinkingButton = () => {
@@ -443,42 +436,36 @@
     }
   };
 
-  form.addEventListener("submit", async (event) => {
+    form.addEventListener("submit", async (event) => {
     event.preventDefault();
-    if (streaming || uploadingAttachment) return;
+    if (streaming) return;
 
-    const content = input.value.trim() || (pendingAttachment
-      ? "Please improve the writing and clarity of this document. Return the complete revised file content."
-      : "");
+    const content = input.value.trim();
     if (!content) {
       input.focus();
       return;
     }
 
-    const documentId = pendingAttachment?.id || null;
-
     if (!conversationId) {
-      sendBtn.disabled = true;
       try {
-        const created = await Ultron.api("/api/conversations", {
+        const data = await Ultron.api("/api/conversations", {
           method: "POST",
-          body: { first_message: content, document_id: documentId },
+          body: { message: content, thinking: thinkingEnabled },
         });
-        window.location.href = `/chat/${created.id}?autosend=1`;
+        if (data && data.redirect) {
+          window.location.assign(data.redirect);
+          return;
+        }
       } catch (error) {
-        sendBtn.disabled = false;
         Ultron.toast(error.message, "error");
       }
       return;
     }
 
+    createMessage("user", content);
     input.value = "";
     autoResize();
-    createMessage("user", content, documentId, pendingAttachment ? `${pendingAttachment.title}${pendingAttachment.fileType}` : "");
-    pendingAttachment = null;
-    attachmentChip.hidden = true;
-    attachmentInput.value = "";
-    await startStream(content, documentId);
+    await startStream(content);
   });
 
   thinkingBtn?.addEventListener("click", async () => {
@@ -494,42 +481,6 @@
     }
   });
 
-  attachButton?.addEventListener("click", () => attachmentInput.click());
-  attachmentRemove?.addEventListener("click", () => {
-    pendingAttachment = null;
-    attachmentChip.hidden = true;
-    attachmentInput.value = "";
-  });
-  attachmentInput?.addEventListener("change", async () => {
-    const file = attachmentInput.files[0];
-    if (!file) return;
-    uploadingAttachment = true;
-    attachButton.disabled = true;
-    sendBtn.disabled = true;
-    try {
-      const body = new FormData();
-      body.append("file", file);
-      body.append("context", "chat");
-      const result = await Ultron.api("/api/documents/import", { method: "POST", body });
-      pendingAttachment = {
-        id: result.document.id,
-        title: result.document.title,
-        fileType: result.document.file_type,
-      };
-      attachmentName.textContent = `${result.document.title}${result.document.file_type}`;
-      attachmentChip.hidden = false;
-      Ultron.toast(result.notice || (result.document.file_type === ".docx"
-        ? "Word file added to this conversation. Advanced Word layout may not be preserved."
-        : "File added to this conversation."));
-    } catch (error) {
-      Ultron.toast(error.message, "error");
-      attachmentInput.value = "";
-    } finally {
-      attachButton.disabled = false;
-      sendBtn.disabled = streaming;
-      uploadingAttachment = false;
-    }
-  });
 
   input.addEventListener("keydown", (event) => {
     if (event.key === "Enter" && !event.shiftKey && !event.isComposing) {

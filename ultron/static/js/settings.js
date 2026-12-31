@@ -194,7 +194,11 @@
   document.querySelectorAll("[data-pull-model]").forEach((button) => {
     button.addEventListener("click", async () => {
       const state = document.getElementById("model-pull-state");
-      const model = button.dataset.pullModel === "ocr" ? "openbmb/minicpm-ocr1.0" : "openbmb/minicpm5-2b";
+      const model = button.dataset.pullModel === "ocr"
+        ? "openbmb/minicpm-ocr1.0"
+        : button.dataset.pullModel === "vision"
+          ? "openbmb/minicpm-v4.6"
+          : "openbmb/minicpm5-2b";
       button.disabled = true;
       state.textContent = `Connecting to Ollama to install ${model}…`;
       try {

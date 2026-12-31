@@ -69,16 +69,9 @@
     <div class="chat-error" id="chat-error" role="alert" hidden></div>
 
     <form class="composer" id="chat-form" autocomplete="off">
-      <div class="composer-attachment" id="chat-attachment" hidden>
-        <span class="composer-attachment__name" id="chat-attachment-name"></span>
-        <span class="composer-attachment__hint">Saved in Documents</span>
-        <button type="button" class="composer-attachment__remove" id="chat-attachment-remove" aria-label="Remove attachment">×</button>
-      </div>
-      <input type="file" id="chat-attachment-file" accept=".pdf,.docx,.txt,.md,.markdown,.mdx,.rst,.csv,.tsv,.json,.jsonl,.ipynb,.xml,.html,.htm,.css,.js,.mjs,.ts,.tsx,.jsx,.vue,.svelte,.py,.sql,.sh,.bash,.zsh,.java,.kt,.go,.rs,.c,.h,.cpp,.hpp,.php,.rb,.swift,.dart,.pl,.r,.yaml,.yml,.toml,.ini,.cfg,.conf,.log,.tex,.properties,.gradle,.mk,.png,.jpg,.jpeg,.webp" hidden>
       <div class="composer__field">
         <label class="sr-only" for="chat-input">Message ultron</label>
         <textarea id="chat-input" rows="1" placeholder="Message ultron…" maxlength="20000"></textarea>
-        <button class="icon-btn composer__attach" type="button" id="chat-attach" title="Attach a document or image for OCR" aria-label="Attach a document, PDF, or image for OCR">{{ icon('upload', 16) }}</button>
         <button class="icon-btn composer__stop" type="button" id="chat-stop" title="Stop generation" aria-label="Stop generation" hidden>{{ icon('close', 16) }}</button>
         <button class="composer__send" type="submit" id="chat-send" title="Send message" aria-label="Send message">{{ icon('send', 18) }}</button>
       </div>

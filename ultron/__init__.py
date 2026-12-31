@@ -41,6 +41,7 @@ def create_app(test_config=None):
     from .blueprints.search import bp as search_bp
     from .blueprints.tasks_projects import bp as tasks_projects_bp
     from .blueprints.settings import bp as settings_bp
+    from .blueprints.vision import bp as vision_bp
 
     for blueprint in (
         home_bp,
@@ -49,6 +50,7 @@ def create_app(test_config=None):
         search_bp,
         chat_bp,
         documents_bp,
+        vision_bp,
         calendar_bp,
         tasks_projects_bp,
         evolution_bp,

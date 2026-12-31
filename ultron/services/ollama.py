@@ -144,9 +144,9 @@ def ocr_image(base_url, model, image_bytes, mime_type="image/png", timeout=300, 
         }],
         "options": {"temperature": 0, "num_ctx": normalize_num_ctx(num_ctx or DEFAULT_NUM_CTX)},
     }
-    request = urlrequest.Request(f"{normalize_base_url(base_url)}/api/chat", data=json.dumps(payload).encode("utf-8"), headers={"Content-Type": "application/json", "Accept": "application/json"}, method="POST")
+    req = urlrequest.Request(f"{normalize_base_url(base_url)}/api/chat", data=json.dumps(payload).encode("utf-8"), headers={"Content-Type": "application/json", "Accept": "application/json"}, method="POST")
     try:
-        with urlrequest.urlopen(request, timeout=timeout) as response:
+        with urlrequest.urlopen(req, timeout=timeout) as response:
             result = json.loads(response.read().decode("utf-8"))
         text = ((result.get("message") or {}).get("content") or "").strip()
         if not text: raise OllamaError("The OCR model returned no text.")
@@ -159,6 +159,53 @@ def ocr_image(base_url, model, image_bytes, mime_type="image/png", timeout=300, 
     except (URLError, TimeoutError, OSError, ValueError) as error:
         if isinstance(error, OllamaError): raise
         raise OllamaError(f"OCR request failed: {error}") from error
+
+
+def describe_image(base_url, model, image_bytes, prompt, mime_type="image/png", timeout=300, num_ctx=None, temperature=0.2):
+    """Ask a vision model about an image and yield answer chunks."""
+    if len(image_bytes) > 12 * 1024 * 1024:
+        raise OllamaError("Image is too large (maximum 12 MB).")
+    payload = {
+        "model": model,
+        "messages": [{
+            "role": "user",
+            "content": (prompt or "Describe this image clearly and accurately.").strip(),
+            "images": [base64.b64encode(image_bytes).decode("ascii")],
+        }],
+        "stream": True,
+        "keep_alive": 0,
+        "options": {"temperature": temperature, "num_ctx": normalize_num_ctx(num_ctx or DEFAULT_NUM_CTX)},
+    }
+    req = urlrequest.Request(
+        f"{normalize_base_url(base_url)}/api/chat",
+        data=json.dumps(payload).encode("utf-8"),
+        headers={"Content-Type": "application/json", "Accept": "application/x-ndjson"},
+        method="POST",
+    )
+    try:
+        with urlrequest.urlopen(req, timeout=timeout) as response:
+            for raw_line in response:
+                line = raw_line.decode("utf-8", "replace").strip()
+                if not line:
+                    continue
+                try:
+                    event = json.loads(line)
+                except ValueError:
+                    continue
+                if event.get("error"):
+                    raise OllamaError(_friendly_error(str(event["error"]), model))
+                content = ((event.get("message") or {}).get("content") or "")
+                if content:
+                    yield content
+                if event.get("done"):
+                    break
+    except HTTPError as error:
+        detail = error.read().decode("utf-8", "replace")
+        try: detail = json.loads(detail).get("error", detail)
+        except ValueError: pass
+        raise OllamaError(_friendly_error(str(detail), model)) from error
+    except (URLError, TimeoutError, OSError) as error:
+        raise OllamaError(f"Cannot reach Ollama at {normalize_base_url(base_url)}. Make sure it is running (ollama serve).") from error
 
 
 

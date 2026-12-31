@@ -1,0 +1,77 @@
+{% extends "base.html" %}
+{% from "components/icons.html" import icon %}
+
+{% block content %}
+<div class="page-head">
+  <div>
+    <span class="label label--muted">WORKSPACE / VISION</span>
+    <h1 class="page-head__title">Vision<span class="accent">.</span></h1>
+    <p class="page-head__desc">Upload an image and ask the local vision model to describe it, explain it, or read visible text. The model is loaded only when you run a vision request.</p>
+  </div>
+  <div class="page-head__actions">
+    <span class="count-badge">{{ vision_model }}</span>
+  </div>
+</div>
+
+<div class="vision-layout" id="vision-app" data-model="{{ vision_model }}">
+  <section class="panel vision-panel">
+    <div class="vision-panel__head">
+      <div>
+        <span class="label label--muted">IMAGE</span>
+        <h2 class="vision-panel__title">Upload and ask</h2>
+      </div>
+      <span class="vision-model-note">Local model · runs on demand</span>
+    </div>
+
+    <form id="vision-form" class="vision-form" autocomplete="off">
+      <label class="vision-drop" id="vision-drop" for="vision-image">
+        <input type="file" id="vision-image" name="image" accept="image/png,image/jpeg,image/webp" class="vision-drop__input">
+        <div class="vision-drop__empty" id="vision-drop-empty">
+          <span class="vision-drop__icon">{{ icon('upload', 22) }}</span>
+          <strong>Choose an image</strong>
+          <span>PNG, JPG, or WebP. Click to select, or drop a file here.</span>
+        </div>
+        <img id="vision-preview" class="vision-preview" alt="Selected image preview" hidden>
+      </label>
+
+      <div class="field">
+        <label for="vision-prompt">Question</label>
+        <textarea id="vision-prompt" name="prompt" rows="4" maxlength="4000" placeholder="Describe this image. What stands out? If there is text, transcribe it."></textarea>
+        <span class="field__hint">Ask for a description, explanation, summary, or visible text. This uses the Vision model only.</span>
+      </div>
+
+      <div class="vision-actions">
+        <button class="btn btn--primary" type="submit" id="vision-run">{{ icon('spark', 14) }} Analyze image</button>
+        <button class="btn" type="button" id="vision-stop" hidden>Stop</button>
+        <button class="btn" type="button" id="vision-clear">Clear</button>
+        <span class="vision-status" id="vision-status" role="status" aria-live="polite">Ready.</span>
+      </div>
+      <div class="vision-progress" id="vision-progress" hidden>
+        <div class="vision-progress__bar is-indeterminate" id="vision-progress-bar"><span></span></div>
+        <span class="vision-progress__label" id="vision-progress-label">Preparing request…</span>
+      </div>
+    </form>
+  </section>
+
+  <section class="panel vision-panel">
+    <div class="vision-panel__head">
+      <div>
+        <span class="label label--muted">ANSWER</span>
+        <h2 class="vision-panel__title">Model response</h2>
+      </div>
+      <button class="btn btn--small" type="button" id="vision-copy" disabled>Copy</button>
+    </div>
+    <div class="vision-answer" id="vision-answer" aria-live="polite">
+      <div class="vision-answer__empty" id="vision-answer-empty">
+        <p>The answer will appear here. For low-end PCs, keep other heavy model tasks closed while using Vision.</p>
+      </div>
+      <div class="vision-answer__body" id="vision-answer-body"></div>
+    </div>
+  </section>
+</div>
+{% endblock %}
+
+{% block scripts %}
+<script src="{{ url_for('static', filename='js/markdown.js', v=2) }}" defer></script>
+<script src="{{ url_for('static', filename='js/vision.js', v=1) }}" defer></script>
+{% endblock %}
