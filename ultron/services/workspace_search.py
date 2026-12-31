@@ -176,6 +176,8 @@ def _explicit_workspace_types(query):
         "calendar": r"\b(?:calendar|events?)\b",
         "research": r"\b(?:research|reports?)\b",
         "memories": r"\bmemories?\b",
+        "settings": r"\bsettings?\b",
+        "evolution": r"\b(?:evolution|experiences?|learning history)\b",
     }
     return [kind for kind, pattern in patterns.items() if re.search(pattern, text)]
 
@@ -200,6 +202,8 @@ def _is_workspace_listing_request(query):
         "calendar": r"\b(?:calendar|events?)\b",
         "research": r"\b(?:research|reports?)\b",
         "memories": r"\bmemories?\b",
+        "settings": r"\bsettings?\b",
+        "evolution": r"\b(?:evolution|experiences?|learning history)\b",
     }.values():
         remainder = re.sub(pattern, " ", remainder)
     return not re.sub(r"[\W_]+", " ", remainder).strip()
@@ -233,7 +237,7 @@ def workspace_listing_reply(db, query, limit=8):
     lower_query = (query or "").casefold()
     kinds = _explicit_workspace_types(lower_query)
     list_request = _is_workspace_listing_request(lower_query)
-    if not kinds or not list_request or "memories" in kinds:
+    if not kinds or not list_request or set(kinds) & {"memories", "settings", "evolution"}:
         return None
 
     items = _direct_workspace_rows(db, kinds, limit)
@@ -263,8 +267,9 @@ def retrieve_context(db, query, max_items=6, max_characters=5000, include_memori
     explicit_types = _explicit_workspace_types(lower_query)
     list_request = _is_workspace_listing_request(lower_query)
     # An explicitly named workspace must not be polluted by other tabs.
+    searchable_types = [kind for kind in explicit_types if kind in SEARCH_TYPES and (include_memories or kind != "memories")]
     if explicit_types:
-        types = [kind for kind in explicit_types if include_memories or kind != "memories"]
+        types = searchable_types
     else:
         types = None if include_memories else [kind for kind in SEARCH_TYPES if kind != "memories"]
     if explicit_types and not types:
@@ -275,10 +280,10 @@ def retrieve_context(db, query, max_items=6, max_characters=5000, include_memori
     seen = set()
 
     # Listing/recent requests use direct database rows, not FTS keyword guesses.
-    direct_types = [kind for kind in explicit_types if kind != "memories"]
+    direct_types = [kind for kind in searchable_types if kind != "memories"]
     if direct_types and list_request:
         direct_rows = _direct_workspace_rows(db, direct_types, max_items)
-        allowed_sources = {SEARCH_TYPES[k][0] for k in explicit_types}
+        allowed_sources = {SEARCH_TYPES[k][0] for k in searchable_types}
         for item in direct_rows:
             if item["type"] not in allowed_sources:
                 continue
@@ -291,7 +296,7 @@ def retrieve_context(db, query, max_items=6, max_characters=5000, include_memori
                 total += len(content)
 
     for item in result["results"]:
-        if explicit_types and item["type"] not in {SEARCH_TYPES[k][0] for k in explicit_types}:
+        if explicit_types and item["type"] not in {SEARCH_TYPES[k][0] for k in searchable_types}:
             continue
         if (item["type"], item["id"]) in seen:
             continue
@@ -323,7 +328,7 @@ def retrieve_context(db, query, max_items=6, max_characters=5000, include_memori
             f"ORDER BY {recent_order} LIMIT 16", (cutoff, cutoff, cutoff, cutoff)
         ).fetchall()
         for row in recent_rows:
-            if explicit_types and row["source"] not in {SEARCH_TYPES[k][0] for k in explicit_types}:
+            if explicit_types and row["source"] not in {SEARCH_TYPES[k][0] for k in searchable_types}:
                 continue
             item = _resolve(db, row["source"], row["id"], row["title"], row["content"])
             key = (item["type"], item["id"]) if item else None
