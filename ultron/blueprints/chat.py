@@ -755,19 +755,19 @@ def _system_prompt(query):
 def _prompt_character_breakdown(prompt):
     """Estimate which system-prompt sections contribute the most characters."""
     markers = [
-        ("calendar_and_memory_tools", "\\nYou can manage the user's calendar directly"),
-        ("task_tools", "\\nTask tools:"),
-        ("notes_tools", "\\nNotes tools:"),
-        ("documents_and_library_tools", "\\nLibrary search:"),
-        ("settings_tools", "\\nSettings tools:"),
-        ("evolution_tools", "\\nEvolution tools:"),
-        ("local_capabilities", "\\nYou do not have tools"),
-        ("workspace_truthfulness", "\\nWORKSPACE ACCESS AND TRUTHFULNESS"),
-        ("local_clock", "\\nMachine-local date and time:"),
-        ("web_search", "\\nWhen the user explicitly asks to search the web"),
-        ("long_term_memory", "\\n\\nLong-term memory about the user"),
-        ("experiences", "\\n\\nRelevant confirmed workflow experiences"),
-        ("prior_failures", "\\n\\nRelevant prior failures"),
+        ("calendar_and_memory_tools", "\nYou can manage the user's calendar directly"),
+        ("task_tools", "\nTask tools:"),
+        ("notes_tools", "\nNotes tools:"),
+        ("documents_and_library_tools", "\nLibrary search:"),
+        ("settings_tools", "\nSettings tools:"),
+        ("evolution_tools", "\nEvolution tools:"),
+        ("local_capabilities", "\nYou do not have tools"),
+        ("workspace_truthfulness", "\nWORKSPACE ACCESS AND TRUTHFULNESS"),
+        ("local_clock", "\nMachine-local date and time:"),
+        ("web_search", "\nWhen the user explicitly asks to search the web"),
+        ("long_term_memory", "\n\nLong-term memory about the user"),
+        ("experiences", "\n\nRelevant confirmed workflow experiences"),
+        ("prior_failures", "\n\nRelevant prior failures"),
     ]
     sections = [(0, "core_instructions")]
     for name, marker in markers:
