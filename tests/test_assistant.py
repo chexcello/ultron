@@ -45,10 +45,18 @@ class PromptCompositionTests(unittest.TestCase):
             chat_blueprint._tool_prompt_categories("Search the web for recent Linux news"),
             {"web_search"},
         )
+        self.assertEqual(
+            chat_blueprint._tool_prompt_categories("Help me organize my week"),
+            {"calendar_tools", "task_tools"},
+        )
+        self.assertEqual(
+            chat_blueprint._tool_prompt_categories("Find my old conversation"),
+            {"documents_and_library_tools"},
+        )
 
     def test_tool_prompt_filter_keeps_selected_sections_and_truthfulness(self):
         prompt = (
-            "Core instructions."
+            "Core instructions. Use the documented JSON tool protocol."
             "\nYou can manage the user's calendar directly. Calendar tools."
             "\nMemory tools: read_memory(...)."
             "\nTask tools: create_task(...)."
@@ -63,6 +71,7 @@ class PromptCompositionTests(unittest.TestCase):
         )
         task_prompt = chat_blueprint._filter_tool_prompt_sections(prompt, "Create a task")
         self.assertIn("Task tools:", task_prompt)
+        self.assertIn("documented JSON tool protocol", task_prompt)
         self.assertIn("WORKSPACE ACCESS AND TRUTHFULNESS", task_prompt)
         self.assertNotIn("Calendar tools.", task_prompt)
         self.assertNotIn("Memory tools:", task_prompt)
