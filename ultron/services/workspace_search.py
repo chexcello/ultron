@@ -211,7 +211,7 @@ def workspace_listing_reply(db, query, limit=8):
         r"\b(?:recent|recently|latest|newest|show|list|what are|do i have|which)\b",
         lower_query,
     ) is not None
-    if not kinds or not list_request:
+    if not kinds or not list_request or "memories" in kinds:
         return None
 
     items = _direct_workspace_rows(db, kinds, limit)
