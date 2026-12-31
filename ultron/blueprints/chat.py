@@ -752,6 +752,35 @@ def _system_prompt(query):
     return prompt
 
 
+def _prompt_character_breakdown(prompt):
+    """Estimate which system-prompt sections contribute the most characters."""
+    markers = [
+        ("calendar_and_memory_tools", "\\nYou can manage the user's calendar directly"),
+        ("task_tools", "\\nTask tools:"),
+        ("notes_tools", "\\nNotes tools:"),
+        ("documents_and_library_tools", "\\nLibrary search:"),
+        ("settings_tools", "\\nSettings tools:"),
+        ("evolution_tools", "\\nEvolution tools:"),
+        ("local_capabilities", "\\nYou do not have tools"),
+        ("workspace_truthfulness", "\\nWORKSPACE ACCESS AND TRUTHFULNESS"),
+        ("local_clock", "\\nMachine-local date and time:"),
+        ("web_search", "\\nWhen the user explicitly asks to search the web"),
+        ("long_term_memory", "\\n\\nLong-term memory about the user"),
+        ("experiences", "\\n\\nRelevant confirmed workflow experiences"),
+        ("prior_failures", "\\n\\nRelevant prior failures"),
+    ]
+    sections = [(0, "core_instructions")]
+    for name, marker in markers:
+        position = prompt.find(marker)
+        if position >= 0:
+            sections.append((position, name))
+    sections.sort()
+    return {
+        name: (sections[index + 1][0] if index + 1 < len(sections) else len(prompt)) - start
+        for index, (start, name) in enumerate(sections)
+    }
+
+
 def _temperature():
     settings = get_settings()
     try:
@@ -952,10 +981,8 @@ def api_stream_reply(conversation_id):
         ).fetchone()
         if active_document and len(active_document["content"]) > MAX_CHAT_ATTACHMENT_LENGTH:
             return jsonify(error=f"The attached document is now longer than {MAX_CHAT_ATTACHMENT_LENGTH:,} characters. Open it in Documents to continue editing."), 400
-    chat_messages = [{
-        "role": "system",
-        "content": _system_prompt(latest_user_message),
-    }]
+    system_prompt = _system_prompt(latest_user_message)
+    chat_messages = [{"role": "system", "content": system_prompt}]
     for row in reversed(history):
         if row["role"] in ("user", "assistant"):
             if row["role"] == "assistant" and any(
@@ -986,6 +1013,29 @@ def api_stream_reply(conversation_id):
                 message_content += "\n\n" + "\n".join(lines)
             chat_messages.append({"role": row["role"], "content": message_content})
 
+
+    workspace_context_chars = sum(
+        len(item.get("snippet", "")) for item in workspace_context
+    )
+    attached_document_chars = 0
+    if active_document_id:
+        attached_row = db.execute(
+            "SELECT length(content) AS content_length FROM documents WHERE id = ?",
+            (active_document_id,),
+        ).fetchone()
+        attached_document_chars = attached_row["content_length"] if attached_row else 0
+    conversation_message_chars = sum(
+        len(message.get("content", "")) for message in chat_messages[1:]
+    )
+    prompt_breakdown = {
+        "system_prompt_chars": len(system_prompt),
+        "system_prompt_sections": _prompt_character_breakdown(system_prompt),
+        "conversation_messages_chars_including_context": conversation_message_chars,
+        "workspace_excerpt_text_chars": workspace_context_chars,
+        "attached_document_content_chars": attached_document_chars,
+        "total_prompt_chars": sum(len(message.get("content", "")) for message in chat_messages),
+        "message_count": len(chat_messages),
+    }
 
     attachment_meta = None
     if requested_document_id:
@@ -1119,6 +1169,7 @@ def api_stream_reply(conversation_id):
                     ),
                     "ollama_prompt_eval_count": ollama_metrics.get("prompt_eval_count"),
                     "ollama_prompt_eval_duration_ns": ollama_metrics.get("prompt_eval_duration"),
+                    "ollama_load_duration_ns": ollama_metrics.get("load_duration"),
                 })
                 round_text = "".join(round_chunks).strip()
                 # Parse the complete response even when the model starts with prose.
@@ -1282,7 +1333,10 @@ def api_stream_reply(conversation_id):
         finished_at = now_str()
         message_id = _persist_reply(database_path, conversation_id, reply, finished_at, requested_document_id)
         if stream_diagnostics:
-            yield _sse("diagnostics", {"ollama_rounds": stream_diagnostics})
+            yield _sse("diagnostics", {
+                "ollama_rounds": stream_diagnostics,
+                "prompt_breakdown": prompt_breakdown,
+            })
         yield _sse(
             "done",
             {
