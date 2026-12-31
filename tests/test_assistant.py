@@ -133,18 +133,18 @@ class WorkspaceToolTests(unittest.TestCase):
             ]["title"],
             "Planning",
         )
-        proposal = execute_tool(
+        edited = execute_tool(
             str(self.database),
             "edit_document",
             {"id": document["id"], "content": "Revised\ncontent"},
         )
-        self.assertTrue(proposal["requires_user_approval"])
-        self.assertEqual(proposal["proposal"]["content"], "Revised\ncontent")
+        self.assertTrue(edited["updated"])
+        self.assertEqual(edited["document"]["content"], "Revised\ncontent")
         self.assertEqual(
             execute_tool(str(self.database), "read_document", {"id": document["id"]})[
                 "document"
             ]["content"],
-            "  first line\nsecond line  ",
+            "Revised\ncontent",
         )
         self.assertEqual(
             execute_tool(str(self.database), "search_workspace", {"query": "first line"})[
