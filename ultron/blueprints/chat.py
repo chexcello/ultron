@@ -3,6 +3,7 @@
 import json
 import re
 import sqlite3
+import time
 from concurrent.futures import ThreadPoolExecutor
 from datetime import date, datetime, timedelta
 from urllib.parse import quote, quote_plus
@@ -1019,10 +1020,16 @@ def api_stream_reply(conversation_id):
             failed_tool_signatures = set()
             requires_productivity_mutation = _requests_productivity_mutation(latest_user_message)
             productivity_mutation_succeeded = False
+            stream_diagnostics = []
             while True:
                 round_chunks = []
                 decided = False
                 structured_candidate = False
+                ollama_started = time.perf_counter()
+                ollama_first_chunk_ms = None
+                ollama_chunk_count = 0
+                ollama_character_count = 0
+                ollama_metrics = {}
                 for token in ollama.stream_chat(
                     base_url=base_url,
                     model=model,
@@ -1031,10 +1038,16 @@ def api_stream_reply(conversation_id):
                     include_thinking=True,
                     think=thinking,
                     num_ctx=num_ctx,
+                    metrics_callback=ollama_metrics.update,
                 ):
                     if isinstance(token, dict) and token.get("type") == "thinking":
                         yield _sse("thinking", {"text": token.get("text", "")})
                         continue
+                    if isinstance(token, str) and token:
+                        if ollama_first_chunk_ms is None:
+                            ollama_first_chunk_ms = (time.perf_counter() - ollama_started) * 1000
+                        ollama_chunk_count += 1
+                        ollama_character_count += len(token)
                     round_chunks.append(token)
                     if not decided:
                         candidate = "".join(round_chunks).lstrip()
@@ -1053,6 +1066,22 @@ def api_stream_reply(conversation_id):
                     ):
                         yield _sse("token", {"token": token})
 
+                ollama_elapsed_ms = (time.perf_counter() - ollama_started) * 1000
+                stream_diagnostics.append({
+                    "ollama_first_chunk_ms": round(ollama_first_chunk_ms, 2) if ollama_first_chunk_ms is not None else None,
+                    "ollama_generation_ms": round(ollama_elapsed_ms, 2),
+                    "ollama_chunks": ollama_chunk_count,
+                    "ollama_characters": ollama_character_count,
+                    "ollama_eval_count": ollama_metrics.get("eval_count"),
+                    "ollama_eval_duration_ns": ollama_metrics.get("eval_duration"),
+                    "ollama_tokens_per_second": (
+                        round(ollama_metrics["eval_count"] / (ollama_metrics["eval_duration"] / 1_000_000_000), 2)
+                        if ollama_metrics.get("eval_count") and ollama_metrics.get("eval_duration")
+                        else None
+                    ),
+                    "ollama_prompt_eval_count": ollama_metrics.get("prompt_eval_count"),
+                    "ollama_prompt_eval_duration_ns": ollama_metrics.get("prompt_eval_duration"),
+                })
                 round_text = "".join(round_chunks).strip()
                 # Parse the complete response even when the model starts with prose.
                 # Small local models often preface their JSON tool call despite the
@@ -1214,6 +1243,8 @@ def api_stream_reply(conversation_id):
 
         finished_at = now_str()
         message_id = _persist_reply(database_path, conversation_id, reply, finished_at, requested_document_id)
+        if stream_diagnostics:
+            yield _sse("diagnostics", {"ollama_rounds": stream_diagnostics})
         yield _sse(
             "done",
             {
