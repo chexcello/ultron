@@ -22,6 +22,61 @@ from ultron.services.workspace_tools import (
 )
 
 
+class PromptCompositionTests(unittest.TestCase):
+    def test_tool_prompt_categories_select_only_relevant_groups(self):
+        self.assertEqual(chat_blueprint._tool_prompt_categories("Hello there"), set())
+        self.assertEqual(
+            chat_blueprint._tool_prompt_categories("Create a task for Friday"),
+            {"task_tools"},
+        )
+        self.assertEqual(
+            chat_blueprint._tool_prompt_categories("Please save this as a note"),
+            {"notes_tools"},
+        )
+        self.assertEqual(
+            chat_blueprint._tool_prompt_categories("What's on my calendar tomorrow?"),
+            {"calendar_and_memory_tools"},
+        )
+        self.assertEqual(
+            chat_blueprint._tool_prompt_categories("Search the web for recent Linux news"),
+            {"web_search"},
+        )
+
+    def test_tool_prompt_filter_keeps_selected_sections_and_truthfulness(self):
+        prompt = (
+            "Core instructions."
+            "\nYou can manage the user's calendar directly. Calendar tools."
+            "\nTask tools: create_task(...)."
+            "\nNotes tools: create_note(...)."
+            "\nLibrary search: search_library(...)."
+            "\nSettings tools: read_settings()."
+            "\nEvolution tools: read_experiences(...)."
+            "\nYou do not have tools for the user's computer files, shell, or Git repositories."
+            "\nWORKSPACE ACCESS AND TRUTHFULNESS (highest priority): Use matching tools."
+            "\nMachine-local date and time: today."
+            "\nWhen the user explicitly asks to search the web, results are supplied."
+        )
+        task_prompt = chat_blueprint._filter_tool_prompt_sections(prompt, "Create a task")
+        self.assertIn("Task tools:", task_prompt)
+        self.assertIn("WORKSPACE ACCESS AND TRUTHFULNESS", task_prompt)
+        self.assertNotIn("Calendar tools.", task_prompt)
+        self.assertNotIn("Notes tools:", task_prompt)
+        self.assertNotIn("Settings tools:", task_prompt)
+        self.assertNotIn("Evolution tools:", task_prompt)
+
+    def test_broad_workspace_requests_keep_all_tool_sections(self):
+        prompt = (
+            "Core instructions."
+            "\nYou can manage the user's calendar directly. Calendar tools."
+            "\nTask tools: create_task(...)."
+            "\nNotes tools: create_note(...)."
+        )
+        self.assertEqual(
+            chat_blueprint._filter_tool_prompt_sections(prompt, "Show me everything in my workspace"),
+            prompt,
+        )
+
+
 class WorkspaceToolTests(unittest.TestCase):
     def setUp(self):
         self.temporary = tempfile.TemporaryDirectory()
