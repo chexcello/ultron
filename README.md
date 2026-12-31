@@ -14,6 +14,20 @@ Ultron is a local AI workspace for chat, research, writing, planning, and notes.
 - **Memory and Evolution:** Review saved facts and preferences, and manage reusable approaches recorded from successful work.
 - **ultron-agent:** Run a separate terminal coding agent in a project directory. It can inspect and edit project files, work with Git, and run commands with confirmation for actions that need it.
 
+## Quick start
+
+1. Install [Ollama](https://ollama.com/download) and pull a chat model: `ollama pull openbmb/minicpm5-2b`.
+2. Install Ultron on Linux or macOS:
+
+   ```bash
+   curl -fsSL https://raw.githubusercontent.com/chexcello/ultron/main/install.sh | bash
+   ```
+
+3. Open a new terminal and run `ultron`, then open <http://127.0.0.1:5000>.
+4. Optional: install the OCR and Vision models from **Settings → AI engine**, and a Whisper model from **Settings → Audio transcription** for the Audio tab.
+
+The sections below cover each step in more detail.
+
 ## Requirements
 
 - Python 3.10 or newer
@@ -124,6 +138,15 @@ The agent starts in the current directory. It can read and edit project files, s
 
 In the agent, use `/help` to see available commands. Handy commands include `/tools` to list tools, `/models` to see installed models, `/model NAME` to switch models, `/cwd PATH` to change directories, `/undo` to revert its last file change, and `/status` to inspect the current session.
 
+Long tasks need room in the model's context window. If the agent warns that older tool output was left out, raise the context with `/context 16k` or `/context 32k` (larger values use more memory and can slow a local model), or start fresh with `/clear`. Use `/think on` or `/think off` to toggle reasoning on models that support it.
+
+Optional environment variables for the agent:
+
+- `ULTRON_MODEL`: the model to start with, instead of the default chosen in Settings.
+- `ULTRON_OLLAMA_URL`: the Ollama URL (default `http://localhost:11434`).
+- `ULTRON_REQUEST_TIMEOUT`: seconds to wait for one model reply before giving up (default `600`). Press Ctrl+C to stop a reply at any time.
+- `ULTRON_KEEP_ALIVE`: how long Ollama keeps the agent's model loaded between requests (default `30m`).
+
 ## Local data and privacy
 
 Ultron stores its database at `instance/ultron.db` inside the Ultron repository. The web app listens on `127.0.0.1:5000`, and chat inference uses the Ollama URL configured in **Settings**. Web search is optional; when enabled, search queries are sent to DuckDuckGo. Audio transcription runs locally; the only network access is the model download from Hugging Face when you click **Install**.
@@ -138,6 +161,7 @@ The web assistant works with Ultron’s built-in workspace data. It does not bro
 - **Audio tab says faster-whisper is not installed:** Restart with `run.sh`, or run `.venv/bin/pip install -r requirements.txt`.
 - **Audio model download failed:** Check your internet connection and click **Install** again; it resumes where it stopped.
 - **Audio file could not be read:** The file may be damaged or in an unusual format. Convert it to MP3 or WAV and try again.
+- **ultron-agent stops partway through a long task:** Raise the context with `/context 16k` or `/context 32k` if your machine has the memory, or run `/clear` and continue in a fresh session. On a slow machine, set a longer `ULTRON_REQUEST_TIMEOUT`.
 - **Python dependencies changed:** Restart with `run.sh` or `run-agent.sh` so the launcher can update the virtual environment.
 
 ## License
