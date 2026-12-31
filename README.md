@@ -81,11 +81,7 @@ You can also install them from **Settings → AI engine** after Ollama is runnin
 
 ### Local image engine
 
-The Image tab does not use Ollama. It runs [stable-diffusion.cpp](https://github.com/leejet/stable-diffusion.cpp) (`sd-cli`). The Linux and macOS installer sets it up. To install it yourself, or again later, run this from the ULTRON folder:
-
-```bash
-./scripts/install-engines.sh
-```
+The Image tab does not use Ollama. It runs [stable-diffusion.cpp](https://github.com/leejet/stable-diffusion.cpp) (`sd-cli`). The Linux and macOS installer sets it up.
 
 On Linux x86_64 and Apple Silicon Macs, stable-diffusion.cpp uses one of the project's official prebuilt releases, checked against its SHA-256. The script picks the one for your graphics card, so images are made on the GPU:
 
