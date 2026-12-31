@@ -1,4 +1,4 @@
-/* Audio tab — play a recording, stream a local faster-whisper transcript,
+/* Audio tab — play a recording, stream a local whisper.cpp transcript,
    and jump through it by timestamp. */
 
 (() => {
@@ -70,6 +70,7 @@
     busy: false,
     controller: null,
     loadToken: 0,
+    enginePct: 0,
   };
 
   /* ---------- formatting ---------- */
@@ -386,6 +387,7 @@
     state.language = null;
     state.model = null;
     state.active = -1;
+    state.enginePct = 0;
     state.savedDocId = null;
     list.innerHTML = "";
     meta.hidden = true;
@@ -650,7 +652,7 @@
     const details = [];
     if (state.language) details.push(`Language: ${state.language.toUpperCase()}`);
     if (state.duration) details.push(`Length: ${clock(state.duration)}`);
-    if (state.model) details.push(`Model: Whisper ${state.model}`);
+    if (state.model) details.push(`Model: whisper.cpp ${state.model}`);
     const lines = state.segments.map((s) => `**[${clock(s.start)}]** ${s.text}`);
     const title = `Transcript — ${baseName()}`.slice(0, 200);
     const content = `# ${title}\n\n${details.length ? `*${details.join(" · ")}*\n\n` : ""}${lines.join("\n\n")}\n`;
@@ -729,7 +731,7 @@
         const data = await response.json().catch(() => ({}));
         throw new Error(data.error || `Request failed (${response.status}).`);
       }
-      setStatus("Loading audio model and decoding the recording…", "");
+      setStatus("Decoding the recording and loading the audio model…", "");
       showIndeterminate("Loading model…");
       const reader = response.body.getReader();
       const decoder = new TextDecoder();
@@ -764,27 +766,35 @@
     }
   };
 
+  const showProgress = () => {
+    const total = state.duration;
+    const covered = total ? Math.min(100, Math.floor((state.covered * 100) / total)) : 0;
+    const pct = Math.max(covered, state.enginePct);
+    if (!pct) return;
+    showPercent(pct, total ? `${pct}% · ${clock(Math.max(state.covered, (pct / 100) * total))} of ${clock(total)}` : `${pct}%`);
+  };
+
   const handleEvent = (event, markDone) => {
     const data = event.data || {};
     if (event.name === "meta") {
       state.model = data.label || data.model || null;
     } else if (event.name === "info") {
       if (data.duration && !state.duration) state.duration = data.duration;
-      state.language = data.language || null;
+      // whisper.cpp reports the language once it has detected it.
+      if (data.language) state.language = data.language;
       updateFileMeta();
       renderMeta();
       setStatus("Transcribing…", "");
-      showIndeterminate("Listening…");
+      if (!state.segments.length && !state.enginePct) showIndeterminate("Listening…");
+    } else if (event.name === "progress") {
+      state.enginePct = Math.max(state.enginePct, Math.min(100, Number(data.percent) || 0));
+      showProgress();
     } else if (event.name === "segment") {
       appendSegment({ start: Number(data.start) || 0, end: Number(data.end) || 0, text: String(data.text || "").trim() });
       state.covered = Number(data.end) || state.covered;
       updateTools();
       renderMeta();
-      const total = state.duration;
-      if (total) {
-        const pct = Math.min(100, Math.floor((state.covered * 100) / total));
-        showPercent(pct, `${clock(state.covered)} of ${clock(total)}`);
-      }
+      showProgress();
       if (!audio.paused) setActive(findSegment(audio.currentTime));
       draw();
     } else if (event.name === "error") {
@@ -798,7 +808,14 @@
     event.preventDefault();
     if (!state.busy) run();
   });
-  stopBtn.addEventListener("click", () => { if (state.controller) state.controller.abort(); });
+  stopBtn.addEventListener("click", async () => {
+    if (!state.controller) return;
+    stopBtn.disabled = true;
+    // Stop whisper.cpp on the server, then close the stream.
+    try { await Ultron.api("/api/audio/transcribe/cancel", { method: "POST", body: {} }); } catch { /* already finished */ }
+    if (state.controller) state.controller.abort();
+    stopBtn.disabled = false;
+  });
   clearBtn.addEventListener("click", () => {
     if (state.busy) return;
     input.value = "";

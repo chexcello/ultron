@@ -17,7 +17,16 @@ fi
 
 echo "[ultron] Cloning repository into $INSTALL_DIR..."
 git clone "$REPO_URL" "$INSTALL_DIR"
-chmod +x "$INSTALL_DIR/run.sh" "$INSTALL_DIR/run-agent.sh"
+chmod +x "$INSTALL_DIR/run.sh" "$INSTALL_DIR/run-agent.sh" "$INSTALL_DIR/scripts/install-engines.sh"
+
+# Local engines for the Audio (whisper.cpp) and Image (stable-diffusion.cpp)
+# tabs. They are optional: a failure here never stops the install. Set
+# ULTRON_SKIP_ENGINES=1 to skip them and run scripts/install-engines.sh later.
+if [ "${ULTRON_SKIP_ENGINES:-0}" != "1" ]; then
+  echo "[ultron] Installing local audio and image engines (whisper.cpp, stable-diffusion.cpp)..."
+  "$INSTALL_DIR/scripts/install-engines.sh" all \
+    || echo "[ultron] Engines were not installed. The Audio and Image tabs need them; run $INSTALL_DIR/scripts/install-engines.sh later."
+fi
 
 SHELL_NAME="$(basename "${SHELL:-bash}")"
 case "$SHELL_NAME" in

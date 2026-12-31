@@ -187,38 +187,39 @@
       </div>
     </section>
 
-    <section class="panel settings-section settings-section--wide" id="audio-settings">
+    {% macro model_manager(prefix, status, selected, title, desc, select_label, select_hint, list_hint, icon_name) %}
+    <section class="panel settings-section settings-section--wide" id="{{ prefix }}-settings">
       <div class="settings-section__head">
-        <span class="settings-section__icon">{{ icon('mic', 16) }}</span>
+        <span class="settings-section__icon">{{ icon(icon_name, 16) }}</span>
         <div>
-          <h2>Audio transcription</h2>
-          <p>Local speech-to-text with faster-whisper. Separate from the Ollama chat, OCR, and vision models.</p>
+          <h2>{{ title }}</h2>
+          <p>{{ desc }}</p>
         </div>
       </div>
       <div class="field">
-        <label for="audio_model">Default audio model</label>
-        <select id="audio_model" name="audio_model">
-          {% for row in audio_status.models %}
-          <option value="{{ row.id }}"{% if audio_model == row.id %} selected{% endif %}>{{ row.label }} — {{ row.note }}{% if not row.installed %} · not installed{% endif %}</option>
+        <label for="{{ prefix }}_model">{{ select_label }}</label>
+        <select id="{{ prefix }}_model" name="{{ prefix }}_model">
+          {% for row in status.models %}
+          <option value="{{ row.id }}"{% if selected == row.id %} selected{% endif %}>{{ row.label }} — {{ row.note }}{% if not row.installed %} · not installed{% endif %}</option>
           {% endfor %}
         </select>
-        <span class="field__hint">Used by the Audio tab. Runs on the CPU with INT8 and loads only while transcribing. Base is recommended for 8 GB RAM.</span>
+        <span class="field__hint">{{ select_hint }}</span>
       </div>
       <div class="field">
-        <label>Audio models</label>
-        <span class="field__hint">Models download from Hugging Face only when you click Install, then run fully offline. Each size is a separate download.</span>
-        <div class="audio-models" id="audio-models" data-engine="{{ '1' if audio_status.engine_available else '0' }}">
-          {% for row in audio_status.models %}
-          <div class="audio-model" data-audio-model="{{ row.id }}" data-state="{{ row.state }}">
+        <label>{{ title }} models</label>
+        <span class="field__hint">{{ list_hint }}</span>
+        <div class="audio-models" id="{{ prefix }}-models" data-model-manager="{{ prefix }}" data-engine="{{ '1' if status.engine_available else '0' }}">
+          {% for row in status.models %}
+          <div class="audio-model" data-{{ prefix }}-model="{{ row.id }}" data-model-id="{{ row.id }}" data-state="{{ row.state }}">
             <div class="audio-model__info">
               <span class="audio-model__name">{{ row.label }}</span>
-              <span class="audio-model__meta">~{{ row.approx_mb }} MB · {{ row.note }}</span>
+              <span class="audio-model__meta">{% if row.approx_mb >= 1024 %}~{{ '%.1f' % (row.approx_mb / 1024) }} GB{% else %}~{{ row.approx_mb }} MB{% endif %} · {{ row.note }}</span>
             </div>
             <span class="audio-model__state" data-role="state">{{ {'installed': 'Installed', 'downloading': 'Downloading…', 'unavailable': 'Unavailable', 'not_installed': 'Not installed'}[row.state] }}</span>
             <div class="audio-model__actions">
-              <button class="btn btn--small" type="button" data-audio-action="install"{% if row.state != 'not_installed' %} hidden{% endif %}>Install</button>
-              <button class="btn btn--small" type="button" data-audio-action="cancel"{% if row.state != 'downloading' %} hidden{% endif %}>Cancel</button>
-              <button class="btn btn--small btn--danger" type="button" data-audio-action="uninstall"{% if row.state != 'installed' %} hidden{% endif %}>Uninstall</button>
+              <button class="btn btn--small" type="button" data-model-action="install"{% if row.state != 'not_installed' %} hidden{% endif %}>{% if row.partial_bytes %}Resume{% else %}Install{% endif %}</button>
+              <button class="btn btn--small" type="button" data-model-action="cancel"{% if row.state != 'downloading' %} hidden{% endif %}>Cancel</button>
+              <button class="btn btn--small btn--danger" type="button" data-model-action="uninstall"{% if row.state != 'installed' %} hidden{% endif %}>Uninstall</button>
             </div>
             <div class="audio-model__progress" data-role="progress" hidden>
               <div class="vision-progress__bar" data-role="bar"><span></span></div>
@@ -227,11 +228,28 @@
           </div>
           {% endfor %}
         </div>
-        {% if not audio_status.engine_available %}
-        <span class="engine-check__state is-error" id="audio-engine-state">{{ audio_status.engine_error }}</span>
+        {% if not status.engine_available %}
+        <span class="engine-check__state is-error" id="{{ prefix }}-engine-state">{{ status.engine_error }}</span>
+        {% else %}
+        <span class="engine-check__state is-ok" id="{{ prefix }}-engine-state">{{ status.engine }} found.</span>
         {% endif %}
       </div>
     </section>
+    {% endmacro %}
+
+    {{ model_manager('audio', audio_status, audio_model, 'Audio transcription',
+        'Local speech-to-text with whisper.cpp on the CPU. Separate from the Ollama chat, OCR, and vision models.',
+        'Default audio model',
+        'Used by the Audio tab. whisper.cpp runs on the CPU and frees the model as soon as a transcription ends. Base (Q5_1) is recommended for low-end PCs and 8 GB RAM.' ~ ('' if audio_status.ffmpeg_available else ' FFmpeg was not found: only WAV, MP3, FLAC, and OGG Vorbis files can be read.'),
+        'GGML models download from Hugging Face (ggerganov/whisper.cpp) only when you click Install, are checked against their SHA-256, then run fully offline. Q5 models are quantized: smaller and lighter on RAM.',
+        'mic') }}
+
+    {{ model_manager('image', image_status, image_model, 'Image generation',
+        'Local text-to-image with stable-diffusion.cpp on the CPU. Separate from audio transcription and the Ollama models.',
+        'Default image model',
+        'Used by the Image tab. stable-diffusion.cpp runs on the CPU, one image at a time, and frees the model when the image is done. SDXS-512 is the smallest and fastest.',
+        'Image models download from Hugging Face only when you click Install, are checked against their SHA-256, then run fully offline. They are large files: check your free disk space first.',
+        'image') }}
 
     <section class="panel settings-section settings-section--wide">
       <div class="settings-section__head">
@@ -304,5 +322,5 @@
 {% endblock %}
 
 {% block scripts %}
-<script src="{{ url_for('static', filename='js/settings.js', v=4) }}" defer></script>
+<script src="{{ url_for('static', filename='js/settings.js', v=5) }}" defer></script>
 {% endblock %}

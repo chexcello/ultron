@@ -33,7 +33,7 @@ from ..constants import (
 )
 from ..db import get_db
 from ..helpers import clear_settings_cache, get_settings, now_str
-from ..services import audio, ollama
+from ..services import audio, imagegen, ollama
 
 bp = Blueprint("settings", __name__)
 
@@ -130,6 +130,8 @@ def index():
         app_version=APP_VERSION,
         audio_status=audio.model_statuses(current_app.config["AUDIO_MODELS_DIR"]),
         audio_model=settings.get("audio_model") if audio.valid_model_id(settings.get("audio_model")) else audio.DEFAULT_AUDIO_MODEL,
+        image_status=imagegen.model_statuses(current_app.config["IMAGE_MODELS_DIR"]),
+        image_model=settings.get("image_model") if imagegen.valid_model_id(settings.get("image_model")) else imagegen.DEFAULT_IMAGE_MODEL,
     )
 
 
@@ -221,10 +223,14 @@ def save():
     if event_reminder_minutes not in (0, 5, 10, 15, 30, 60):
         event_reminder_minutes = 10
 
-    # Default Whisper size for the Audio tab; a missing field keeps the saved one.
+    # Default whisper.cpp model for the Audio tab; a missing field keeps the saved one.
     audio_model = (form.get("audio_model") or get_settings().get("audio_model") or audio.DEFAULT_AUDIO_MODEL).strip()
     if not audio.valid_model_id(audio_model):
         audio_model = audio.DEFAULT_AUDIO_MODEL
+    # Default stable-diffusion.cpp model for the Image tab.
+    image_model = (form.get("image_model") or get_settings().get("image_model") or imagegen.DEFAULT_IMAGE_MODEL).strip()
+    if not imagegen.valid_model_id(image_model):
+        image_model = imagegen.DEFAULT_IMAGE_MODEL
 
     wants_json = request.is_json or "application/json" in request.headers.get("Accept", "")
 
@@ -255,6 +261,7 @@ def save():
     _upsert(db, "thinking_enabled", thinking_enabled)
     _upsert(db, "event_reminder_minutes", event_reminder_minutes)
     _upsert(db, "audio_model", audio_model)
+    _upsert(db, "image_model", image_model)
     db.commit()
     clear_settings_cache()
 

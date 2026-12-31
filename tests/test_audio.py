@@ -1,91 +1,58 @@
 import io
 import json
 import os
-import sys
 import tempfile
 import threading
 import time
-import types
 import unittest
-import weakref
 from unittest import mock
 
 from ultron import create_app
-from ultron.services import audio
+from ultron.services import audio, model_store
+from tests import fakes
 
 
-def write_model(path, model_bytes=b"weights"):
-    os.makedirs(path, exist_ok=True)
-    files = {
-        "model.bin": model_bytes,
-        "config.json": b"{}",
-        "tokenizer.json": b"{}",
-        "vocabulary.txt": b"a\nb\n",
-    }
-    for name, data in files.items():
-        with open(os.path.join(path, name), "wb") as handle:
-            handle.write(data)
-    return {name: len(data) for name, data in files.items()}
-
-
-def install_model(root, model_id):
-    path = os.path.join(root, model_id)
-    sizes = write_model(path)
-    with open(os.path.join(path, audio.MARKER_FILE), "w") as handle:
-        json.dump({"files": sizes}, handle)
-
-
-class FakeSegment:
-    def __init__(self, start, end, text):
-        self.start, self.end, self.text = start, end, text
-
-
-class FakeWhisperModel:
-    instances = []
-    alive = 0
-
-    def __init__(self, path, device, compute_type, cpu_threads):
-        self.path, self.device, self.compute_type = path, device, compute_type
-        FakeWhisperModel.instances.append(weakref.ref(self))
-        FakeWhisperModel.alive += 1
-        self.calls = []
-
-    def __del__(self):
-        FakeWhisperModel.alive -= 1
-
-    def transcribe(self, path, **kwargs):
-        self.calls.append(kwargs)
-        with open(path, "rb") as handle:
-            data = handle.read()
-        if data.startswith(b"BAD"):
-            error = type("InvalidDataError", (Exception,), {})
-            error.__module__ = "av.error"
-            raise error("Invalid data found when processing input")
-        info = types.SimpleNamespace(language="id", language_probability=0.98, duration=4.0)
-        segments = (FakeSegment(0.0, 2.0, " Halo semuanya. "), FakeSegment(2.0, 4.0, "Apa kabar?"))
-        return iter(segments), info
+def install_model(root, model_id, data=None):
+    """Write a model file and marker as a finished install would."""
+    meta = audio.AUDIO_MODELS[model_id]
+    os.makedirs(root, exist_ok=True)
+    path = audio.model_path(root, model_id)
+    with open(path, "wb") as handle:
+        handle.truncate(meta["size"])  # sparse: no real bytes needed
+    with open(path + model_store.MARKER_SUFFIX, "w") as handle:
+        json.dump({"sha256": meta["sha256"], "size": meta["size"]}, handle)
 
 
 class AudioTestCase(unittest.TestCase):
     def setUp(self):
         folder = tempfile.TemporaryDirectory()
         self.addCleanup(folder.cleanup)
+        self.folder = folder.name
         self.root = os.path.join(folder.name, "audio-models")
         os.makedirs(self.root)
+        self.bin = os.path.join(folder.name, "bin")
+        os.makedirs(self.bin)
+        self.whisper = fakes.write_script(self.bin, "whisper-cli", fakes.FAKE_WHISPER)
+        self.ffmpeg = fakes.write_script(self.bin, "ffmpeg", fakes.FAKE_FFMPEG)
+        self.args_log = os.path.join(folder.name, "whisper-args.log")
+        env = mock.patch.dict(os.environ, {
+            "ULTRON_WHISPER_CLI": self.whisper,
+            "ULTRON_FFMPEG": self.ffmpeg,
+            "FAKE_WHISPER_LOG": self.args_log,
+            "FAKE_WHISPER_MODE": "ok",
+        })
+        env.start()
+        self.addCleanup(env.stop)
+
         self.app = create_app({"TESTING": True, "DATABASE": os.path.join(folder.name, "test.db"),
-                               "AUDIO_MODELS_DIR": self.root})
+                               "AUDIO_MODELS_DIR": self.root,
+                               "IMAGE_MODELS_DIR": os.path.join(folder.name, "image-models"),
+                               "GENERATED_IMAGES_DIR": os.path.join(folder.name, "images"),
+                               "ENGINES_DIR": os.path.join(folder.name, "engines")})
         self.client = self.app.test_client()
 
-        fake_module = types.ModuleType("faster_whisper")
-        fake_module.WhisperModel = FakeWhisperModel
-        patcher = mock.patch.dict(sys.modules, {"faster_whisper": fake_module})
-        patcher.start()
-        self.addCleanup(patcher.stop)
-        FakeWhisperModel.instances = []
-
-        audio.runtime.unload()
-        audio.downloads = audio.DownloadManager()
-        self.addCleanup(audio.runtime.unload)
+        audio.downloads = model_store.ModelStore(audio.AUDIO_MODELS, error_cls=audio.AudioError, kind="audio model")
+        audio.runtime = audio.WhisperRuntime()
         # Keep Ollama out of the tests.
         ollama_patch = mock.patch.object(audio, "unload_ollama_specialists", return_value=[])
         self.unload_specialists = ollama_patch.start()
@@ -97,284 +64,352 @@ class AudioTestCase(unittest.TestCase):
         response.get_data()  # run the streamed transcription to completion
         return response
 
+    def last_args(self):
+        with open(self.args_log) as handle:
+            return json.loads(handle.read().splitlines()[-1])
+
 
 class CatalogTests(AudioTestCase):
-    def test_catalog_offers_whisper_sizes_with_base_default(self):
+    def test_catalog_offers_ggml_models_with_small_default(self):
         status = self.client.get("/api/audio/models").get_json()
         ids = [row["id"] for row in status["models"]]
-        self.assertEqual(ids, ["tiny", "base", "small", "medium", "large-v3"])
-        self.assertEqual(status["selected"], "base")
+        self.assertEqual(ids[0], "tiny-q5_1")
+        self.assertIn("base-q5_1", ids)
+        self.assertEqual(status["selected"], "base-q5_1")
+        self.assertEqual(status["engine"], "whisper.cpp")
+        self.assertTrue(status["engine_available"])
         self.assertTrue(all(row["state"] == "not_installed" for row in status["models"]))
+        for meta in audio.AUDIO_MODELS.values():
+            self.assertTrue(meta["file"].startswith("ggml-") and meta["file"].endswith(".bin"))
+            self.assertEqual(meta["repo"], "ggerganov/whisper.cpp")
+            self.assertEqual(len(meta["sha256"]), 64)
 
-    def test_engine_missing_marks_models_unavailable(self):
-        with mock.patch.object(audio, "engine_available", return_value=False):
+    def test_engine_missing_is_reported(self):
+        with mock.patch.dict(os.environ, {"ULTRON_WHISPER_CLI": os.path.join(self.bin, "missing")}):
             status = self.client.get("/api/audio/models").get_json()
             self.assertFalse(status["engine_available"])
-            self.assertTrue(all(row["state"] == "unavailable" for row in status["models"]))
-            response = self.client.post("/api/audio/models/base/install")
+            self.assertIn("whisper.cpp is not installed", status["engine_error"])
+            install_model(self.root, "base-q5_1")
+            response = self.transcribe()
             self.assertEqual(response.status_code, 400)
-            self.assertIn("faster-whisper is not installed", response.get_json()["error"])
+            self.assertIn("install-engines.sh", response.get_json()["error"])
 
-    def test_installed_requires_marker_and_matching_files(self):
-        write_model(os.path.join(self.root, "base"))  # files but no marker
-        self.assertFalse(audio.is_installed(self.root, "base"))
-        install_model(self.root, "base")
-        self.assertTrue(audio.is_installed(self.root, "base"))
-        with open(os.path.join(self.root, "base", "model.bin"), "ab") as handle:
+    def test_engine_found_in_engines_dir_and_path(self):
+        from ultron.services import engines
+
+        with mock.patch.dict(os.environ, {"ULTRON_WHISPER_CLI": ""}):
+            engines_bin = os.path.join(self.app.config["ENGINES_DIR"], "whisper.cpp")
+            os.makedirs(engines_bin)
+            fakes.write_script(engines_bin, "whisper-cli", "print('hi')\n")
+            self.assertEqual(audio.engine_path(), os.path.join(engines_bin, "whisper-cli"))
+            self.assertEqual(engines.engine_dir(engines.WHISPER), engines_bin)
+
+    def test_installed_requires_marker_and_matching_size(self):
+        path = audio.model_path(self.root, "base-q5_1")
+        with open(path, "wb") as handle:
+            handle.write(b"x")
+        self.assertFalse(audio.is_installed(self.root, "base-q5_1"))  # no marker
+        install_model(self.root, "base-q5_1")
+        self.assertTrue(audio.is_installed(self.root, "base-q5_1"))
+        with open(path, "ab") as handle:
             handle.write(b"corrupt")
-        self.assertFalse(audio.is_installed(self.root, "base"))
+        self.assertFalse(audio.is_installed(self.root, "base-q5_1"))
 
-    def test_validation_reports_missing_and_truncated_files(self):
-        path = os.path.join(self.root, "x")
-        write_model(path)
-        self.assertIsNone(audio.validate_model_dir(path))
-        self.assertIn("incomplete", audio.validate_model_dir(path, {"model.bin": 999}))
-        os.remove(os.path.join(path, "tokenizer.json"))
-        self.assertIn("tokenizer.json", audio.validate_model_dir(path))
+    def test_old_faster_whisper_folders_are_not_installed_models(self):
+        legacy = os.path.join(self.root, "base")
+        os.makedirs(legacy)
+        with open(os.path.join(legacy, "model.bin"), "wb") as handle:
+            handle.write(b"ctranslate2")
+        self.assertFalse(audio.is_installed(self.root, "base"))
 
     def test_pages_render(self):
-        self.assertEqual(self.client.get("/audio").status_code, 200)
+        page = self.client.get("/audio").get_data(as_text=True)
+        self.assertIn("whisper.cpp", page)
+        self.assertNotIn("faster-whisper", page)
         page = self.client.get("/settings").get_data(as_text=True)
         self.assertIn("Audio transcription", page)
-        self.assertIn('data-audio-model="base"', page)
+        self.assertIn('data-audio-model="base-q5_1"', page)
+        self.assertNotIn("faster-whisper", page)
 
     def test_settings_saves_audio_model(self):
-        self.client.post("/settings", data={"audio_model": "small"}, headers={"Accept": "application/json"})
-        self.assertEqual(self.client.get("/api/audio/models").get_json()["selected"], "small")
+        self.client.post("/settings", data={"audio_model": "small-q5_1"}, headers={"Accept": "application/json"})
+        self.assertEqual(self.client.get("/api/audio/models").get_json()["selected"], "small-q5_1")
         self.client.post("/settings", data={"audio_model": "../../etc"}, headers={"Accept": "application/json"})
-        self.assertEqual(self.client.get("/api/audio/models").get_json()["selected"], "base")
-
-
-class FakeProc:
-    """Popen stand-in that writes model files into the output folder."""
-
-    def __init__(self, output_dir, release, returncode=0, stderr=b"", payload=b"weights"):
-        self.output_dir, self.release, self._rc = output_dir, release, returncode
-        self.returncode = None
-        self.stderr = io.BytesIO(stderr)
-        self.payload = payload
-        self.terminated = False
-
-    def poll(self):
-        if self.terminated:
-            self.returncode = -15
-        elif self.release.is_set():
-            if self._rc == 0:
-                write_model(self.output_dir, self.payload)
-            self.returncode = self._rc
-        return self.returncode
-
-    def terminate(self):
-        self.terminated = True
+        self.assertEqual(self.client.get("/api/audio/models").get_json()["selected"], "base-q5_1")
 
 
 class DownloadTests(AudioTestCase):
-    def run_download(self, model_id, expected=None, **proc_kwargs):
-        release = threading.Event()
-        procs = []
+    """Downloads go through the shared model store with a fake HTTP layer."""
 
-        def spawn(mid, output_dir):
-            os.makedirs(output_dir, exist_ok=True)
-            with open(os.path.join(output_dir, "model.bin.incomplete"), "wb") as handle:
-                handle.write(b"x" * 3)
-            proc = FakeProc(output_dir, release, **proc_kwargs)
-            procs.append(proc)
-            return proc
+    def use_catalog(self, data, model_id="mini"):
+        catalog = {model_id: fakes.fake_catalog_entry(data, label="Mini", file="ggml-mini.bin")}
+        patcher = mock.patch.dict(audio.AUDIO_MODELS, catalog, clear=True)
+        patcher.start()
+        self.addCleanup(patcher.stop)
+        audio.downloads = model_store.ModelStore(audio.AUDIO_MODELS, error_cls=audio.AudioError, kind="audio model")
+        return catalog[model_id]
 
-        patches = [
-            mock.patch.object(audio, "_spawn_download", spawn),
-            mock.patch.object(audio, "_expected_files", return_value=expected),
-            mock.patch.object(audio.DownloadManager, "POLL_SECONDS", 0.01),
-        ]
-        for patch in patches:
-            patch.start()
-            self.addCleanup(patch.stop)
-        response = self.client.post(f"/api/audio/models/{model_id}/install")
-        return response, release, procs
+    def wait_state(self, model_id, timeout=5):
+        audio.downloads.wait(model_id, timeout)
+        return next(r for r in self.client.get("/api/audio/models").get_json()["models"] if r["id"] == model_id)
 
-    def wait_state(self, model_id, timeout=3):
-        deadline = time.time() + timeout
-        while time.time() < deadline:
-            row = next(r for r in self.client.get("/api/audio/models").get_json()["models"] if r["id"] == model_id)
-            if row["state"] != "downloading":
-                return row
-            time.sleep(0.02)
-        self.fail("download did not finish")
-
-    def test_install_reports_real_progress_then_installs(self):
-        expected = {"model.bin": 7, "config.json": 2, "tokenizer.json": 2, "vocabulary.txt": 4}
-        response, release, _ = self.run_download("base", expected)
-        self.assertEqual(response.status_code, 200)
-        time.sleep(0.1)
-        row = next(r for r in self.client.get("/api/audio/models").get_json()["models"] if r["id"] == "base")
-        self.assertEqual(row["state"], "downloading")
-        self.assertEqual(row["download"]["total"], 15)
-        self.assertEqual(row["download"]["downloaded"], 3)  # bytes actually on disk
-        release.set()
-        row = self.wait_state("base")
+    def test_install_downloads_verifies_and_installs(self):
+        data = os.urandom(3 * 1024 * 1024 + 17)
+        self.use_catalog(data)
+        seen = []
+        with mock.patch.object(model_store.ModelStore, "_open",
+                               lambda store, url, offset: (seen.append((url, offset)), fakes.FakeResponse(data))[1]):
+            response = self.client.post("/api/audio/models/mini/install")
+            self.assertEqual(response.status_code, 200)
+            row = self.wait_state("mini")
         self.assertEqual(row["state"], "installed")
-        self.assertTrue(os.path.isfile(os.path.join(self.root, "base", audio.MARKER_FILE)))
-        self.assertFalse(os.path.exists(os.path.join(self.root, ".partial-base")))
-        again = self.client.post("/api/audio/models/base/install")
+        self.assertEqual(row["download"]["downloaded"], len(data))
+        self.assertEqual(seen[0], ("https://huggingface.co/test/repo/resolve/main/ggml-mini.bin", 0))
+        self.assertTrue(audio.is_installed(self.root, "mini"))
+        self.assertFalse(os.path.exists(audio.model_path(self.root, "mini") + model_store.PARTIAL_SUFFIX))
+        again = self.client.post("/api/audio/models/mini/install")
         self.assertEqual(again.status_code, 400)
         self.assertIn("already installed", again.get_json()["error"])
 
-    def test_unknown_total_has_no_percentage(self):
-        _, release, _ = self.run_download("tiny", None)
-        time.sleep(0.05)
-        row = next(r for r in self.client.get("/api/audio/models").get_json()["models"] if r["id"] == "tiny")
-        self.assertIsNone(row["download"]["total"])
-        release.set()
-        self.assertEqual(self.wait_state("tiny")["state"], "installed")
+    def test_progress_is_real_bytes(self):
+        data = os.urandom(4 * 1024 * 1024)
+        self.use_catalog(data)
+        gate = threading.Event()
+        first_chunk = threading.Event()
 
-    def test_download_child_streams_to_disk_without_xet(self):
-        captured = {}
+        def hook(block):
+            first_chunk.set()
+            gate.wait(5)
 
-        def fake_popen(args, **kwargs):
-            captured.update(kwargs)
-            return mock.Mock()
+        with mock.patch.object(model_store.ModelStore, "_open",
+                               lambda store, url, offset: fakes.FakeResponse(data, chunk_hook=hook)):
+            self.client.post("/api/audio/models/mini/install")
+            first_chunk.wait(5)
+            time.sleep(0.05)
+            row = next(r for r in self.client.get("/api/audio/models").get_json()["models"] if r["id"] == "mini")
+            self.assertEqual(row["state"], "downloading")
+            self.assertEqual(row["download"]["total"], len(data))
+            self.assertLess(row["download"]["downloaded"], len(data))
+            gate.set()
+            self.assertEqual(self.wait_state("mini")["state"], "installed")
 
-        with mock.patch.object(audio.subprocess, "Popen", fake_popen):
-            audio._spawn_download("tiny", "/tmp/out")
-        self.assertEqual(captured["env"].get("HF_HUB_DISABLE_XET"), "1")
+    def test_interrupted_download_resumes_with_range(self):
+        data = os.urandom(2 * 1024 * 1024 + 5)
+        self.use_catalog(data)
+        partial = audio.model_path(self.root, "mini") + model_store.PARTIAL_SUFFIX
+        with open(partial, "wb") as handle:
+            handle.write(data[:1000])
+        offsets = []
 
-    def test_dir_bytes_ignores_hub_bookkeeping_but_counts_incomplete(self):
-        with tempfile.TemporaryDirectory() as root:
-            cache = os.path.join(root, ".cache", "huggingface", "download")
-            os.makedirs(cache)
-            for name, size in (("model.bin.incomplete", 1000), ("model.bin.metadata", 120),
-                               ("model.bin.lock", 0)):
-                with open(os.path.join(cache, name), "wb") as handle:
-                    handle.write(b"x" * size)
-            with open(os.path.join(root, "config.json"), "wb") as handle:
-                handle.write(b"x" * 50)
-            self.assertEqual(audio._dir_bytes(root), 1050)
+        def opener(store, url, offset):
+            offsets.append(offset)
+            return fakes.FakeResponse(data[offset:], status=206)
 
-    def test_only_one_download_at_a_time(self):
-        _, release, _ = self.run_download("base")
-        second = self.client.post("/api/audio/models/small/install")
-        self.assertEqual(second.status_code, 400)
-        self.assertIn("already downloading", second.get_json()["error"])
-        release.set()
-        self.wait_state("base")
+        with mock.patch.object(model_store.ModelStore, "_open", opener):
+            self.client.post("/api/audio/models/mini/install")
+            row = self.wait_state("mini")
+        self.assertEqual(offsets, [1000])
+        self.assertEqual(row["state"], "installed")
 
-    def test_cancel_stops_and_removes_partial_files(self):
-        _, _release, procs = self.run_download("small")
-        time.sleep(0.05)
-        self.assertEqual(self.client.post("/api/audio/models/small/cancel").status_code, 200)
-        row = self.wait_state("small")
-        self.assertEqual(row["state"], "not_installed")
-        self.assertEqual(row["download"]["status"], "cancelled")
-        self.assertTrue(procs[0].terminated)
-        self.assertFalse(os.path.exists(os.path.join(self.root, ".partial-small")))
+    def test_server_ignoring_range_restarts_cleanly(self):
+        data = os.urandom(1024 * 1024 + 3)
+        self.use_catalog(data)
+        partial = audio.model_path(self.root, "mini") + model_store.PARTIAL_SUFFIX
+        with open(partial, "wb") as handle:
+            handle.write(b"garbage-garbage")
+        with mock.patch.object(model_store.ModelStore, "_open", lambda store, url, offset: fakes.FakeResponse(data)):
+            self.client.post("/api/audio/models/mini/install")
+            self.assertEqual(self.wait_state("mini")["state"], "installed")
 
-    def test_failed_download_is_not_marked_installed(self):
-        _, release, _ = self.run_download("base", returncode=1, stderr=b"requests.exceptions.ConnectionError: Max retries")
-        release.set()
-        row = self.wait_state("base")
-        self.assertEqual(row["state"], "not_installed")
-        self.assertIn("internet connection", row["download"]["error"])
-        self.assertFalse(audio.is_installed(self.root, "base"))
-
-    def test_truncated_download_fails_verification(self):
-        expected = {"model.bin": 1000, "config.json": 2, "tokenizer.json": 2, "vocabulary.txt": 4}
-        _, release, _ = self.run_download("base", expected)
-        release.set()
-        row = self.wait_state("base")
+    def test_checksum_mismatch_is_not_installed(self):
+        data = os.urandom(1024 * 64)
+        self.use_catalog(data)
+        corrupt = bytes([data[0] ^ 1]) + data[1:]
+        with mock.patch.object(model_store.ModelStore, "_open", lambda store, url, offset: fakes.FakeResponse(corrupt)):
+            self.client.post("/api/audio/models/mini/install")
+            row = self.wait_state("mini")
         self.assertEqual(row["download"]["status"], "failed")
-        self.assertIn("verification", row["download"]["error"])
-        self.assertFalse(audio.is_installed(self.root, "base"))
+        self.assertIn("SHA-256", row["download"]["error"])
+        self.assertFalse(audio.is_installed(self.root, "mini"))
+        self.assertFalse(os.path.exists(audio.model_path(self.root, "mini") + model_store.PARTIAL_SUFFIX))
+
+    def test_short_download_keeps_partial_for_resume(self):
+        data = os.urandom(1024 * 64)
+        self.use_catalog(data)
+        with mock.patch.object(model_store.ModelStore, "_open",
+                               lambda store, url, offset: fakes.FakeResponse(data[:1000])):
+            self.client.post("/api/audio/models/mini/install")
+            row = self.wait_state("mini")
+        self.assertEqual(row["download"]["status"], "failed")
+        self.assertIn("resume", row["download"]["error"])
+        self.assertEqual(row["partial_bytes"], 1000)
+
+    def test_network_errors_are_readable(self):
+        from urllib import error as urlerror
+
+        self.use_catalog(b"abc")
+        for exc, text in ((urlerror.URLError("Name resolution failed"), "internet connection"),
+                          (fakes.http_error(404), "not found"),
+                          (fakes.http_error(503), "HTTP 503")):
+            def opener(store, url, offset, exc=exc):
+                raise exc
+
+            with mock.patch.object(model_store.ModelStore, "_open", opener):
+                self.client.post("/api/audio/models/mini/install")
+                row = self.wait_state("mini")
+            self.assertEqual(row["state"], "not_installed")
+            self.assertIn(text, row["download"]["error"])
+
+    def test_only_one_download_at_a_time_and_cancel_removes_partial(self):
+        data = os.urandom(4 * 1024 * 1024)
+        self.use_catalog(data)
+        gate = threading.Event()
+        with mock.patch.object(model_store.ModelStore, "_open",
+                               lambda store, url, offset: fakes.FakeResponse(data, chunk_hook=lambda b: gate.wait(5))):
+            self.client.post("/api/audio/models/mini/install")
+            second = self.client.post("/api/audio/models/mini/install")
+            self.assertEqual(second.status_code, 400)
+            self.assertIn("already downloading", second.get_json()["error"])
+            self.assertEqual(self.client.post("/api/audio/models/mini/uninstall").status_code, 400)
+            self.assertEqual(self.client.post("/api/audio/models/mini/cancel").status_code, 200)
+            gate.set()
+            row = self.wait_state("mini")
+        self.assertEqual(row["download"]["status"], "cancelled")
+        self.assertEqual(row["state"], "not_installed")
+        self.assertFalse(os.path.exists(audio.model_path(self.root, "mini") + model_store.PARTIAL_SUFFIX))
+        self.assertEqual(self.client.post("/api/audio/models/mini/cancel").status_code, 400)
 
     def test_uninstall_removes_model(self):
-        install_model(self.root, "tiny")
-        self.assertEqual(self.client.post("/api/audio/models/tiny/uninstall").status_code, 200)
-        self.assertFalse(os.path.exists(os.path.join(self.root, "tiny")))
-        self.assertEqual(self.client.post("/api/audio/models/tiny/uninstall").status_code, 400)
+        install_model(self.root, "tiny-q5_1")
+        self.assertEqual(self.client.post("/api/audio/models/tiny-q5_1/uninstall").status_code, 200)
+        self.assertFalse(os.path.exists(audio.model_path(self.root, "tiny-q5_1")))
+        self.assertEqual(self.client.post("/api/audio/models/tiny-q5_1/uninstall").status_code, 400)
 
     def test_rejects_unknown_model_ids(self):
         for action in ("install", "cancel", "uninstall"):
             self.assertEqual(self.client.post(f"/api/audio/models/evil/{action}").status_code, 400)
+        self.assertIn(self.client.post("/api/audio/models/..%2F..%2Fetc/install").status_code, (400, 404))
+
+    def test_nothing_downloads_automatically(self):
+        with mock.patch.object(model_store.ModelStore, "_open", side_effect=AssertionError("no download")):
+            self.client.get("/audio")
+            self.client.get("/settings")
+            self.client.get("/api/audio/models")
+            self.transcribe()
 
 
 class TranscriptionTests(AudioTestCase):
-    def test_transcribes_with_cpu_int8_and_keeps_language(self):
-        install_model(self.root, "base")
-        body = self.transcribe().get_data(as_text=True)
-        self.assertIn("event: info", body)
+    def test_streams_segments_language_and_progress(self):
+        install_model(self.root, "base-q5_1")
+        body = self.transcribe(filename="clip.m4a").get_data(as_text=True)
+        self.assertIn("event: meta", body)
         self.assertIn('"language": "id"', body)
+        self.assertIn('"duration": 4.0', body)  # read from the converted WAV
+        self.assertIn("event: progress", body)
+        self.assertIn('"percent": 100', body)
+        self.assertIn('"start": 2.0, "end": 4.0, "text": "Apa kabar?"', body)
         self.assertIn('"text": "Halo semuanya.\\nApa kabar?"', body)
-        model = FakeWhisperModel.instances[0]()
-        self.assertEqual((model.device, model.compute_type), ("cpu", "int8"))
-        self.assertEqual(model.calls[0]["task"], "transcribe")
-        self.assertNotIn("language", model.calls[0])  # auto-detect, no forced language
+        self.assertLess(body.index("event: segment"), body.index("event: done"))
+        args = self.last_args()
+        self.assertEqual(args[args.index("-l") + 1], "auto")  # keep the spoken language
+        self.assertNotIn("-tr", args)
+        self.assertIn("-ng", args)  # CPU by default
+        self.assertTrue(args[args.index("-m") + 1].endswith("ggml-base-q5_1.bin"))
         self.unload_specialists.assert_called_once()
 
-    def test_reuses_loaded_model_and_switches_without_overlap(self):
-        install_model(self.root, "base")
-        install_model(self.root, "tiny")
-        self.transcribe()
-        self.transcribe()
-        self.assertEqual(len(FakeWhisperModel.instances), 1)
-        self.assertEqual(self.unload_specialists.call_count, 1)
-        self.transcribe(model="tiny")
-        self.assertEqual(len(FakeWhisperModel.instances), 2)
-        self.assertEqual(audio.runtime.loaded_model_id, "tiny")
-        import gc
-        gc.collect()
-        self.assertEqual(FakeWhisperModel.alive, 1)
-
-    def test_unloads_after_idle_timeout(self):
-        install_model(self.root, "base")
-        with mock.patch.dict(os.environ, {"ULTRON_AUDIO_KEEP_ALIVE": "0.05"}):
-            self.transcribe()
-            self.assertEqual(audio.runtime.loaded_model_id, "base")
-            time.sleep(0.2)
-        self.assertIsNone(audio.runtime.loaded_model_id)
-
-    def test_keep_alive_zero_unloads_immediately(self):
-        install_model(self.root, "base")
-        with mock.patch.dict(os.environ, {"ULTRON_AUDIO_KEEP_ALIVE": "0"}):
-            self.transcribe()
-        self.assertIsNone(audio.runtime.loaded_model_id)
-
-    def test_uninstall_unloads_model(self):
-        install_model(self.root, "base")
-        self.transcribe()
-        self.client.post("/api/audio/models/base/uninstall")
-        self.assertIsNone(audio.runtime.loaded_model_id)
+    def test_native_formats_skip_ffmpeg_when_missing(self):
+        install_model(self.root, "base-q5_1")
+        with mock.patch.dict(os.environ, {"ULTRON_FFMPEG": os.path.join(self.bin, "nope")}), \
+                mock.patch.object(audio.shutil, "which", return_value=None):
+            body = self.transcribe(filename="clip.mp3").get_data(as_text=True)
+            self.assertIn("event: done", body)
+            self.assertTrue(self.last_args()[self.last_args().index("-f") + 1].endswith(".mp3"))
+            body = self.transcribe(filename="clip.opus").get_data(as_text=True)
+            self.assertIn("FFmpeg is needed", body)
+            self.assertFalse(self.client.get("/api/audio/models").get_json()["ffmpeg_available"])
 
     def test_errors_are_readable(self):
         response = self.transcribe()
         self.assertEqual(response.status_code, 400)
         self.assertIn("not installed", response.get_json()["error"])
-        install_model(self.root, "base")
+        install_model(self.root, "base-q5_1")
         self.assertIn("Unsupported audio type", self.transcribe(filename="notes.txt").get_json()["error"])
         self.assertIn("empty", self.transcribe(data=b"").get_json()["error"])
         self.assertIn("Choose an audio file", self.client.post("/api/audio/transcribe").get_json()["error"])
-        body = self.transcribe(data=b"BAD data").get_data(as_text=True)
+        body = self.transcribe(data=b"BAD data", filename="x.ogg").get_data(as_text=True)
+        self.assertIn("could not be read as audio", body)  # ffmpeg rejected it
+        with mock.patch.dict(os.environ, {"FAKE_WHISPER_MODE": "bad"}):
+            body = self.transcribe().get_data(as_text=True)
         self.assertIn("could not be read as audio", body)
+        with mock.patch.dict(os.environ, {"FAKE_WHISPER_MODE": "oom"}):
+            body = self.transcribe().get_data(as_text=True)
+        self.assertIn("Not enough memory", body)
+        self.assertFalse(audio.runtime.busy)
 
-    def test_temp_upload_is_deleted(self):
-        install_model(self.root, "base")
+    def test_temp_files_are_deleted(self):
+        install_model(self.root, "base-q5_1")
         before = set(os.listdir(tempfile.gettempdir()))
-        self.transcribe()
-        leftovers = {n for n in set(os.listdir(tempfile.gettempdir())) - before if n.startswith("ultron-audio-")}
+        self.transcribe(filename="clip.webm")
+        with mock.patch.dict(os.environ, {"FAKE_WHISPER_MODE": "bad"}):
+            self.transcribe()
+        leftovers = {n for n in set(os.listdir(tempfile.gettempdir())) - before if n.startswith("ultron-audio")}
         self.assertEqual(leftovers, set())
 
     def test_large_uploads_are_allowed_past_app_limit(self):
-        install_model(self.root, "base")
+        install_model(self.root, "base-q5_1")
         big = b"RIFF" + b"0" * (17 * 1024 * 1024)
         self.assertIn("event: done", self.transcribe(data=big).get_data(as_text=True))
 
-    def test_busy_runtime_rejects_second_request(self):
-        install_model(self.root, "base")
+    def test_cancel_stops_whisper_and_cleans_up(self):
+        install_model(self.root, "base-q5_1")
+        pidfile = os.path.join(self.folder, "pid")
+        result = {}
+        before = set(os.listdir(tempfile.gettempdir()))
+        with mock.patch.dict(os.environ, {"FAKE_WHISPER_MODE": "slow", "FAKE_WHISPER_PIDFILE": pidfile}):
+            worker = threading.Thread(target=lambda: result.update(body=self.transcribe().get_data(as_text=True)))
+            worker.start()
+            deadline = time.time() + 10
+            while not os.path.exists(pidfile) and time.time() < deadline:
+                time.sleep(0.05)
+            time.sleep(0.2)
+            busy = self.client.post("/api/audio/transcribe", data={"audio": (io.BytesIO(b"RIFF"), "b.wav")},
+                                    content_type="multipart/form-data")
+            self.assertEqual(busy.status_code, 400)
+            self.assertIn("already running", busy.get_json()["error"])
+            started = time.time()
+            self.assertEqual(self.client.post("/api/audio/transcribe/cancel").status_code, 200)
+            worker.join(10)
+        self.assertLess(time.time() - started, 8)
+        self.assertIn("cancelled", result["body"])
+        self.assertIn('"partial": "Halo semuanya."', result["body"])
+        with open(pidfile) as handle:
+            pid = int(handle.read())
+        with self.assertRaises(OSError):
+            os.kill(pid, 0)
+        self.assertFalse(audio.runtime.busy)
+        self.assertEqual(self.client.post("/api/audio/transcribe/cancel").status_code, 400)
+        leftovers = {n for n in set(os.listdir(tempfile.gettempdir())) - before if n.startswith("ultron-audio")}
+        self.assertEqual(leftovers, set())
+
+    def test_uninstall_blocked_while_transcribing(self):
+        install_model(self.root, "base-q5_1")
         audio.runtime.busy = True
+        audio.runtime.loaded_model_id = "base-q5_1"
         try:
+            self.assertEqual(self.client.post("/api/audio/models/base-q5_1/uninstall").status_code, 400)
             response = self.transcribe()
+            self.assertIn("already running", response.get_json()["error"])
         finally:
             audio.runtime.busy = False
-        self.assertEqual(response.status_code, 400)
-        self.assertIn("already running", response.get_json()["error"])
+            audio.runtime.loaded_model_id = None
+
+    def test_parsers(self):
+        self.assertEqual(audio.parse_segment("[00:01:02.500 --> 01:00:00.000]   Hi there "),
+                         {"start": 62.5, "end": 3600.0, "text": "Hi there"})
+        self.assertIsNone(audio.parse_segment("whisper_init: loading"))
+        self.assertEqual(audio.parse_language("whisper_full_with_state: auto-detected language: en (p = 0.98)"),
+                         ("en", 0.98))
+        self.assertEqual(audio.parse_progress("whisper_print_progress_callback: progress =  45%"), 45)
 
 
 if __name__ == "__main__":
