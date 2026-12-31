@@ -147,7 +147,7 @@ class WorkspaceToolTests(unittest.TestCase):
             "Revised\ncontent",
         )
         self.assertEqual(
-            execute_tool(str(self.database), "search_workspace", {"query": "first line"})[
+            execute_tool(str(self.database), "search_workspace", {"query": "Revised content"})[
                 "documents"
             ][0]["id"],
             document["id"],
