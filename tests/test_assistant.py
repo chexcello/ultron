@@ -844,7 +844,7 @@ class ChatBehaviorTests(unittest.TestCase):
         self.assertIn("Added the task to your list.", body)
         self.assertNotIn("Okay, added that to your tasks.", body)
         self.assertTrue(any(
-            "The user directly requested a calendar or task change" in message["content"]
+            "The user directly requested a workspace change" in message["content"]
             for message in calls[1]
         ))
 
