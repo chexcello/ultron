@@ -25,6 +25,7 @@ from ultron.services.workspace_tools import (
 class PromptCompositionTests(unittest.TestCase):
     def test_tool_prompt_categories_select_only_relevant_groups(self):
         self.assertEqual(chat_blueprint._tool_prompt_categories("Hello there"), set())
+        self.assertIsNone(chat_blueprint._tool_prompt_categories("Can you check this for me?"))
         self.assertEqual(
             chat_blueprint._tool_prompt_categories("Create a task for Friday"),
             {"task_tools"},
@@ -68,6 +69,9 @@ class PromptCompositionTests(unittest.TestCase):
             "\nWORKSPACE ACCESS AND TRUTHFULNESS (highest priority): Use matching tools."
             "\nMachine-local date and time: today."
             "\nWhen the user explicitly asks to search the web, results are supplied."
+            "\n\nLong-term memory about the user: durable preferences."
+            "\n\nRelevant confirmed workflow experiences: verified methods."
+            "\n\nRelevant prior failures; avoid repeating them."
         )
         task_prompt = chat_blueprint._filter_tool_prompt_sections(prompt, "Create a task")
         self.assertIn("Task tools:", task_prompt)
@@ -75,7 +79,10 @@ class PromptCompositionTests(unittest.TestCase):
         self.assertIn("WORKSPACE ACCESS AND TRUTHFULNESS", task_prompt)
         self.assertIn("You do not have tools for the user's computer files", task_prompt)
         self.assertIn("Machine-local date and time:", task_prompt)
-        self.assertIn("When the user explicitly asks to search the web", task_prompt)
+        self.assertNotIn("When the user explicitly asks to search the web", task_prompt)
+        self.assertIn("Long-term memory about the user", task_prompt)
+        self.assertIn("Relevant confirmed workflow experiences", task_prompt)
+        self.assertIn("Relevant prior failures", task_prompt)
         self.assertNotIn("Calendar tools.", task_prompt)
         self.assertNotIn("Memory tools:", task_prompt)
         self.assertNotIn("Notes tools:", task_prompt)
