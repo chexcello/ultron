@@ -755,6 +755,40 @@ def _temperature():
     return min(max(value, 0.0), 2.0)
 
 
+def _is_possible_tool_call_prefix(candidate):
+    """Hold only the opening of a possible tool envelope until its first key is known."""
+    candidate = (candidate or "").lstrip()
+    lowered = candidate.casefold()
+    if any(tag.startswith(lowered) or lowered.startswith(tag) for tag in ("<function", "<tool_call", "<tool>")):
+        return True
+    if lowered.startswith("```"):
+        newline = candidate.find("\n")
+        if newline < 0:
+            return True
+        candidate = candidate[newline + 1:].lstrip()
+        lowered = candidate.casefold()
+    if not candidate.startswith("{"):
+        return False
+    remainder = candidate[1:].lstrip()
+    if not remainder:
+        return True
+    if not remainder.startswith('"'):
+        return False
+    key_match = re.match(r'"([^"]*)', remainder)
+    if not key_match:
+        return True
+
+    # Keep every wrapper/name field understood by parse_tool_call() private.
+    # As soon as a complete, unrelated first key is present, ordinary JSON can
+    # stream immediately instead of waiting for the closing brace.
+    key = key_match.group(1).casefold()
+    tool_keys = (
+        "ultron_tool", "ultrontool", "tool", "tool_name", "name",
+        "function_call", "tool_call", "call",
+    )
+    return any(tool_key.startswith(key) for tool_key in tool_keys)
+
+
 def _sse(event, data):
     payload = json.dumps(data, ensure_ascii=False)
     return f"event: {event}\ndata: {payload}\n\n"
@@ -1006,10 +1040,10 @@ def api_stream_reply(conversation_id):
                         candidate = "".join(round_chunks).lstrip()
                         if not candidate:
                             continue
-                        if any(tag.startswith(candidate.casefold()) for tag in ("<function", "<tool_call", "<tool>")):
+                        if _is_possible_tool_call_prefix(candidate):
                             continue
                         decided = True
-                        structured_candidate = candidate.startswith(("{", "```", "<function", "<tool_call", "<tool>"))
+                        structured_candidate = False
                         if not structured_candidate and (
                             not requires_productivity_mutation or productivity_mutation_succeeded
                         ):

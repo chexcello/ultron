@@ -309,11 +309,15 @@
               target.textSpan.hidden = false;
               target.cursor.hidden = false;
             }
-            for (const character of event.data.token || "") {
-              received += character;
-              renderStreamingText(target, received);
-              scrollBottom();
-              await new Promise((resolve) => setTimeout(resolve, 5));
+            received += event.data.token || "";
+            if (!target.renderScheduled) {
+              target.renderScheduled = true;
+              window.requestAnimationFrame(() => {
+                target.renderScheduled = false;
+                if (!target.wrap.classList.contains("is-streaming")) return;
+                renderStreamingText(target, received);
+                scrollBottom();
+              });
             }
           } else if (event.event === "status") {
             if (target.thinkingLabel) {
