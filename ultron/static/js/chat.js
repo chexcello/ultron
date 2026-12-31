@@ -162,12 +162,15 @@
   };
 
   const renderStreamingText = (target, text) => {
-    if (text.includes("```")) {
-      window.UltronMarkdown.render(target.textSpan, text);
-    } else {
-      target.textSpan.classList.remove("is-markdown");
-      target.textSpan.textContent = text;
-    }
+    // Append only the newly received text. Replacing the full accumulated
+    // response on every animation frame makes long streams increasingly costly.
+    // Final Markdown rendering still happens once in renderAssistant() on done.
+    const renderedLength = target.renderedLength || 0;
+    const pending = text.slice(renderedLength);
+    if (!pending) return;
+    target.textSpan.classList.remove("is-markdown");
+    target.textSpan.appendChild(document.createTextNode(pending));
+    target.renderedLength = text.length;
   };
 
   const applyTitle = (title) => {
