@@ -659,7 +659,7 @@ def _tool_prompt_categories(query):
     if re.search(r"\b(?:plan|organize)\b", text) and re.search(
         r"\b(?:week|day|schedule|routine)\b", text
     ):
-        categories.update({"calendar_and_memory_tools", "task_tools"})
+        categories.update({"calendar_tools", "task_tools"})
     return categories
 
 
