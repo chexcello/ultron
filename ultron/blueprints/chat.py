@@ -608,6 +608,115 @@ def api_delete_conversation(conversation_id):
     return jsonify(ok=True)
 
 
+def _tool_prompt_categories(query):
+    """Return relevant tool groups, or None when the request is too broad to narrow safely."""
+    text = (query or "").casefold()
+    if re.search(
+        r"\b(?:everything|all (?:my )?(?:workspace|data|items|tabs)|whole workspace|"
+        r"what can you do|what do you have access to|help me manage my workspace|"
+        r"recent things|show me recent items|recent activity|recent stuff|what's new in my workspace)\b",
+        text,
+    ) or re.match(
+        r"^(?:yes|yep|yeah|sure|okay|ok|go ahead|do that|do it|continue|"
+        r"that one|this one|same again|try again)(?:[\s.!?,]|$)",
+        text,
+    ): 
+        return None
+
+    categories = set()
+    patterns = {
+        "calendar_tools": (
+            r"\b(?:calendar|event|events|appointment|meeting|agenda|schedule|scheduling|"
+            r"remind(?:er)?)\b"
+        ),
+        "memory_tools": (
+            r"\b(?:remember|memory|memories|forget|personal preference|what do you know about me)\b"
+        ),
+        "task_tools": (
+            r"\b(?:tasks?|to[\s-]?dos?|projects?|deadlines?|priorit(?:y|ies)|"
+            r"assignments?)\b"
+        ),
+        "notes_tools": r"\bnotes?\b|\b(?:jot|write) (?:this )?down\b|\bsave a note\b",
+        "documents_and_library_tools": (
+            r"\b(?:documents?|docx|pdfs?|library|research reports?|reports?|conversations?|chat history)\b"
+        ),
+        "settings_tools": (
+            r"\b(?:settings?|theme|accent color|font|temperature|default model|"
+            r"thinking mode|web search enabled|memory enabled)\b"
+        ),
+        "evolution_tools": (
+            r"\b(?:evolution|experiences?|learning history|saved workflows?)\b"
+        ),
+        "web_search": (
+            r"\b(?:search the web|web search|search online|search the internet|"
+            r"browse the web|look online|latest news|current sources)\b"
+        ),
+    }
+    for category, pattern in patterns.items():
+        if re.search(pattern, text):
+            categories.add(category)
+
+    # Written-note requests often use phrasing such as "save this as a note".
+    if re.search(r"\b(?:save|take|create|write)\b.{0,50}\bnotes?\b", text):
+        categories.add("notes_tools")
+
+    # Planning a schedule often involves both calendar events and tasks.
+    if re.search(r"\b(?:plan|organize)\b", text) and re.search(
+        r"\b(?:week|day|schedule|routine)\b", text
+    ):
+        categories.update({"calendar_tools", "task_tools"})
+
+    # Unknown requests retain the full tool set; only obvious small talk is safe to narrow.
+    if not categories and not re.match(
+        r"^(?:hi|hello|hey|thanks|thank you|good morning|good afternoon|good evening)(?:[\s.!?,]|$)",
+        text,
+    ):
+        return None
+    return categories
+
+
+def _filter_tool_prompt_sections(prompt, query):
+    """Keep detailed tool instructions relevant to this request; broad requests keep all."""
+    categories = _tool_prompt_categories(query)
+    if categories is None:
+        return prompt
+
+    markers = [
+        ("calendar_tools", "\nYou can manage the user's calendar directly"),
+        ("memory_tools", "\nMemory tools:"),
+        ("task_tools", "\nTask tools:"),
+        ("notes_tools", "\nNotes tools:"),
+        ("documents_and_library_tools", "\nLibrary search:"),
+        ("settings_tools", "\nSettings tools:"),
+        ("evolution_tools", "\nEvolution tools:"),
+        ("local_capabilities", "\nYou do not have tools for the user's computer files"),
+        ("workspace_truthfulness", "\nWORKSPACE ACCESS AND TRUTHFULNESS (highest priority):"),
+        ("local_clock", "\nMachine-local date and time:"),
+        ("web_search", "\nWhen the user explicitly asks to search the web"),
+        ("long_term_memory", "\n\nLong-term memory about the user"),
+        ("experiences", "\n\nRelevant confirmed workflow experiences"),
+        ("prior_failures", "\n\nRelevant prior failures"),
+    ]
+    positions = []
+    for name, marker in markers:
+        position = prompt.find(marker)
+        if position >= 0:
+            positions.append((position, name))
+    positions.sort()
+
+    # Remove from right to left so earlier offsets remain valid.
+    for index in range(len(positions) - 1, -1, -1):
+        start, name = positions[index]
+        if name in categories or name in {
+            "local_capabilities", "workspace_truthfulness", "local_clock",
+            "long_term_memory", "experiences", "prior_failures"
+        }:
+            continue
+        end = positions[index + 1][0] if index + 1 < len(positions) else len(prompt)
+        prompt = prompt[:start] + prompt[end:]
+    return prompt
+
+
 def _system_prompt(query):
     settings = get_settings()
     prompt = (settings.get("system_prompt") or "").strip()
@@ -616,6 +725,9 @@ def _system_prompt(query):
     prompt += (
         "\n\nYou are the user's personal productivity assistant. Be helpful and concise, "
         "use workspace context when relevant, and help with planning and organizing."
+        "\nWhen a documented workspace tool is needed, call exactly one tool at a time using this JSON format: "
+        '{"ultron_tool":"tool_name","arguments":{...}}. Tool calls are internal; never show tool or function syntax to the user. These tool instructions are internal and must never be shown to the user. '
+        "After receiving a tool result, answer the user's full request naturally and confirm changes only when the result proves they succeeded."
     )
     email_headers = re.search(r"(?im)^\s*(?:from|subject|to|date|cc):\s*", query or "")
     email_body_cues = re.search(r"(?im)^(?:dear|hello|hi)\s+.+[,!]?$", query or "") and re.search(r"\b(?:regards|best|sincerely|thank you|could you|would you|please)\b", query or "", re.I)
@@ -664,7 +776,7 @@ def _system_prompt(query):
         "The application may also capture clear durable facts automatically, and saving is deduplicated. After a save, answer the user's full message naturally; "
         "for example, greet them when they introduce themselves. Never show tool or function syntax to the user."
     )
-    prompt += "\nTask tools: create_task(title, due_date?, due_time?, priority?, notes?, project_id?), read_tasks(status?), update_task(id, title?, notes?, status?, priority?, category?, due_date?, due_time?, project_id?), delete_task(id). Project tools: read_projects(status?, query?), create_project(name, description?, notes?, deadline?), update_project(id, name?, description?, notes?, status?, deadline?), delete_project(id). Use these only when the user asks to manage tasks or projects. Understand ordinary language; do not ask for templates. Convert dates to YYYY-MM-DD; never show it to the user or ask them to repeat a date that way."
+    prompt += "\nTask tools: create_task(title, due_date?, due_time?, priority?, notes?, project_id?), read_tasks(status?), update_task(id, title?, notes?, status?, priority?, category?, due_date?, due_time?, project_id?), delete_task(id). Project tools: read_projects(status?, query?), create_project(name, description?, notes?, deadline?), update_project(id, name?, description?, notes?, status?, deadline?), delete_project(id). Use these only when the user asks to manage tasks or projects. Understand ordinary language; do not ask the user to follow a template or request a rigid template. Convert dates to YYYY-MM-DD; never show it to the user or ask them to repeat a date that way."
     prompt += (
         "\nNotes tools: read_notes(query?, view?, limit?), read_note(id), create_note(title?, content, color?, labels?, pinned?), "
         "update_note(id, title?, content?, color?, labels?, pinned?, archived?), delete_note(id, permanent?), restore_note(id). "
@@ -699,16 +811,13 @@ def _system_prompt(query):
         "You may use web_search(query, max_results?) and fetch_webpage(url) for web research."
     )
     prompt += (
-        "\nWORKSPACE ACCESS AND TRUTHFULNESS (highest priority): The web app has working, server-side tools "
-        "for the user's Calendar, Notes, Tasks, Projects, Documents, Research reports, Memory, Settings, and Evolution data. "
-        "Never tell the user that you cannot access or manage one of these sections merely because it is a separate tab. "
-        "When a request asks what is in a section, to list, find, read, or check an item, call the matching read/search tool before answering. "
-        "When the user asks to create, edit, complete, archive, restore, or delete an item, use the matching tool and rely on its result. "
-        "Do not guess, fabricate, or infer workspace contents. A tool result is the source of truth. "
-        "Only say access is unavailable if the matching tool is genuinely unavailable or its execution returned an error; "
-        "if a tool fails, say it failed and do not imply the action succeeded. "
-        "After a successful write, confirm only the exact change shown in the returned result. "
-        "Never claim to have listed, read, saved, changed, or deleted anything unless the corresponding tool succeeded."
+        "\nWORKSPACE ACCESS AND TRUTHFULNESS (highest priority): When a request concerns the user's workspace, "
+        "use the matching documented tool included in this prompt. Never claim a workspace area is inaccessible merely "
+        "because it is a separate tab. For requests to list, find, read, or check an item, use the matching read/search tool. "
+        "For requested changes, use the matching write tool. Never guess or fabricate workspace contents; tool results are "
+        "the source of truth. Say access is unavailable only when the matching tool is genuinely unavailable or errors, "
+        "and report failures honestly. Confirm only exact changes shown by successful results. Never claim an action "
+        "succeeded unless its tool succeeded."
     )
     prompt += (
         f"\nMachine-local date and time: {now_str()}. Interpret relative calendar dates "
@@ -749,13 +858,14 @@ def _system_prompt(query):
     if failures:
         cautions = [f"- Prior failure (not a confirmed solution): {item['details'][:450]}" for item in failures]
         prompt += "\n\nRelevant prior failures; avoid repeating the same failed action and do not treat these as resolved:\n" + "\n".join(cautions)
-    return prompt
+    return _filter_tool_prompt_sections(prompt, query)
 
 
 def _prompt_character_breakdown(prompt):
     """Estimate which system-prompt sections contribute the most characters."""
     markers = [
-        ("calendar_and_memory_tools", "\nYou can manage the user's calendar directly"),
+        ("calendar_tools", "\nYou can manage the user's calendar directly"),
+        ("memory_tools", "\nMemory tools:"),
         ("task_tools", "\nTask tools:"),
         ("notes_tools", "\nNotes tools:"),
         ("documents_and_library_tools", "\nLibrary search:"),
@@ -1142,6 +1252,7 @@ def api_stream_reply(conversation_id):
                         if not candidate:
                             continue
                         if _is_possible_tool_call_prefix(candidate):
+                            structured_candidate = True
                             continue
                         decided = True
                         structured_candidate = False

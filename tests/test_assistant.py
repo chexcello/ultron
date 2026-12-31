@@ -22,6 +22,91 @@ from ultron.services.workspace_tools import (
 )
 
 
+class PromptCompositionTests(unittest.TestCase):
+    def test_tool_prompt_categories_select_only_relevant_groups(self):
+        self.assertEqual(chat_blueprint._tool_prompt_categories("Hello there"), set())
+        self.assertIsNone(chat_blueprint._tool_prompt_categories("Can you check this for me?"))
+        self.assertEqual(
+            chat_blueprint._tool_prompt_categories("Create a task for Friday"),
+            {"task_tools"},
+        )
+        self.assertEqual(
+            chat_blueprint._tool_prompt_categories("Please save this as a note"),
+            {"notes_tools"},
+        )
+        self.assertEqual(
+            chat_blueprint._tool_prompt_categories("What's on my calendar tomorrow?"),
+            {"calendar_tools"},
+        )
+        self.assertEqual(
+            chat_blueprint._tool_prompt_categories("Remember that I prefer concise answers"),
+            {"memory_tools"},
+        )
+        self.assertEqual(
+            chat_blueprint._tool_prompt_categories("Search the web for recent Linux news"),
+            {"web_search"},
+        )
+        self.assertEqual(
+            chat_blueprint._tool_prompt_categories("Help me organize my week"),
+            {"calendar_tools", "task_tools"},
+        )
+        self.assertEqual(
+            chat_blueprint._tool_prompt_categories("Find my old conversation"),
+            {"documents_and_library_tools"},
+        )
+
+    def test_tool_prompt_filter_keeps_selected_sections_and_truthfulness(self):
+        prompt = (
+            "Core instructions. Use the documented JSON tool protocol."
+            "\nYou can manage the user's calendar directly. Calendar tools."
+            "\nMemory tools: read_memory(...)."
+            "\nTask tools: create_task(...)."
+            "\nNotes tools: create_note(...)."
+            "\nLibrary search: search_library(...)."
+            "\nSettings tools: read_settings()."
+            "\nEvolution tools: read_experiences(...)."
+            "\nYou do not have tools for the user's computer files, shell, or Git repositories."
+            "\nWORKSPACE ACCESS AND TRUTHFULNESS (highest priority): Use matching tools."
+            "\nMachine-local date and time: today."
+            "\nWhen the user explicitly asks to search the web, results are supplied."
+            "\n\nLong-term memory about the user: durable preferences."
+            "\n\nRelevant confirmed workflow experiences: verified methods."
+            "\n\nRelevant prior failures; avoid repeating them."
+        )
+        task_prompt = chat_blueprint._filter_tool_prompt_sections(prompt, "Create a task")
+        self.assertIn("Task tools:", task_prompt)
+        self.assertIn("documented JSON tool protocol", task_prompt)
+        self.assertIn("WORKSPACE ACCESS AND TRUTHFULNESS", task_prompt)
+        self.assertIn("You do not have tools for the user's computer files", task_prompt)
+        self.assertIn("Machine-local date and time:", task_prompt)
+        self.assertNotIn("When the user explicitly asks to search the web", task_prompt)
+        self.assertIn("Long-term memory about the user", task_prompt)
+        self.assertIn("Relevant confirmed workflow experiences", task_prompt)
+        self.assertIn("Relevant prior failures", task_prompt)
+        self.assertNotIn("Calendar tools.", task_prompt)
+        self.assertNotIn("Memory tools:", task_prompt)
+        self.assertNotIn("Notes tools:", task_prompt)
+        self.assertNotIn("Settings tools:", task_prompt)
+        self.assertNotIn("Evolution tools:", task_prompt)
+
+    def test_broad_workspace_requests_keep_all_tool_sections(self):
+        prompt = (
+            "Core instructions."
+            "\nYou can manage the user's calendar directly. Calendar tools."
+            "\nMemory tools: read_memory(...)."
+            "\nTask tools: create_task(...)."
+            "\nNotes tools: create_note(...)."
+        )
+        self.assertEqual(
+            chat_blueprint._filter_tool_prompt_sections(prompt, "Show me everything in my workspace"),
+            prompt,
+        )
+        self.assertEqual(
+            chat_blueprint._filter_tool_prompt_sections(prompt, "Yes, do that"),
+            prompt,
+        )
+
+
 class WorkspaceToolTests(unittest.TestCase):
     def setUp(self):
         self.temporary = tempfile.TemporaryDirectory()
@@ -48,21 +133,21 @@ class WorkspaceToolTests(unittest.TestCase):
             ]["title"],
             "Planning",
         )
-        proposal = execute_tool(
+        edited = execute_tool(
             str(self.database),
             "edit_document",
             {"id": document["id"], "content": "Revised\ncontent"},
         )
-        self.assertTrue(proposal["requires_user_approval"])
-        self.assertEqual(proposal["proposal"]["content"], "Revised\ncontent")
+        self.assertTrue(edited["updated"])
+        self.assertEqual(edited["document"]["content"], "Revised\ncontent")
         self.assertEqual(
             execute_tool(str(self.database), "read_document", {"id": document["id"]})[
                 "document"
             ]["content"],
-            "  first line\nsecond line  ",
+            "Revised\ncontent",
         )
         self.assertEqual(
-            execute_tool(str(self.database), "search_workspace", {"query": "first line"})[
+            execute_tool(str(self.database), "search_workspace", {"query": "Revised"})[
                 "documents"
             ][0]["id"],
             document["id"],
@@ -719,7 +804,7 @@ class ChatBehaviorTests(unittest.TestCase):
         with patch.object(
             chat_blueprint.ollama,
             "stream_chat",
-            lambda **kwargs: iter([json.dumps({"ultron_tool": "create_document", "arguments": {"title": "Nope", "content": "x"}})]),
+            lambda **kwargs: iter([json.dumps({"ultron_tool": "run_shell", "arguments": {"command": "touch should-not-run"}})]),
         ):
             other_response = client.post(
                 "/api/conversations/%s/stream" % other_conversation["id"],
