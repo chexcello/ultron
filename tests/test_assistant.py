@@ -241,6 +241,26 @@ class GlobalWorkspaceTests(unittest.TestCase):
         self.assertEqual(results["results"][0]["title"], "Field notes")
         connection.close()
 
+    def test_explicit_note_requests_return_latest_notes_even_when_older_than_30_days(self):
+        with self.app.app_context():
+            from ultron.db import get_db
+            db = get_db()
+            db.execute(
+                "INSERT INTO notes(title,content,created_at,updated_at) VALUES(?,?,?,?)",
+                ("Old project note", "A useful older note", "2026-09-01", "2026-09-01"),
+            )
+            db.execute(
+                "INSERT INTO notes(title,content,created_at,updated_at) VALUES(?,?,?,?)",
+                ("Latest note", "The newest saved note", "2026-12-30", "2026-12-30"),
+            )
+            db.commit()
+            context = retrieve_context(
+                db, "Do I have any recent notes?", max_items=8, max_characters=3500,
+                include_memories=False,
+            )
+        notes = [item for item in context if item["type"] == "note"]
+        self.assertEqual([item["title"] for item in notes], ["Latest note", "Old project note"])
+
     def test_pdf_text_extraction_when_a_lightweight_extractor_exists(self):
         import shutil
         if not shutil.which("pdftotext"):
