@@ -675,6 +675,83 @@ def _tool_prompt_categories(query):
     return categories
 
 
+def _explicit_calendar_read_range(query, today=None):
+    """Resolve explicit calendar-period questions without relying on the model."""
+    text = (query or "").casefold()
+    if not re.search(r"\\b(?:calendar|events?|appointments?|meetings?|agenda)\\b", text):
+        return None
+    if re.search(
+        r"\\b(?:add|create|schedule|book|move|reschedule|update|edit|delete|remove|cancel)\\b",
+        text,
+    ):
+        return None
+    if not re.search(
+        r"\\b(?:what|show|list|find|check|see|look|any|do i have|is there|are there|"
+        r"tell me|give me|upcoming)\\b",
+        text,
+    ):
+        return None
+
+    today = today or date.today()
+    if re.search(r"\\bthis month\\b", text):
+        start = today.replace(day=1)
+        next_month = (start.replace(day=28) + timedelta(days=4)).replace(day=1)
+        end = next_month - timedelta(days=1)
+    elif re.search(r"\\bnext month\\b", text):
+        start = (today.replace(day=28) + timedelta(days=4)).replace(day=1)
+        end = (start.replace(day=28) + timedelta(days=4)).replace(day=1) - timedelta(days=1)
+    elif re.search(r"\\bthis week\\b", text):
+        start = today - timedelta(days=today.weekday())
+        end = start + timedelta(days=6)
+    elif re.search(r"\\bnext week\\b", text):
+        start = today - timedelta(days=today.weekday()) + timedelta(days=7)
+        end = start + timedelta(days=6)
+    elif re.search(r"\\bthis weekend\\b", text):
+        start = today + timedelta(days=(5 - today.weekday()) % 7)
+        end = start + timedelta(days=1)
+    elif re.search(r"\\btomorrow\\b", text):
+        start = end = today + timedelta(days=1)
+    elif re.search(r"\\btoday\\b", text):
+        start = end = today
+    else:
+        return None
+    return {"date_from": start.isoformat(), "date_to": end.isoformat()}
+
+
+def _format_calendar_read_reply(events, date_from, date_to):
+    """Render calendar rows as factual Markdown, without model-generated claims."""
+    start = date.fromisoformat(date_from)
+    end = date.fromisoformat(date_to)
+    heading = f"**Calendar · {start.strftime('%B %-d')}–{end.strftime('%B %-d, %Y')}**"
+    if not events:
+        return f"No calendar events found for {start.strftime('%B %Y')}." if start.month == end.month else (
+            f"No calendar events found from {start.strftime('%b %-d, %Y')} "
+            f"to {end.strftime('%b %-d, %Y')}."
+        )
+
+    lines = [heading, ""]
+    for event in events:
+        title = event.get("title") or "Untitled event"
+        raw_start = event.get("start_at") or ""
+        try:
+            starts_at = datetime.strptime(raw_start[:19], "%Y-%m-%d %H:%M:%S")
+            when = f"{starts_at.strftime('%b %-d, %Y')} at {starts_at.strftime('%I:%M %p').lstrip('0')}"
+        except ValueError:
+            when = raw_start
+        raw_end = event.get("end_at") or ""
+        if raw_end:
+            try:
+                ends_at = datetime.strptime(raw_end[:19], "%Y-%m-%d %H:%M:%S")
+                when += f"–{ends_at.strftime('%I:%M %p').lstrip('0')}"
+            except ValueError:
+                pass
+        lines.append(f"- **{title}** · {when}")
+        description = (event.get("description") or "").strip()
+        if description:
+            lines.append(f"  {description}")
+    return "\\n".join(lines)
+
+
 def _filter_tool_prompt_sections(prompt, query):
     """Keep detailed tool instructions relevant to this request; broad requests keep all."""
     categories = _tool_prompt_categories(query)
@@ -1053,6 +1130,49 @@ def api_stream_reply(conversation_id):
     # Simple workspace listing/recent questions are answered from database rows
     # directly, so a small local model cannot fabricate titles or contents.
     if not active_document_id:
+        calendar_range = _explicit_calendar_read_range(remembered_text)
+        if calendar_range is not None:
+            database_path = current_app.config["DATABASE"]
+
+            def generate_calendar_read():
+                yield _sse("status", {"message": _tool_status("read_calendar_events")})
+                try:
+                    result = workspace_tools.execute_tool(
+                        database_path, "read_calendar_events", calendar_range
+                    )
+                    reply = _format_calendar_read_reply(
+                        result.get("events", []),
+                        calendar_range["date_from"],
+                        calendar_range["date_to"],
+                    )
+                except workspace_tools.ToolError as error:
+                    reply = f"I couldn't read your calendar: {error}"
+                finished_at = now_str()
+                message_id = _persist_reply(
+                    database_path, conversation_id, reply, finished_at,
+                    requested_document_id,
+                )
+                yield _sse("token", {"token": reply})
+                yield _sse(
+                    "done",
+                    {
+                        "id": message_id,
+                        "content": reply,
+                        "created_at": finished_at,
+                        "title": title,
+                        "document_id": requested_document_id,
+                        "file_type": "",
+                    },
+                )
+
+            response = Response(
+                stream_with_context(generate_calendar_read()),
+                mimetype="text/event-stream",
+            )
+            response.headers["Cache-Control"] = "no-cache"
+            response.headers["X-Accel-Buffering"] = "no"
+            return response
+
         direct_workspace_reply = workspace_listing_reply(db, remembered_text, limit=8)
         if direct_workspace_reply is not None:
             database_path = current_app.config["DATABASE"]
