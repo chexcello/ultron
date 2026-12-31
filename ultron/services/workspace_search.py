@@ -188,9 +188,9 @@ def retrieve_context(db, query, max_items=6, max_characters=5000, include_memori
     if any(word in lower_query for word in ("recent", "recently", "working on", "worked on")):
         cutoff = (datetime.now() - timedelta(days=30)).strftime("%Y-%m-%d %H:%M:%S")
         recent_rows = db.execute(
-            "SELECT 'document' AS source,id,title,substr(content,1,1200),updated_at FROM documents WHERE updated_at>=? "
-            "UNION ALL SELECT 'conversation',c.id,c.title,substr(COALESCE((SELECT m.content FROM messages m WHERE m.conversation_id=c.id ORDER BY m.id DESC LIMIT 1),''),1,1200),c.updated_at FROM conversations c WHERE c.updated_at>=? "
-            "UNION ALL SELECT 'event',id,title,substr(description,1,1200),created_at FROM events WHERE created_at>=? "
+            "SELECT 'document' AS source,id,title,substr(content,1,1200) AS content,updated_at FROM documents WHERE updated_at>=? "
+            "UNION ALL SELECT 'conversation',c.id,c.title,substr(COALESCE((SELECT m.content FROM messages m WHERE m.conversation_id=c.id ORDER BY m.id DESC LIMIT 1),''),1,1200) AS content,c.updated_at FROM conversations c WHERE c.updated_at>=? "
+            "UNION ALL SELECT 'event',id,title,substr(description,1,1200) AS content,created_at FROM events WHERE created_at>=? "
             "ORDER BY 5 DESC LIMIT 16", (cutoff, cutoff, cutoff)
         ).fetchall()
         for row in recent_rows:
