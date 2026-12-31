@@ -28,7 +28,7 @@ from ..services import ollama, web_search, workspace_tools
 from ..services.learning import retrieve_experiences, retrieve_failures, record_success
 from ..services.memory import memory_context
 from ..services.memory_extraction import extract_explicit_memories
-from ..services.workspace_search import retrieve_context
+from ..services.workspace_search import retrieve_context, workspace_listing_reply
 from ..services.research_titles import split_report_title
 from .settings import _upsert
 
@@ -911,6 +911,39 @@ def api_stream_reply(conversation_id):
         db, remembered_text, max_items=8, max_characters=3500,
         include_memories=False,
     )
+    # Simple workspace listing/recent questions are answered from database rows
+    # directly, so a small local model cannot fabricate titles or contents.
+    if not active_document_id:
+        direct_workspace_reply = workspace_listing_reply(db, remembered_text, limit=8)
+        if direct_workspace_reply is not None:
+            database_path = current_app.config["DATABASE"]
+
+            def generate_workspace_listing():
+                finished_at = now_str()
+                message_id = _persist_reply(
+                    database_path, conversation_id, direct_workspace_reply,
+                    finished_at, requested_document_id,
+                )
+                yield _sse("token", {"token": direct_workspace_reply})
+                yield _sse(
+                    "done",
+                    {
+                        "id": message_id,
+                        "content": direct_workspace_reply,
+                        "created_at": finished_at,
+                        "title": title,
+                        "document_id": requested_document_id,
+                        "file_type": "",
+                    },
+                )
+
+            response = Response(
+                stream_with_context(generate_workspace_listing()),
+                mimetype="text/event-stream",
+            )
+            response.headers["Cache-Control"] = "no-cache"
+            response.headers["X-Accel-Buffering"] = "no"
+            return response
     if requested_document_id is None:
         requested_document_id = active_document_id
     if active_document_id:
