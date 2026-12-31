@@ -266,6 +266,87 @@ class GlobalWorkspaceTests(unittest.TestCase):
         self.assertEqual([item["title"] for item in notes], ["Latest note", "Old project note"])
         self.assertTrue(all(item["type"] == "note" for item in context))
 
+    def test_explicit_recent_workspace_requests_stay_in_the_requested_tab(self):
+        with self.app.app_context():
+            from ultron.db import get_db
+            db = get_db()
+            db.execute(
+                "INSERT INTO tasks(title,notes,created_at) VALUES(?,?,?)",
+                ("Finish science project", "Prepare the final slides", "2026-12-30"),
+            )
+            db.execute(
+                "INSERT INTO projects(name,description,created_at,updated_at) VALUES(?,?,?,?)",
+                ("Science fair", "Build the science fair presentation", "2026-12-29", "2026-12-30"),
+            )
+            db.execute(
+                "INSERT INTO documents(title,content,created_at,updated_at) VALUES(?,?,?,?)",
+                ("Editor draft", "Unrelated document content", "2026-12-31", "2026-12-31"),
+            )
+            db.commit()
+
+            task_context = retrieve_context(
+                db, "Show my recent tasks", max_items=8, max_characters=3500,
+                include_memories=False,
+            )
+            project_context = retrieve_context(
+                db, "What are my latest projects?", max_items=8, max_characters=3500,
+                include_memories=False,
+            )
+            document_context = retrieve_context(
+                db, "Show my recent documents", max_items=8, max_characters=3500,
+                include_memories=False,
+            )
+
+        self.assertEqual({item["type"] for item in task_context}, {"task"})
+        self.assertEqual([item["title"] for item in task_context], ["Finish science project"])
+        self.assertEqual({item["type"] for item in project_context}, {"project"})
+        self.assertEqual([item["title"] for item in project_context], ["Science fair"])
+        self.assertEqual({item["type"] for item in document_context}, {"document"})
+        self.assertEqual([item["title"] for item in document_context], ["Editor draft"])
+
+    def test_explicit_recent_workspace_lists_bypass_model_and_use_database_records(self):
+        with self.app.app_context():
+            from ultron.db import get_db
+            db = get_db()
+            db.execute(
+                "INSERT INTO notes(title,content,created_at,updated_at) VALUES(?,?,?,?)",
+                ("Actual saved note", "This note really exists", "2026-12-30", "2026-12-30"),
+            )
+            db.execute(
+                "INSERT INTO documents(title,content,created_at,updated_at) VALUES(?,?,?,?)",
+                ("Editor-only file", "This is not a note", "2026-12-31", "2026-12-31"),
+            )
+            db.execute(
+                "INSERT INTO tasks(title,notes,created_at) VALUES(?,?,?)",
+                ("Finish science project", "Prepare the slides", "2026-12-30"),
+            )
+            db.commit()
+
+        notes_conversation = self.client.post(
+            "/api/conversations", json={"first_message": "Do I have any recent notes?"}
+        ).get_json()
+        with patch.object(chat_blueprint.ollama, "stream_chat", side_effect=AssertionError("model should not be called")):
+            notes_response = self.client.post(
+                f"/api/conversations/{notes_conversation['id']}/stream",
+                json={}, buffered=True,
+            )
+        notes_body = notes_response.get_data(as_text=True)
+        self.assertIn("Actual saved note", notes_body)
+        self.assertNotIn("Editor-only file", notes_body)
+
+        tasks_conversation = self.client.post(
+            "/api/conversations", json={"first_message": "Show my recent tasks"}
+        ).get_json()
+        with patch.object(chat_blueprint.ollama, "stream_chat", side_effect=AssertionError("model should not be called")):
+            tasks_response = self.client.post(
+                f"/api/conversations/{tasks_conversation['id']}/stream",
+                json={}, buffered=True,
+            )
+        tasks_body = tasks_response.get_data(as_text=True)
+        self.assertIn("Finish science project", tasks_body)
+        self.assertNotIn("Actual saved note", tasks_body)
+        self.assertNotIn("Editor-only file", tasks_body)
+
     def test_pdf_text_extraction_when_a_lightweight_extractor_exists(self):
         import shutil
         if not shutil.which("pdftotext"):

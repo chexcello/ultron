@@ -163,39 +163,142 @@ def _resolve(db, source, item_id, title, content):
             "updated_at": updated, "metadata": metadata}
 
 
+def _explicit_workspace_types(query):
+    """Identify workspace areas explicitly named by the user."""
+    text = (query or "").casefold()
+    patterns = {
+        "tasks": r"\b(?:tasks?|to-?dos?|reminders?)\b",
+        "projects": r"\bprojects?\b",
+        "documents": r"\b(?:documents?|docs?)\b",
+        "notes": r"\bnotes?\b",
+        "folders": r"\bfolders?\b",
+        "conversations": r"\b(?:conversations?|chats?|chat history)\b",
+        "calendar": r"\b(?:calendar|events?)\b",
+        "research": r"\b(?:research|reports?)\b",
+        "memories": r"\bmemories?\b",
+        "settings": r"\bsettings?\b",
+        "evolution": r"\b(?:evolution|experiences?|learning history)\b",
+    }
+    return [kind for kind, pattern in patterns.items() if re.search(pattern, text)]
+
+
+def _is_workspace_listing_request(query):
+    """Only bypass the model for unfiltered list/recent requests."""
+    text = (query or "").casefold()
+    if not re.search(r"\b(?:recent|recently|latest|newest|show|list|find|search|what|which|do i have|give|tell)\b", text):
+        return False
+    remainder = re.sub(
+        r"\b(?:recent|recently|latest|newest|show|list|find|search|what|are|which|do|i|have|give|tell|me|my|any|all|the|a|an|please|can|you|of|in|on|for)\b",
+        " ",
+        text,
+    )
+    for pattern in {
+        "tasks": r"\b(?:tasks?|to-?dos?|reminders?)\b",
+        "projects": r"\bprojects?\b",
+        "documents": r"\b(?:documents?|docs?)\b",
+        "notes": r"\bnotes?\b",
+        "folders": r"\bfolders?\b",
+        "conversations": r"\b(?:conversations?|chats?|chat history)\b",
+        "calendar": r"\b(?:calendar|events?)\b",
+        "research": r"\b(?:research|reports?)\b",
+        "memories": r"\bmemories?\b",
+        "settings": r"\bsettings?\b",
+        "evolution": r"\b(?:evolution|experiences?|learning history)\b",
+    }.values():
+        remainder = re.sub(pattern, " ", remainder)
+    return not re.sub(r"[\W_]+", " ", remainder).strip()
+
+
+def _direct_workspace_rows(db, kinds, limit):
+    """Fetch actual rows for explicit workspace listing/recent requests."""
+    queries = {
+        "tasks": ("task", "SELECT id,title,notes AS content,created_at AS updated_at FROM tasks ORDER BY created_at DESC,id DESC LIMIT ?"),
+        "projects": ("project", "SELECT id,name AS title,description || ' ' || notes AS content,updated_at FROM projects ORDER BY updated_at DESC,id DESC LIMIT ?"),
+        "documents": ("document", "SELECT id,title,substr(content,1,1200) AS content,updated_at FROM documents ORDER BY updated_at DESC,id DESC LIMIT ?"),
+        "notes": ("note", "SELECT id,title,substr(content || ' ' || labels,1,1200) AS content,updated_at FROM notes WHERE trashed_at IS NULL ORDER BY updated_at DESC,id DESC LIMIT ?"),
+        "folders": ("folder", "SELECT id,name AS title,name AS content,created_at AS updated_at FROM document_folders ORDER BY created_at DESC,id DESC LIMIT ?"),
+        "conversations": ("conversation", "SELECT c.id,c.title,substr(COALESCE((SELECT m.content FROM messages m WHERE m.conversation_id=c.id ORDER BY m.id DESC LIMIT 1),''),1,1200) AS content,c.updated_at FROM conversations c ORDER BY c.updated_at DESC,c.id DESC LIMIT ?"),
+        "calendar": ("event", "SELECT id,title,substr(description,1,1200) AS content,start_at AS updated_at FROM events ORDER BY start_at DESC,id DESC LIMIT ?"),
+        "research": ("research", "SELECT id,title,substr(prompt || ' ' || content,1,1200) AS content,created_at AS updated_at FROM research_reports ORDER BY created_at DESC,id DESC LIMIT ?"),
+    }
+    rows = []
+    for kind in kinds:
+        source, sql = queries[kind]
+        for row in db.execute(sql, (limit,)).fetchall():
+            item = _resolve(db, source, row["id"], row["title"], row["content"])
+            if item:
+                rows.append(item)
+    rows.sort(key=lambda item: item.get("updated_at") or "", reverse=True)
+    return rows[:limit]
+
+
+def workspace_listing_reply(db, query, limit=8):
+    """Build a factual response for explicit workspace listing/recent requests."""
+    lower_query = (query or "").casefold()
+    kinds = _explicit_workspace_types(lower_query)
+    list_request = _is_workspace_listing_request(lower_query)
+    if not kinds or not list_request or set(kinds) & {"memories", "settings", "evolution"}:
+        return None
+
+    items = _direct_workspace_rows(db, kinds, limit)
+    labels = [SEARCH_TYPES[k][1] for k in kinds]
+    if not items:
+        if len(labels) == 1:
+            return f"I couldn't find any saved {labels[0].lower()} entries in your workspace."
+        return "I couldn't find saved entries in the requested workspace areas."
+
+    if len(labels) == 1:
+        heading = f"Here are the latest {labels[0].lower()} entries I found:"
+    else:
+        heading = "Here are the latest entries I found in those workspace areas:"
+    lines = [heading]
+    for item in items:
+        updated = (item.get("updated_at") or "")[:10]
+        suffix = f" · {updated}" if updated else ""
+        lines.append(f"- [{item['title']}]({item['href']}){suffix}")
+        if item.get("snippet"):
+            lines.append(f"  {item['snippet']}")
+    return "\n".join(lines)
+
+
 def retrieve_context(db, query, max_items=6, max_characters=5000, include_memories=True):
     """Return a bounded set of relevant snippets for an assistant turn."""
-    types = None if include_memories else [kind for kind in SEARCH_TYPES if kind != "memories"]
-    lower_query = query.casefold()
-    note_requested = re.search(r"\bnotes?\b", lower_query) is not None
-    notes_only_request = note_requested and (
-        re.search(r"\b(recent|recently|latest|newest)\b", lower_query) is not None
-        or re.search(r"\b(do i have|show me|list|find|what are)\b", lower_query) is not None
-    )
-    if notes_only_request:
-        types = ["notes"]
-    result = search_workspace(db, query, types=types, limit=max_items)
+    lower_query = (query or "").casefold()
+    explicit_types = _explicit_workspace_types(lower_query)
+    list_request = _is_workspace_listing_request(lower_query)
+    # An explicitly named workspace must not be polluted by other tabs.
+    searchable_types = [kind for kind in explicit_types if kind in SEARCH_TYPES and (include_memories or kind != "memories")]
+    if explicit_types:
+        types = searchable_types
+    else:
+        types = None if include_memories else [kind for kind in SEARCH_TYPES if kind != "memories"]
+    if explicit_types and not types:
+        result = {"results": [], "fts": _has_fts(db)}
+    else:
+        result = search_workspace(db, query, types=types, limit=max_items)
     selected, total = [], 0
     seen = set()
 
-    # Explicit note requests should not depend on FTS matching the word
-    # "notes", nor on the generic 30-day recent-items window.
-    if note_requested and "notes" in (types or SEARCH_TYPES):
-        note_rows = db.execute(
-            "SELECT id,title,substr(content || ' ' || labels,1,1200) AS content,updated_at "
-            "FROM notes WHERE trashed_at IS NULL ORDER BY updated_at DESC,id DESC LIMIT ?",
-            (max_items,),
-        ).fetchall()
-        for row in note_rows:
-            item = _resolve(db, "note", row["id"], row["title"], row["content"])
-            key = ("note", item["id"]) if item else None
-            if item and key not in seen and total < max_characters:
-                selected.append(item)
-                seen.add(key)
-                total += len(item["snippet"])
+    # Listing/recent requests use direct database rows, not FTS keyword guesses.
+    direct_types = [kind for kind in searchable_types if kind != "memories"]
+    if direct_types and list_request:
+        direct_rows = _direct_workspace_rows(db, direct_types, max_items)
+        allowed_sources = {SEARCH_TYPES[k][0] for k in searchable_types}
+        for item in direct_rows:
+            if item["type"] not in allowed_sources:
+                continue
+            content = item["snippet"]
+            if total + len(content) > max_characters:
+                content = content[:max(0, max_characters-total)]
+            if content:
+                selected.append({**item, "snippet": content})
+                seen.add((item["type"], item["id"]))
+                total += len(content)
 
     for item in result["results"]:
-        if notes_only_request and item["type"] != "note":
+        if explicit_types and item["type"] not in {SEARCH_TYPES[k][0] for k in searchable_types}:
+            continue
+        if (item["type"], item["id"]) in seen:
             continue
         if item["type"] == "memory" and (
             not item["metadata"].get("active") or not item["metadata"].get("approved")
@@ -225,7 +328,7 @@ def retrieve_context(db, query, max_items=6, max_characters=5000, include_memori
             f"ORDER BY {recent_order} LIMIT 16", (cutoff, cutoff, cutoff, cutoff)
         ).fetchall()
         for row in recent_rows:
-            if notes_only_request and row["source"] != "note":
+            if explicit_types and row["source"] not in {SEARCH_TYPES[k][0] for k in searchable_types}:
                 continue
             item = _resolve(db, row["source"], row["id"], row["title"], row["content"])
             key = (item["type"], item["id"]) if item else None
@@ -234,7 +337,7 @@ def retrieve_context(db, query, max_items=6, max_characters=5000, include_memori
                 seen.add(key)
                 total += len(item["snippet"])
 
-    if "tomorrow" in lower_query or "this week" in lower_query or "next week" in lower_query:
+    if not explicit_types and ("tomorrow" in lower_query or "this week" in lower_query or "next week" in lower_query):
         today = date.today()
         start = today + timedelta(days=1) if "tomorrow" in lower_query else today
         span = 1 if "tomorrow" in lower_query else (14 if "next week" in lower_query else 7)
@@ -258,7 +361,7 @@ def retrieve_context(db, query, max_items=6, max_characters=5000, include_memori
             if key not in seen and total < max_characters:
                 selected.append(item); seen.add(key); total += len(item["snippet"])
 
-    if "unfinished" in lower_query or "incomplete document" in lower_query:
+    if (not explicit_types or "documents" in explicit_types) and ("unfinished" in lower_query or "incomplete document" in lower_query):
         rows = db.execute(
             "SELECT id,title,substr(content,1,1200),updated_at FROM documents WHERE lower(title || ' ' || content) LIKE '%unfinished%' "
             "OR lower(title || ' ' || content) LIKE '%incomplete%' OR lower(content) LIKE '%todo%' "
