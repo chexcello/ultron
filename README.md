@@ -75,7 +75,7 @@ For the Vision tab (image questions and descriptions), install **`openbmb/minicp
 ollama pull openbmb/minicpm-v4.6
 ```
 
-The model names above do not include a `:latest` suffix. You can also install them from **Settings → AI engine** after Ollama is running. To use a different OCR or vision model, install it in Ollama and pick it under **OCR model** or **Vision model** in **Settings → AI engine**. ULTRON lists models Ollama has installed; choose your chat model there. Existing conversations continue using their own selected model. The Vision tab uses its own vision model and does not load it for chat or other tabs.
+You can also install them from **Settings → AI engine** after Ollama is running. To use a different OCR or vision model, install it in Ollama and pick it under **OCR model** or **Vision model** in **Settings → AI engine**. ULTRON lists models Ollama has installed; choose your chat model there. Existing conversations continue using their own selected model. The Vision tab uses its own vision model and does not load it for chat or other tabs.
 
 ### Audio transcription models
 
