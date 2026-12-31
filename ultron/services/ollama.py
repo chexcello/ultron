@@ -58,6 +58,14 @@ def canonical_model(name):
     return name[: -len(":latest")] if name.endswith(":latest") else name
 
 
+def full_model_name(name):
+    """The name as Ollama lists it, with the implicit ":latest" tag spelled out."""
+    name = (name or "").strip()
+    if name and ":" not in name.rsplit("/", 1)[-1]:
+        return f"{name}:latest"
+    return name
+
+
 def same_model(first, second):
     return bool(first) and bool(second) and canonical_model(first) == canonical_model(second)
 
@@ -69,7 +77,8 @@ def role_model_options(installed_options, current, default):
     models, then the saved choice if it is no longer installed, so every
     option stays selectable and can be installed from Settings. Names that
     differ only by Ollama's implicit ":latest" tag are one model, so the
-    default never appears twice. The option matching the saved choice is
+    default never appears twice, and every name is shown in full, as
+    Ollama lists it (for example "openbmb/minicpm-ocr1.0:latest"). The option matching the saved choice is
     marked "selected".
     """
     installed = {canonical_model(option["id"]) for option in installed_options}
@@ -77,8 +86,8 @@ def role_model_options(installed_options, current, default):
     if valid_model_name(default):
         default_installed = canonical_model(default) in installed
         choices.append({
-            "id": default,
-            "label": default,
+            "id": full_model_name(default),
+            "label": full_model_name(default),
             "note": "Default" + ("" if default_installed else " · not installed"),
             "installed": default_installed,
             "default": True,
@@ -91,8 +100,8 @@ def role_model_options(installed_options, current, default):
             known.add(key)
     if current and canonical_model(current) not in known and valid_model_name(current):
         choices.append({
-            "id": current,
-            "label": current,
+            "id": full_model_name(current),
+            "label": full_model_name(current),
             "note": "Saved choice · not installed",
             "installed": False,
             "default": False,

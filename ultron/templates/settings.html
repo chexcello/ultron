@@ -136,7 +136,7 @@
           <option value="{{ model.id }}"{% if model.selected %} selected{% endif %}>{{ model.label }} — {{ model.note }}</option>
           {% endfor %}
         </select>
-        <span class="field__hint">Reads text from images and scanned PDF pages in Documents. Default: openbmb/minicpm-ocr1.0. You can switch to another vision-capable model installed in Ollama.</span>
+        <span class="field__hint">Reads text from images and scanned PDF pages in Documents. Default: openbmb/minicpm-ocr1.0:latest. You can switch to another vision-capable model installed in Ollama.</span>
       </div>
       <div class="field">
         <label for="vision_model">Vision model</label>
@@ -145,7 +145,7 @@
           <option value="{{ model.id }}"{% if model.selected %} selected{% endif %}>{{ model.label }} — {{ model.note }}</option>
           {% endfor %}
         </select>
-        <span class="field__hint">Answers questions about images in the Vision tab. Default: openbmb/minicpm-v4.6. You can switch to another vision-capable model installed in Ollama.</span>
+        <span class="field__hint">Answers questions about images in the Vision tab. Default: openbmb/minicpm-v4.6:latest. You can switch to another vision-capable model installed in Ollama.</span>
       </div>
       <div class="field">
         <label for="ollama_url">Ollama URL</label>

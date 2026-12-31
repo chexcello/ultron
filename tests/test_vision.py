@@ -152,7 +152,7 @@ class TaskModelSettingsTests(unittest.TestCase):
     def test_role_model_options_list_default_first(self):
         installed = [{"id": "llava:7b", "label": "llava:7b", "note": "Installed in Ollama", "installed": True}]
         options = ollama.role_model_options(installed, "custom/ocr", "openbmb/minicpm-ocr1.0")
-        self.assertEqual([o["id"] for o in options], ["openbmb/minicpm-ocr1.0", "llava:7b", "custom/ocr"])
+        self.assertEqual([o["id"] for o in options], ["openbmb/minicpm-ocr1.0:latest", "llava:7b", "custom/ocr:latest"])
         self.assertTrue(options[0]["default"])
         self.assertEqual(options[0]["note"], "Default · not installed")
         self.assertFalse(options[2]["installed"])
@@ -165,14 +165,14 @@ class TaskModelSettingsTests(unittest.TestCase):
             {"id": "llava:7b", "label": "llava:7b", "note": "Installed in Ollama", "installed": True},
         ]
         options = ollama.role_model_options(installed, "openbmb/minicpm-ocr1.0", "openbmb/minicpm-ocr1.0")
-        self.assertEqual([o["id"] for o in options], ["openbmb/minicpm-ocr1.0", "llava:7b"])
+        self.assertEqual([o["id"] for o in options], ["openbmb/minicpm-ocr1.0:latest", "llava:7b"])
         self.assertEqual(options[0]["note"], "Default")
         self.assertTrue(options[0]["installed"])
         self.assertTrue(options[0]["selected"])
 
     def test_saved_latest_tag_selects_default(self):
         options = ollama.role_model_options([], "openbmb/minicpm-ocr1.0:latest", "openbmb/minicpm-ocr1.0")
-        self.assertEqual([o["id"] for o in options], ["openbmb/minicpm-ocr1.0"])
+        self.assertEqual([o["id"] for o in options], ["openbmb/minicpm-ocr1.0:latest"])
         self.assertTrue(options[0]["selected"])
 
     def test_settings_page_lists_default_once_when_installed(self):
@@ -182,14 +182,20 @@ class TaskModelSettingsTests(unittest.TestCase):
         start = page.index('id="ocr_model"')
         ocr_select = page[start:page.index("</select>", start)]
         self.assertEqual(ocr_select.count("openbmb/minicpm-ocr1.0"), 2)  # value + label of one option
-        self.assertNotIn("minicpm-ocr1.0:latest", ocr_select)
-        self.assertIn("openbmb/minicpm-ocr1.0 — Default<", ocr_select)
+        self.assertIn('<option value="openbmb/minicpm-ocr1.0:latest" selected>', ocr_select)
+        self.assertIn("openbmb/minicpm-ocr1.0:latest — Default<", ocr_select)
+        self.assertIn("Install OCR model (openbmb/minicpm-ocr1.0:latest)", page)
+
+    def test_full_model_name_adds_latest_only_without_tag(self):
+        self.assertEqual(ollama.full_model_name("openbmb/minicpm-v4.6"), "openbmb/minicpm-v4.6:latest")
+        self.assertEqual(ollama.full_model_name("llava:7b"), "llava:7b")
+        self.assertEqual(ollama.full_model_name("gemma3:latest"), "gemma3:latest")
 
     def test_defaults_are_minicpm(self):
         page = self.client.get("/settings").get_data(as_text=True)
-        self.assertIn('<option value="openbmb/minicpm-ocr1.0" selected>', page)
-        self.assertIn('<option value="openbmb/minicpm-v4.6" selected>', page)
-        self.assertIn("openbmb/minicpm-v4.6", self.client.get("/vision").get_data(as_text=True))
+        self.assertIn('<option value="openbmb/minicpm-ocr1.0:latest" selected>', page)
+        self.assertIn('<option value="openbmb/minicpm-v4.6:latest" selected>', page)
+        self.assertIn("openbmb/minicpm-v4.6:latest", self.client.get("/vision").get_data(as_text=True))
 
     def test_settings_page_has_pickers(self):
         page = self.client.get("/settings").get_data(as_text=True)
@@ -221,6 +227,12 @@ class TaskModelSettingsTests(unittest.TestCase):
         self.save(vision_model="qwen2.5vl:3b")
         self.save(operator_name="Op")
         self.assertIn("qwen2.5vl:3b", self.client.get("/vision").get_data(as_text=True))
+
+    def test_pull_allows_full_default_name(self):
+        with mock.patch.object(ollama, "pull_model", lambda url, model: iter([{"status": "success"}])), \
+                mock.patch.object(ollama, "list_models", lambda *a, **k: []):
+            for name in ("openbmb/minicpm-ocr1.0:latest", "openbmb/minicpm-v4.6:latest", "openbmb/minicpm-ocr1.0"):
+                self.assertEqual(self.client.post("/api/ollama/pull", json={"model": name}).status_code, 200)
 
     def test_pull_allows_saved_choice(self):
         self.save(vision_model="qwen2.5vl:3b")

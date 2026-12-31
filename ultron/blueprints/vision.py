@@ -26,7 +26,7 @@ def index():
         "vision.html",
         page="vision",
         page_title="Vision",
-        vision_model=settings.get("vision_model") or DEFAULT_VISION_MODEL,
+        vision_model=ollama.full_model_name(settings.get("vision_model") or DEFAULT_VISION_MODEL),
     )
 
 

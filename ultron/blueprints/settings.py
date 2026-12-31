@@ -100,8 +100,8 @@ def index():
         _upsert(db, "default_model", default_model)
         db.commit()
         settings["default_model"] = default_model
-    ocr_model = settings.get("ocr_model") or DEFAULT_OCR_MODEL
-    vision_model = settings.get("vision_model") or DEFAULT_VISION_MODEL
+    ocr_model = ollama.full_model_name(settings.get("ocr_model") or DEFAULT_OCR_MODEL)
+    vision_model = ollama.full_model_name(settings.get("vision_model") or DEFAULT_VISION_MODEL)
     counts = {
         table: db.execute(f"SELECT COUNT(*) FROM {table}").fetchone()[0]
         for table in TABLES
@@ -325,15 +325,17 @@ def ollama_pull():
         DEFAULT_OCR_MODEL,
         DEFAULT_VISION_MODEL,
     }
+    # "name" and "name:latest" are the same model to Ollama.
+    permitted = {ollama.canonical_model(name) for name in permitted}
     base_url = settings.get("ollama_url", DEFAULT_SETTINGS["ollama_url"])
-    if model not in permitted and ollama.valid_model_name(model):
+    if ollama.canonical_model(model) not in permitted and ollama.valid_model_name(model):
         # Re-pulling (updating) a model that is already installed is fine.
         try:
             if any(ollama.same_model(model, name) for name in ollama.list_models(base_url, timeout=1.5)):
-                permitted.add(model)
+                permitted.add(ollama.canonical_model(model))
         except ollama.OllamaError:
             pass
-    if model not in permitted or not ollama.valid_model_name(model):
+    if ollama.canonical_model(model) not in permitted or not ollama.valid_model_name(model):
         return jsonify(error="Only the configured chat, OCR, or vision model can be installed here."), 400
 
     def generate():
