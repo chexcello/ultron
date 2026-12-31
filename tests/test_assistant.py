@@ -804,7 +804,7 @@ class ChatBehaviorTests(unittest.TestCase):
         with patch.object(
             chat_blueprint.ollama,
             "stream_chat",
-            lambda **kwargs: iter([json.dumps({"ultron_tool": "create_document", "arguments": {"title": "Nope", "content": "x"}})]),
+            lambda **kwargs: iter([json.dumps({"ultron_tool": "run_shell", "arguments": {"command": "touch should-not-run"}})]),
         ):
             other_response = client.post(
                 "/api/conversations/%s/stream" % other_conversation["id"],
