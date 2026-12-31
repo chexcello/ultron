@@ -1029,6 +1029,7 @@ def api_stream_reply(conversation_id):
                 ollama_first_chunk_ms = None
                 ollama_chunk_count = 0
                 ollama_character_count = 0
+                ollama_metrics = {}
                 for token in ollama.stream_chat(
                     base_url=base_url,
                     model=model,
@@ -1037,6 +1038,7 @@ def api_stream_reply(conversation_id):
                     include_thinking=True,
                     think=thinking,
                     num_ctx=num_ctx,
+                    metrics_callback=ollama_metrics.update,
                 ):
                     if isinstance(token, dict) and token.get("type") == "thinking":
                         yield _sse("thinking", {"text": token.get("text", "")})
@@ -1070,6 +1072,15 @@ def api_stream_reply(conversation_id):
                     "ollama_generation_ms": round(ollama_elapsed_ms, 2),
                     "ollama_chunks": ollama_chunk_count,
                     "ollama_characters": ollama_character_count,
+                    "ollama_eval_count": ollama_metrics.get("eval_count"),
+                    "ollama_eval_duration_ns": ollama_metrics.get("eval_duration"),
+                    "ollama_tokens_per_second": (
+                        round(ollama_metrics["eval_count"] / (ollama_metrics["eval_duration"] / 1_000_000_000), 2)
+                        if ollama_metrics.get("eval_count") and ollama_metrics.get("eval_duration")
+                        else None
+                    ),
+                    "ollama_prompt_eval_count": ollama_metrics.get("prompt_eval_count"),
+                    "ollama_prompt_eval_duration_ns": ollama_metrics.get("prompt_eval_duration"),
                 })
                 round_text = "".join(round_chunks).strip()
                 # Parse the complete response even when the model starts with prose.
