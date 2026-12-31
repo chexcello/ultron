@@ -7,7 +7,7 @@ from ..helpers import now_str
 
 LIMITS = {"name": 80, "command": 33, "description": 300, "instructions": 8000}
 FIELDS = set(LIMITS) | {"enabled"}
-_INVOCATION = re.compile(r"^\s*/([A-Za-z0-9][A-Za-z0-9_-]{0,31})(?:\s+([\s\S]*))?$")
+_INVOCATION = re.compile(r"^\s*/([A-Za-z0-9][A-Za-z0-9_-]{0,31})(?:(?:\s+|\s*[:,]\s*)([\s\S]*))?$")
 
 
 class SkillError(ValueError):
@@ -107,14 +107,15 @@ def delete_skill(db, skill_id):
 def parse_invocation(db, text):
     """Return (skill or None, remaining text, command), or None for ordinary messages.
 
-    Unknown commands followed by text (such as "/tmp is full") stay ordinary.
-    A disabled skill, or a bare unknown command, returns no skill.
+    With no saved skills, "/word text" stays an ordinary message.
     """
     match = _INVOCATION.match(text or "")
     if not match:
         return None
     command, rest = match.group(1).lower(), (match.group(2) or "").strip()
-    row = db.execute("SELECT * FROM skills WHERE command = ?", (command,)).fetchone()
-    if row is None and rest:
+    rows = list_skills(db)
+    if not rows and rest:
         return None
-    return (dict(row) if row and row["enabled"] else None), rest, command
+    row = next((r for r in rows if r["command"] == command), None) or next(
+        (r for r in rows if re.sub(r"[^a-z0-9]", "", r["name"].lower()) == command), None)
+    return (row if row and row["enabled"] else None), rest, command

@@ -29,24 +29,32 @@ class SkillTests(unittest.TestCase):
     def saved(self):
         return self.client.get("/api/skills").get_json()["skills"]
 
-    def test_chat_manages_and_activates_skills(self):
-        self.chat("Create a skill called ELI5 that explains simply",
-                  '{"ultron_tool":"create_skill","arguments":{"name":"ELI5","instructions":"Explain like I am five."}}', "Saved /eli5.")
-        self.assertEqual(self.saved()[0]["command"], "eli5")
-        _, seen = self.chat("/eli5 gravity", "Things fall.")
-        self.assertIn("Explain like I am five.", seen[0][0]["content"])
-        self.assertTrue(seen[0][-1]["content"].startswith("gravity"))
-        self.chat("Disable /eli5", '{"ultron_tool":"update_skill","arguments":{"skill":"eli5","enabled":false}}', "Disabled.")
-        body, seen = self.chat("/eli5 gravity")
-        self.assertIn("No enabled skill", body)
-        self.assertEqual(seen, [])
-        self.assertEqual(create_app(self.config).test_client().get("/api/skills").get_json()["skills"][0]["enabled"], 0)
-        self.chat("Delete the eli5 skill", '{"ultron_tool":"delete_skill","arguments":{"skill":"eli5"}}', "Deleted.")
+    LIE = "Done! I have already created the skill."
+
+    def test_chat_manages_skills_with_an_unreliable_model(self):
+        for request in ("Create a skill called ELI5 that explains simply", "I need a skill for writing polite emails",
+                        "can you make me a new skill to translate into Indonesian", "buatkan skill untuk merangkum teks"):
+            body, _ = self.chat(request, self.LIE)
+            self.assertIn("Saved the skill", body)
+        self.assertEqual(len(self.saved()), 4)
+        self.chat("Disable /eli5")
+        self.assertEqual([s["enabled"] for s in self.saved() if s["command"] == "eli5"], [0])
+        self.chat("Delete the eli5 skill")
+        self.assertEqual(len(self.saved()), 3)
+
+    def test_false_success_claim_is_replaced(self):
+        body, _ = self.chat("Is my skill ready?", self.LIE)
+        self.assertIn("change any skill", body.split("event: done")[1])
         self.assertEqual(self.saved(), [])
 
-    def test_unsaved_change_is_not_reported_as_done(self):
-        body, _ = self.chat("Create a skill for emails", "Done!", "Done!")
-        self.assertIn("wasn't saved", body)
+    def test_activation_sends_instructions_with_the_message(self):
+        self.client.post("/api/skills", json={"name": "Pirate", "instructions": "Talk like a pirate."})
+        for text in ("/pirate make a meeting event sound fun", "/pirate: hello", "/pirate"):
+            body, seen = self.chat(text, "Arr!")
+            self.assertEqual(len(seen), 1)
+            self.assertIn("Talk like a pirate.", seen[0][-1]["content"])
+            self.assertIn("Arr!", body.split("event: done")[1])
+        self.assertIn("No enabled skill", self.chat("/pirat hello")[0])
 
     def test_rest_api(self):
         data = {"name": "Short", "instructions": "Be brief."}
