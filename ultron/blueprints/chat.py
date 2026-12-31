@@ -693,6 +693,18 @@ def _system_prompt(query):
         "You may use web_search(query, max_results?) and fetch_webpage(url) for web research."
     )
     prompt += (
+        "\nWORKSPACE ACCESS AND TRUTHFULNESS (highest priority): The web app has working, server-side tools "
+        "for the user's Calendar, Notes, Tasks, Projects, Documents, Research reports, Memory, Settings, and Evolution data. "
+        "Never tell the user that you cannot access or manage one of these sections merely because it is a separate tab. "
+        "When a request asks what is in a section, to list, find, read, or check an item, call the matching read/search tool before answering. "
+        "When the user asks to create, edit, complete, archive, restore, or delete an item, use the matching tool and rely on its result. "
+        "Do not guess, fabricate, or infer workspace contents. A tool result is the source of truth. "
+        "Only say access is unavailable if the matching tool is genuinely unavailable or its execution returned an error; "
+        "if a tool fails, say it failed and do not imply the action succeeded. "
+        "After a successful write, confirm only the exact change shown in the returned result. "
+        "Never claim to have listed, read, saved, changed, or deleted anything unless the corresponding tool succeeded."
+    )
+    prompt += (
         f"\nMachine-local date and time: {now_str()}. Interpret relative calendar dates "
         "using this local clock. If a date or start time is uncertain, ask before scheduling."
     )
