@@ -1,0 +1,92 @@
+{% extends "base.html" %}
+{% from "components/icons.html" import icon %}
+
+{% block content %}
+<div class="page-head">
+  <div>
+    <span class="label label--muted">WORKSPACE / AUDIO</span>
+    <h1 class="page-head__title">Audio<span class="accent">.</span></h1>
+    <p class="page-head__desc">Transcribe a recording on this machine with faster-whisper. Speech stays in its original language. The model loads only while you transcribe.</p>
+  </div>
+  <div class="page-head__actions">
+    <span class="count-badge">CPU · INT8</span>
+  </div>
+</div>
+
+<div class="vision-layout" id="audio-app">
+  <section class="panel vision-panel">
+    <div class="vision-panel__head">
+      <div>
+        <span class="label label--muted">RECORDING</span>
+        <h2 class="vision-panel__title">Upload and transcribe</h2>
+      </div>
+      <span class="vision-model-note">Local model · runs on demand</span>
+    </div>
+
+    <form id="audio-form" class="vision-form" autocomplete="off">
+      <label class="vision-drop audio-drop" id="audio-drop" for="audio-file">
+        <input type="file" id="audio-file" name="audio" accept="{{ accept }}" class="vision-drop__input">
+        <div class="vision-drop__empty" id="audio-drop-empty">
+          <span class="vision-drop__icon">{{ icon('mic', 22) }}</span>
+          <strong>Choose an audio file</strong>
+          <span>MP3, WAV, M4A, OGG, OPUS, FLAC, WebM, and other common formats up to {{ max_mb }} MB. Click to select, or drop a file here.</span>
+        </div>
+        <div class="audio-file" id="audio-file-info" hidden>
+          <span class="vision-drop__icon">{{ icon('mic', 18) }}</span>
+          <strong id="audio-file-name"></strong>
+          <span id="audio-file-size"></span>
+        </div>
+      </label>
+
+      <div class="field">
+        <label for="audio-model">Transcription model</label>
+        <select id="audio-model" name="model"{% if not installed %} disabled{% endif %}>
+          {% if not installed %}<option value="" selected disabled>No audio models installed</option>{% endif %}
+          {% for row in installed %}
+          <option value="{{ row.id }}"{% if row.id == selected_model %} selected{% endif %}>{{ row.label }} — {{ row.note }}</option>
+          {% endfor %}
+        </select>
+        {% if not audio_status.engine_available %}
+        <span class="field__hint audio-hint--error">{{ audio_status.engine_error }}</span>
+        {% elif not installed %}
+        <span class="field__hint">Install an audio model in <a href="{{ url_for('settings.index') }}#audio-settings">Settings → Audio transcription</a>. Base is recommended for 8 GB RAM.</span>
+        {% else %}
+        <span class="field__hint">Manage audio models in <a href="{{ url_for('settings.index') }}#audio-settings">Settings → Audio transcription</a>.</span>
+        {% endif %}
+      </div>
+
+      <div class="vision-actions">
+        <button class="btn btn--primary" type="submit" id="audio-run"{% if not installed %} disabled{% endif %}>{{ icon('mic', 14) }} Transcribe</button>
+        <button class="btn" type="button" id="audio-stop" hidden>Stop</button>
+        <button class="btn" type="button" id="audio-clear">Clear</button>
+        <span class="vision-status" id="audio-status" role="status" aria-live="polite">Ready.</span>
+      </div>
+      <div class="vision-progress" id="audio-progress" hidden>
+        <div class="vision-progress__bar is-indeterminate" id="audio-progress-bar"><span></span></div>
+        <span class="vision-progress__label" id="audio-progress-label">Preparing…</span>
+      </div>
+    </form>
+  </section>
+
+  <section class="panel vision-panel">
+    <div class="vision-panel__head">
+      <div>
+        <span class="label label--muted">TRANSCRIPT</span>
+        <h2 class="vision-panel__title">Recognized text</h2>
+      </div>
+      <button class="btn btn--small" type="button" id="audio-copy" disabled>Copy</button>
+    </div>
+    <div class="vision-answer" aria-live="polite">
+      <div class="vision-answer__empty" id="audio-text-empty">
+        <p>The transcript will appear here as it is recognized. Long recordings can take a while on older CPUs.</p>
+      </div>
+      <div class="audio-meta" id="audio-meta" hidden></div>
+      <div class="vision-answer__body audio-transcript" id="audio-text"></div>
+    </div>
+  </section>
+</div>
+{% endblock %}
+
+{% block scripts %}
+<script src="{{ url_for('static', filename='js/audio.js', v=1) }}" defer></script>
+{% endblock %}

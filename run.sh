@@ -30,6 +30,13 @@ if ! .venv/bin/python -c "import docx, fitz" >/dev/null 2>&1; then
   .venv/bin/pip install --quiet -r requirements.txt
 fi
 
+# Audio transcription is optional: a failed install must not stop the app.
+if ! .venv/bin/python -c "import faster_whisper, av; assert int(av.__version__.split('.')[0]) < 19" >/dev/null 2>&1; then
+  echo "[ultron] Installing audio transcription support (faster-whisper)..."
+  .venv/bin/pip install --quiet "faster-whisper>=1.1,<2" "av>=11,<19" \
+    || echo "[ultron] Could not install faster-whisper; the Audio tab will be unavailable."
+fi
+
 source "$SCRIPT_DIR/start-ollama.sh"
 ultron_start_ollama "$PYTHON_BIN"
 

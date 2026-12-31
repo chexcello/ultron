@@ -2835,3 +2835,52 @@ body[data-page="chat"] .main {
 @media (max-width: 980px) {
   .vision-layout { grid-template-columns: 1fr; }
 }
+
+/* Audio ------------------------------------------------------ */
+
+.audio-drop { min-height: 180px; }
+.audio-file {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  min-height: 180px;
+  padding: 24px;
+  text-align: center;
+  color: var(--text-muted);
+  font-size: 10px;
+}
+.audio-file[hidden] { display: none !important; }
+.audio-file strong { color: var(--text); font-size: 13px; font-weight: 500; word-break: break-all; }
+.audio-hint--error { color: var(--danger, #e07a7a); }
+.audio-meta { color: var(--text-muted); font-size: 9px; letter-spacing: .08em; margin-bottom: 12px; text-transform: uppercase; }
+.audio-meta[hidden] { display: none !important; }
+.audio-transcript { white-space: pre-wrap; }
+
+.audio-models { display: flex; flex-direction: column; border: 1px solid var(--line); margin-top: 8px; }
+.audio-model {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto auto;
+  align-items: center;
+  gap: 6px 14px;
+  padding: 12px 14px;
+  border-top: 1px solid var(--line);
+}
+.audio-model:first-child { border-top: 0; }
+.audio-model__info { display: flex; flex-direction: column; gap: 3px; min-width: 0; }
+.audio-model__name { color: var(--text); font-size: 12px; font-weight: 500; }
+.audio-model__meta { color: var(--text-muted); font-size: 10px; }
+.audio-model__state { color: var(--text-muted); font-size: 9px; letter-spacing: .08em; text-transform: uppercase; white-space: nowrap; }
+.audio-model[data-state="installed"] .audio-model__state { color: var(--accent-bright, var(--accent)); }
+.audio-model[data-state="downloading"] .audio-model__state { color: var(--text); }
+.audio-model[data-state="unavailable"] .audio-model__state { color: var(--danger, #e07a7a); }
+.audio-model__actions { display: flex; gap: 8px; }
+.audio-model__actions [hidden] { display: none !important; }
+.audio-model__progress { grid-column: 1 / -1; display: flex; align-items: center; gap: 12px; }
+.audio-model__progress[hidden] { display: none !important; }
+
+@media (max-width: 640px) {
+  .audio-model { grid-template-columns: minmax(0, 1fr) auto; }
+  .audio-model__actions { grid-column: 1 / -1; }
+}

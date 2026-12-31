@@ -23,12 +23,18 @@ def create_app(test_config=None):
 
     if test_config:
         app.config.update(test_config)
+    # faster-whisper models live here, apart from Ollama's chat/OCR/vision models.
+    app.config.setdefault(
+        "AUDIO_MODELS_DIR",
+        os.environ.get("ULTRON_AUDIO_MODELS_DIR") or os.path.join(app.instance_path, "models", "audio"),
+    )
 
     os.makedirs(app.instance_path, exist_ok=True)
 
     init_db_app(app)
     register_helpers(app)
 
+    from .blueprints.audio import bp as audio_bp
     from .blueprints.calendar import bp as calendar_bp
     from .blueprints.chat import bp as chat_bp
     from .blueprints.documents import bp as documents_bp
@@ -52,6 +58,7 @@ def create_app(test_config=None):
         chat_bp,
         documents_bp,
         vision_bp,
+        audio_bp,
         calendar_bp,
         tasks_projects_bp,
         evolution_bp,
@@ -67,6 +74,12 @@ def create_app(test_config=None):
         if request.path.startswith("/api/"):
             return jsonify(error="Not found."), 404
         return render_template("404.html", page="not-found", page_title="Not found"), 404
+
+    @app.errorhandler(413)
+    def too_large(error):
+        if request.path.startswith("/api/"):
+            return jsonify(error="The uploaded file is too large."), 413
+        return render_template("500.html", page="error", page_title="Error"), 413
 
     @app.errorhandler(500)
     def server_error(error):

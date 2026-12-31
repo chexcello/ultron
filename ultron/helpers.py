@@ -61,6 +61,7 @@ def nav_items():
         ("Chat", "chat.index", "chat", "chat"),
         ("Deep Research", "chat.research", "research", "globe"),
         ("Vision", "vision.index", "vision", "spark"),
+        ("Audio", "audio.index", "audio", "mic"),
         ("Document Editor", "documents.editor", "document-editor", "doc"),
         ("Library", "search.index", "search", "search"),
         ("Notes", "notes.index", "notes", "notes"),

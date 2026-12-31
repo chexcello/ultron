@@ -43,6 +43,8 @@ DEFAULT_SETTINGS = {
     "default_model": DEFAULT_MODEL,
     "ocr_model": "openbmb/minicpm-ocr1.0",
     "vision_model": "openbmb/minicpm-v4.6",
+    # Local faster-whisper model for the Audio tab (not an Ollama model).
+    "audio_model": "base",
     "ollama_url": "http://localhost:11434",
     "system_prompt": (
         "You are ultron, a local-first AI assistant running on the user's machine. "
