@@ -951,13 +951,36 @@ def _announces_unfinished_action(content):
     return bool(_ANNOUNCED_ACTION.search(tail))
 
 
+def _supports_thinking(base_url, model, timeout=1.5):
+    """Return True when Ollama reports the 'thinking' capability for *model*."""
+    name = (model or "").strip()
+    if not name:
+        return False
+    request = urlrequest.Request(
+        f"{base_url.rstrip('/')}/api/show",
+        data=json.dumps({"model": name}).encode("utf-8"),
+        headers={"Content-Type": "application/json", "Accept": "application/json"},
+        method="POST",
+    )
+    try:
+        with urlrequest.urlopen(request, timeout=timeout) as response:
+            payload = json.loads(response.read().decode("utf-8"))
+    except (HTTPError, URLError, TimeoutError, OSError, ValueError):
+        return False
+    capabilities = payload.get("capabilities")
+    if not isinstance(capabilities, list):
+        return False
+    return any(isinstance(item, str) and item.strip().casefold() == "thinking" for item in capabilities)
+
+
 class TerminalAgent:
     def __init__(self, base_url, model, on_event=None, max_rounds=MAX_TOOL_ROUNDS):
         self.base_url = base_url
         self.model = model
         self.on_event = on_event
         self.max_rounds = max_rounds
-        self.thinking = _default_thinking()
+        self.thinking_supported = _supports_thinking(base_url, model)
+        self.thinking = _default_thinking() if self.thinking_supported else False
         self.confirm_command = None
         self.messages = [{"role": "system", "content": _system_prompt()}]
         self.cancel_event = threading.Event()
@@ -1376,9 +1399,10 @@ def _handle_local_command(agent, prompt):
         models = _installed_models(agent.base_url)
         return True, "status", "Installed models: " + (" · ".join(models) if models else "none found"), False
     if text == "/status":
-        return True, "status", "\n".join((
-            f"Model: {agent.model}",
-            f"Thinking: {'on' if agent.thinking else 'off'}",
+        lines = [f"Model: {agent.model}"]
+        if getattr(agent, "thinking_supported", False):
+            lines.append(f"Thinking: {'on' if agent.thinking else 'off'}")
+        lines.extend((
             f"Context size: {_num_ctx()} tokens",
             f"Ollama: {agent.base_url}",
             f"Working directory: {Path.cwd()}",
@@ -1386,7 +1410,8 @@ def _handle_local_command(agent, prompt):
             f"Messages: {len(agent.messages)}",
             f"Undo snapshots: {backup_count()}",
             f"Background processes: {background_process_count()}",
-        )), False
+        ))
+        return True, "status", "\n".join(lines), False
     if text == "/context" or text.startswith("/context "):
         arg = text.split(None, 1)[1].strip() if " " in text else ""
         sizes = ", ".join(format_num_ctx(size) for size in CONTEXT_SIZES)
@@ -1421,6 +1446,9 @@ def _handle_local_command(agent, prompt):
         if not model:
             return True, "error", "Usage: /model NAME", False
         agent.model = model
+        agent.thinking_supported = _supports_thinking(agent.base_url, agent.model)
+        if not agent.thinking_supported:
+            agent.thinking = False
         return True, "status", f"Model set to {agent.model}", False
     if text == "/cwd":
         return True, "status", f"Working directory: {Path.cwd()}", False
@@ -1625,7 +1653,11 @@ def _interactive(agent):
                 if height > 0 and width > 0:
                     header_left = 2 if width > 4 else 0
                     screen.addnstr(0, header_left, "ULTRON AGENT", max(1, width - header_left - 1), brand)
-                    model_label = f"{agent.model} · Thinking {'on' if agent.thinking else 'off'} (F2)"
+                    model_label = (
+                        f"{agent.model} · Thinking {'on' if agent.thinking else 'off'} (F2)"
+                        if getattr(agent, "thinking_supported", False)
+                        else agent.model
+                    )
                     path_label = str(Path.cwd())
                     model_x = header_left + len("ULTRON AGENT") + 3
                     model_space = max(1, width - model_x - min(len(path_label) + 3, width // 2) - 2)
@@ -1775,12 +1807,19 @@ def _interactive(agent):
                             transcript.append(("status", "Permission denied. The action was not run."))
                 continue
             if key == curses.KEY_F2:
-                agent.thinking = not agent.thinking
-                with events_lock:
-                    transcript.append((
-                        "status",
-                        f"Thinking is now {'on' if agent.thinking else 'off'}.",
-                    ))
+                if getattr(agent, "thinking_supported", False):
+                    agent.thinking = not agent.thinking
+                    with events_lock:
+                        transcript.append((
+                            "status",
+                            f"Thinking is now {'on' if agent.thinking else 'off'}.",
+                        ))
+                else:
+                    with events_lock:
+                        transcript.append((
+                            "status",
+                            "Thinking is not supported by this model.",
+                        ))
             elif key == "\x03":
                 if worker and worker.is_alive():
                     agent.cancel_current()

@@ -22,11 +22,14 @@ EXT_TO_MIME = {".png": "image/png", ".jpg": "image/jpeg", ".jpeg": "image/jpeg",
 @bp.get("/vision")
 def index():
     settings = get_settings()
+    vision_model = ollama.full_model_name(settings.get("vision_model") or DEFAULT_VISION_MODEL)
+    thinking_supported = ollama.supports_thinking(settings.get("ollama_url"), vision_model)
     return render_template(
         "vision.html",
         page="vision",
         page_title="Vision",
-        vision_model=ollama.full_model_name(settings.get("vision_model") or DEFAULT_VISION_MODEL),
+        vision_model=vision_model,
+        thinking_supported=thinking_supported,
     )
 
 

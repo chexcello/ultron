@@ -151,9 +151,49 @@ class VisionRouteTests(unittest.TestCase):
         return self.client.post("/api/vision/ask", data=data, content_type="multipart/form-data")
 
     def test_page_renders_conversation_ui(self):
-        html = self.client.get("/vision").get_data(as_text=True)
-        for marker in ('id="vision-thread"', 'id="vision-quick"', 'id="vision-lightbox"', 'id="vision-thinking"', 'aria-pressed="false"', "data-prompt="):
-            self.assertIn(marker, html)
+        with mock.patch.object(ollama, "supports_thinking", return_value=False):
+            html_off = self.client.get("/vision").get_data(as_text=True)
+        for marker in ('id="vision-thread"', 'id="vision-quick"', 'id="vision-lightbox"', "data-prompt="):
+            self.assertIn(marker, html_off)
+        self.assertNotIn('id="vision-thinking"', html_off)
+
+        with mock.patch.object(ollama, "supports_thinking", return_value=True):
+            html_on = self.client.get("/vision").get_data(as_text=True)
+        self.assertIn('id="vision-thinking"', html_on)
+        self.assertIn('aria-pressed="false"', html_on)
+
+    def test_supports_thinking_checks_ollama_capabilities(self):
+        class FakeShowResponse:
+            def __init__(self, body):
+                self._body = body
+            def read(self):
+                return self._body
+            def __enter__(self):
+                return self
+            def __exit__(self, *exc):
+                return False
+
+        with mock.patch.object(ollama.urlrequest, "urlopen", return_value=FakeShowResponse(b'{"capabilities":["completion","thinking"]}')):
+            self.assertTrue(ollama.supports_thinking("http://x", "qwen3:latest"))
+        with mock.patch.object(ollama.urlrequest, "urlopen", return_value=FakeShowResponse(b'{"capabilities":["completion","vision"]}')):
+            self.assertFalse(ollama.supports_thinking("http://x", "llava:latest"))
+        with mock.patch.object(ollama.urlrequest, "urlopen", side_effect=OSError("offline")):
+            self.assertFalse(ollama.supports_thinking("http://x", "qwen3:latest"))
+
+    def test_chat_and_settings_hide_thinking_toggle_for_non_thinking_models(self):
+        with mock.patch.object(ollama, "list_models", return_value=["llama3.2:latest"]), \
+             mock.patch.object(ollama, "supports_thinking", return_value=False):
+            chat_html = self.client.get("/chat").get_data(as_text=True)
+            settings_html = self.client.get("/settings").get_data(as_text=True)
+        self.assertNotIn('id="composer-thinking"', chat_html)
+        self.assertNotIn('id="thinking_enabled"', settings_html)
+
+        with mock.patch.object(ollama, "list_models", return_value=["qwen3:latest"]), \
+             mock.patch.object(ollama, "supports_thinking", return_value=True):
+            chat_html_on = self.client.get("/chat").get_data(as_text=True)
+            settings_html_on = self.client.get("/settings").get_data(as_text=True)
+        self.assertIn('id="composer-thinking"', chat_html_on)
+        self.assertIn('id="thinking_enabled"', settings_html_on)
 
     def test_thinking_toggle_defaults_off_and_streams_when_enabled(self):
         seen = {}

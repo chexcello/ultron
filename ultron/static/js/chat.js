@@ -31,7 +31,7 @@
 
   let streaming = false;
   let activeController = null;
-  let thinkingEnabled = app.dataset.thinking === "1";
+  let thinkingEnabled = thinkingBtn ? app.dataset.thinking === "1" : false;
 
   const syncThinkingButton = () => {
     if (!thinkingBtn) return;

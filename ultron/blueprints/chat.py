@@ -266,6 +266,7 @@ def _render_page(conversation_id=None):
     current_model = (
         conversation["model"] if conversation else settings.get("default_model", DEFAULT_MODEL)
     )
+    thinking_supported = ollama.supports_thinking(settings.get("ollama_url"), current_model)
     return render_template(
         "chat.html",
         page="chat",
@@ -275,6 +276,7 @@ def _render_page(conversation_id=None):
         messages=messages,
         default_model=DEFAULT_MODEL,
         settings=settings,
+        thinking_supported=thinking_supported,
     )
 
 

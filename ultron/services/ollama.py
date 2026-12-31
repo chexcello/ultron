@@ -141,6 +141,28 @@ def list_models(base_url, timeout=4):
         raise OllamaError("Ollama returned an invalid response.") from error
 
 
+def supports_thinking(base_url, model, timeout=1.5):
+    """Return True when Ollama reports the 'thinking' capability for *model*."""
+    name = (model or "").strip()
+    if not name or not valid_model_name(name):
+        return False
+    request = urlrequest.Request(
+        f"{normalize_base_url(base_url)}/api/show",
+        data=json.dumps({"model": name}).encode("utf-8"),
+        headers={"Content-Type": "application/json", "Accept": "application/json"},
+        method="POST",
+    )
+    try:
+        with urlrequest.urlopen(request, timeout=timeout) as response:
+            payload = json.loads(response.read().decode("utf-8"))
+    except (HTTPError, URLError, TimeoutError, OSError, ValueError):
+        return False
+    capabilities = payload.get("capabilities")
+    if not isinstance(capabilities, list):
+        return False
+    return any(isinstance(item, str) and item.strip().casefold() == "thinking" for item in capabilities)
+
+
 def status(base_url):
     """Return a serializable connection status object."""
     base = normalize_base_url(base_url)

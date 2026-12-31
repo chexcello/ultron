@@ -78,10 +78,12 @@
       <div class="composer__meta">
         <div class="composer__meta-left">
           <span>Enter to send · Shift+Enter for newline</span>
+          {% if thinking_supported %}
           <button class="composer__thinking" type="button" id="composer-thinking" aria-pressed="false"
                   title="Toggle model thinking (slower, deeper reasoning)">
             {{ icon('spark', 11) }} <span>Thinking</span>
           </button>
+          {% endif %}
         </div>
         <span id="composer-model">{{ current_model }}</span>
       </div>
