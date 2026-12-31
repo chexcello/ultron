@@ -1252,6 +1252,7 @@ def api_stream_reply(conversation_id):
                         if not candidate:
                             continue
                         if _is_possible_tool_call_prefix(candidate):
+                            structured_candidate = True
                             continue
                         decided = True
                         structured_candidate = False
