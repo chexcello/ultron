@@ -75,7 +75,7 @@ For the Vision tab (image questions and descriptions), install **`openbmb/minicp
 ollama pull openbmb/minicpm-v4.6
 ```
 
-The model names above do not include a `:latest` suffix. You can also install them from **Settings → AI engine** after Ollama is running. ULTRON lists models Ollama has installed; choose your chat model there. Existing conversations continue using their own selected model. The Vision tab uses its own vision model and does not load it for chat or other tabs.
+The model names above do not include a `:latest` suffix. You can also install them from **Settings → AI engine** after Ollama is running. To use a different OCR or vision model, install it in Ollama and pick it under **OCR model** or **Vision model** in **Settings → AI engine**. ULTRON lists models Ollama has installed; choose your chat model there. Existing conversations continue using their own selected model. The Vision tab uses its own vision model and does not load it for chat or other tabs.
 
 ### Audio transcription models
 
@@ -155,7 +155,7 @@ The web assistant works with ULTRON’s built-in workspace data. It does not bro
 
 - **Ollama connection failed:** Start Ollama and check the URL in **Settings → AI engine**. The default local URL is `http://localhost:11434`.
 - **Model not found:** Install the model through Settings or run `ollama pull MODEL_NAME` in a terminal.
-- **OCR failed:** Confirm `openbmb/minicpm-ocr1.0` is installed and Ollama is reachable. OCR can take longer on CPU-only machines.
+- **OCR failed:** Confirm the OCR model chosen in Settings (default `openbmb/minicpm-ocr1.0`) is installed and Ollama is reachable. OCR can take longer on CPU-only machines.
 - **Audio tab says faster-whisper is not installed:** Restart with `run.sh`, or run `.venv/bin/pip install -r requirements.txt`.
 - **Audio model download failed:** Check your internet connection and click **Install** again; it resumes where it stopped.
 - **Audio file could not be read:** The file may be damaged or in an unusual format. Convert it to MP3 or WAV and try again.

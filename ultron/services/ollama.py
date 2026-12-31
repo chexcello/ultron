@@ -52,6 +52,39 @@ def model_options(base_url, timeout=1.5, installed_models=None):
     return choices
 
 
+def role_model_options(installed_options, current, default):
+    """Choices for a task model (OCR or vision).
+
+    The default model is always listed first, then the other installed
+    models, then the saved choice if it is no longer installed, so every
+    option stays selectable and can be installed from Settings.
+    """
+    installed = {option["id"] for option in installed_options}
+    choices = []
+    if valid_model_name(default):
+        choices.append({
+            "id": default,
+            "label": default,
+            "note": "Default" + ("" if default in installed else " · not installed"),
+            "installed": default in installed,
+            "default": True,
+        })
+    known = {default}
+    for option in installed_options:
+        if option["id"] not in known:
+            choices.append(dict(option, default=False))
+            known.add(option["id"])
+    if current and current not in known and valid_model_name(current):
+        choices.append({
+            "id": current,
+            "label": current,
+            "note": "Saved choice · not installed",
+            "installed": False,
+            "default": False,
+        })
+    return choices
+
+
 def _friendly_error(message, model=None):
     text = (message or "").strip()
     lowered = text.lower()

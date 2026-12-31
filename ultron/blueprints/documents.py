@@ -14,7 +14,7 @@ from flask import (
     stream_with_context,
 )
 
-from ..constants import DOCUMENT_FORMATS, MAX_CHAT_ATTACHMENT_LENGTH, normalize_num_ctx
+from ..constants import DEFAULT_OCR_MODEL, DOCUMENT_FORMATS, MAX_CHAT_ATTACHMENT_LENGTH, normalize_num_ctx
 from ..db import get_db
 from ..helpers import get_settings, now_str
 from ..services import ollama
@@ -468,7 +468,7 @@ def api_import():
             payload = uploaded.read()
             if file_type in (".png", ".jpg", ".jpeg", ".webp"):
                 settings = get_settings()
-                model = settings.get("ocr_model", "openbmb/minicpm-ocr1.0")
+                model = settings.get("ocr_model") or DEFAULT_OCR_MODEL
                 mime = {".png": "image/png", ".jpg": "image/jpeg", ".jpeg": "image/jpeg", ".webp": "image/webp"}[file_type]
                 content = ollama.ocr_image(settings.get("ollama_url"), model, payload, mime, num_ctx=settings.get("num_ctx"))
             elif file_type == ".pdf":
@@ -479,7 +479,7 @@ def api_import():
                     except ImportError as error:
                         raise ValueError("This scanned PDF needs the OCR dependency. Restart Ultron after updating its requirements.") from error
                     settings = get_settings()
-                    model = settings.get("ocr_model", "openbmb/minicpm-ocr1.0")
+                    model = settings.get("ocr_model") or DEFAULT_OCR_MODEL
                     pdf = fitz.open(stream=payload, filetype="pdf")
                     if len(pdf) > 20:
                         raise ValueError("Scanned PDF OCR is limited to 20 pages per import.")
@@ -493,7 +493,7 @@ def api_import():
             else:
                 content = read_document(filename, payload)
         except ollama.OllamaError as error:
-            return jsonify(error=f"OCR failed: {error}. Install {get_settings().get('ocr_model', 'openbmb/minicpm-ocr1.0')} from Settings first."), 503
+            return jsonify(error=f"OCR failed: {error}. Install {get_settings().get('ocr_model') or DEFAULT_OCR_MODEL} from Settings first."), 503
         except ValueError as error:
             return jsonify(error=str(error)), 400
         fmt = "markdown" if file_type in (".md", ".markdown") else "text"

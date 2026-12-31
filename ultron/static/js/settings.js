@@ -77,6 +77,7 @@
         state.textContent = "Offline — start it with: ollama serve";
         state.title = status.error || "";
         updateModelOptions(status.options || []);
+        updateTaskModelOptions(status);
         return;
       }
 
@@ -92,6 +93,7 @@
       });
 
       updateModelOptions(status.options || []);
+      updateTaskModelOptions(status);
 
       modelsHost.hidden = false;
     } catch (error) {
@@ -132,6 +134,55 @@
       window.UltronSelects.refresh(modelSelect);
     }
   };
+
+  // OCR and vision model pickers: installed models plus the saved and
+  // recommended choices, which can be installed from the buttons below.
+  const taskSelects = {
+    ocr: document.getElementById("ocr_model"),
+    vision: document.getElementById("vision_model"),
+  };
+  const taskLabels = { ocr: "OCR model", vision: "vision model" };
+
+  const taskOptionText = (model) => `${model.label} — ${model.note}`;
+
+  const syncPullButton = (role) => {
+    const select = taskSelects[role];
+    const button = document.querySelector(`[data-pull-model="${role}"]`);
+    if (!select || !button || !select.value) return;
+    button.textContent = `Install ${taskLabels[role]} (${select.value})`;
+  };
+
+  const updateTaskModelOptions = (status) => {
+    [["ocr", status.ocr_options], ["vision", status.vision_options]].forEach(([role, models]) => {
+      const select = taskSelects[role];
+      if (!select || !Array.isArray(models) || !models.length) return;
+      const selected = select.value;
+      select.replaceChildren();
+      models.forEach((model) => {
+        const option = document.createElement("option");
+        option.value = model.id;
+        option.textContent = taskOptionText(model);
+        option.selected = model.id === selected;
+        select.appendChild(option);
+      });
+      if (!models.some((model) => model.id === selected)) {
+        // Keep an unsaved pick visible even if the refreshed list lacks it.
+        const option = document.createElement("option");
+        option.value = selected;
+        option.textContent = `${selected} — not installed`;
+        option.selected = true;
+        select.appendChild(option);
+      }
+      if (window.UltronSelects && typeof window.UltronSelects.refresh === "function") {
+        window.UltronSelects.refresh(select);
+      }
+      syncPullButton(role);
+    });
+  };
+
+  Object.entries(taskSelects).forEach(([role, select]) => {
+    select?.addEventListener("change", () => syncPullButton(role));
+  });
 
   // Live appearance preview
   const themeSelect = document.getElementById("theme");
@@ -194,11 +245,8 @@
   document.querySelectorAll("[data-pull-model]").forEach((button) => {
     button.addEventListener("click", async () => {
       const state = document.getElementById("model-pull-state");
-      const model = button.dataset.pullModel === "ocr"
-        ? "openbmb/minicpm-ocr1.0"
-        : button.dataset.pullModel === "vision"
-          ? "openbmb/minicpm-v4.6"
-          : "openbmb/minicpm5-2b";
+      const role = button.dataset.pullModel;
+      const model = taskSelects[role]?.value || "openbmb/minicpm5-2b";
       button.disabled = true;
       state.textContent = `Connecting to Ollama to install ${model}…`;
       try {
@@ -234,7 +282,7 @@
           }
           if (done) break;
         }
-        if (complete && model !== "openbmb/minicpm-ocr1.0") {
+        if (complete) {
           const check = document.getElementById("test-connection");
           check?.click();
         }

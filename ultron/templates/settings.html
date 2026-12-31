@@ -130,6 +130,24 @@
         <span class="field__hint">Choose any model installed in Ollama. Used for new conversations; existing threads keep their own model.</span>
       </div>
       <div class="field">
+        <label for="ocr_model">OCR model</label>
+        <select id="ocr_model" name="ocr_model" data-task-model="ocr">
+          {% for model in ocr_models %}
+          <option value="{{ model.id }}"{% if ocr_model == model.id %} selected{% endif %}>{{ model.label }} — {{ model.note }}</option>
+          {% endfor %}
+        </select>
+        <span class="field__hint">Reads text from images and scanned PDF pages in Documents. Default: openbmb/minicpm-ocr1.0. You can switch to another vision-capable model installed in Ollama.</span>
+      </div>
+      <div class="field">
+        <label for="vision_model">Vision model</label>
+        <select id="vision_model" name="vision_model" data-task-model="vision">
+          {% for model in vision_models %}
+          <option value="{{ model.id }}"{% if vision_model == model.id %} selected{% endif %}>{{ model.label }} — {{ model.note }}</option>
+          {% endfor %}
+        </select>
+        <span class="field__hint">Answers questions about images in the Vision tab. Default: openbmb/minicpm-v4.6. You can switch to another vision-capable model installed in Ollama.</span>
+      </div>
+      <div class="field">
         <label for="ollama_url">Ollama URL</label>
         <input type="url" id="ollama_url" name="ollama_url" value="{{ settings.ollama_url }}" placeholder="http://localhost:11434" required autocomplete="off">
       </div>
@@ -159,11 +177,11 @@
       </div>
       <div class="field" style="margin-top:12px;">
         <label>Install models through Ollama</label>
-        <span class="field__hint">The chat, OCR, and vision models download only when you choose to install them. The vision model is used only by the Vision tab.</span>
+        <span class="field__hint">The chat, OCR, and vision models download only when you choose to install them. The OCR and vision buttons install the model picked above. The vision model is used only by the Vision tab.</span>
         <div class="engine-check" style="flex-wrap:wrap;gap:8px;">
           <button class="btn btn--small" type="button" data-pull-model="chat">Install openbmb/minicpm5-2b</button>
-          <button class="btn btn--small" type="button" data-pull-model="ocr">Install OCR model (MiniCPM)</button>
-          <button class="btn btn--small" type="button" data-pull-model="vision">Install vision model (MiniCPM-V 4.6)</button>
+          <button class="btn btn--small" type="button" data-pull-model="ocr">Install OCR model ({{ ocr_model }})</button>
+          <button class="btn btn--small" type="button" data-pull-model="vision">Install vision model ({{ vision_model }})</button>
         </div>
         <span class="engine-check__state" id="model-pull-state" aria-live="polite"></span>
       </div>

@@ -5,6 +5,11 @@ APP_VERSION = "0.1.0"
 
 DEFAULT_MODEL = "gemma3:1b"
 
+# Default Ollama models for image/scanned-PDF OCR and the Vision tab.
+# Both can be changed in Settings to any installed model.
+DEFAULT_OCR_MODEL = "openbmb/minicpm-ocr1.0"
+DEFAULT_VISION_MODEL = "openbmb/minicpm-v4.6"
+
 # Model context window (Ollama num_ctx). One shared setting is used by the web
 # app and the terminal agent so both reuse the same loaded model.
 DEFAULT_NUM_CTX = 8192
@@ -41,8 +46,8 @@ FONTS = ("jetbrains", "sans", "plex")
 DEFAULT_SETTINGS = {
     "operator_name": "Operator",
     "default_model": DEFAULT_MODEL,
-    "ocr_model": "openbmb/minicpm-ocr1.0",
-    "vision_model": "openbmb/minicpm-v4.6",
+    "ocr_model": DEFAULT_OCR_MODEL,
+    "vision_model": DEFAULT_VISION_MODEL,
     # Local faster-whisper model for the Audio tab (not an Ollama model).
     "audio_model": "base",
     "ollama_url": "http://localhost:11434",

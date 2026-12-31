@@ -23,7 +23,9 @@ from ..constants import (
     APP_VERSION,
     CONTEXT_SIZES,
     DEFAULT_MODEL,
+    DEFAULT_OCR_MODEL,
     DEFAULT_SETTINGS,
+    DEFAULT_VISION_MODEL,
     FONTS,
     THEMES,
     format_num_ctx,
@@ -98,6 +100,8 @@ def index():
         _upsert(db, "default_model", default_model)
         db.commit()
         settings["default_model"] = default_model
+    ocr_model = settings.get("ocr_model") or DEFAULT_OCR_MODEL
+    vision_model = settings.get("vision_model") or DEFAULT_VISION_MODEL
     counts = {
         table: db.execute(f"SELECT COUNT(*) FROM {table}").fetchone()[0]
         for table in TABLES
@@ -114,6 +118,10 @@ def index():
         page_title="Settings",
         models=models,
         default_model=default_model,
+        ocr_model=ocr_model,
+        vision_model=vision_model,
+        ocr_models=ollama.role_model_options(models, ocr_model, DEFAULT_OCR_MODEL),
+        vision_models=ollama.role_model_options(models, vision_model, DEFAULT_VISION_MODEL),
         context_sizes=_context_size_options(settings.get("num_ctx")),
         num_ctx=normalize_num_ctx(settings.get("num_ctx")),
         counts=counts,
@@ -139,6 +147,21 @@ def save():
     model = (form.get("default_model") or get_settings().get("default_model") or DEFAULT_MODEL).strip()
     if not ollama.valid_model_name(model):
         model = DEFAULT_MODEL
+
+    # OCR and vision models: any valid Ollama model name. A missing field
+    # keeps the saved choice; an invalid one is rejected.
+    task_models = {}
+    for key, label, fallback in (
+        ("ocr_model", "OCR model", DEFAULT_OCR_MODEL),
+        ("vision_model", "Vision model", DEFAULT_VISION_MODEL),
+    ):
+        value = (form.get(key) or "").strip()
+        if not value:
+            value = get_settings().get(key) or fallback
+        elif not ollama.valid_model_name(value):
+            errors.append(f"{label} must be a valid Ollama model name.")
+            value = get_settings().get(key) or fallback
+        task_models[key] = value
 
     raw_url = (form.get("ollama_url") or DEFAULT_SETTINGS["ollama_url"]).strip().rstrip("/")
     if raw_url and "://" not in raw_url:
@@ -215,6 +238,8 @@ def save():
     db = get_db()
     _upsert(db, "operator_name", operator_name)
     _upsert(db, "default_model", model)
+    _upsert(db, "ocr_model", task_models["ocr_model"])
+    _upsert(db, "vision_model", task_models["vision_model"])
     _upsert(db, "ollama_url", ollama_url)
     _upsert(db, "temperature", temperature)
     _upsert(db, "num_ctx", num_ctx)
@@ -278,6 +303,11 @@ def ollama_status():
         requested_url,
         installed_models=result["models"],
     )
+    settings = get_settings()
+    result["ocr_options"] = ollama.role_model_options(
+        result["options"], settings.get("ocr_model") or DEFAULT_OCR_MODEL, DEFAULT_OCR_MODEL)
+    result["vision_options"] = ollama.role_model_options(
+        result["options"], settings.get("vision_model") or DEFAULT_VISION_MODEL, DEFAULT_VISION_MODEL)
     result["checked_at"] = datetime.now().strftime("%H:%M:%S")
     return jsonify(result)
 
@@ -290,13 +320,21 @@ def ollama_pull():
     permitted = {
         settings.get("default_model", DEFAULT_MODEL),
         "openbmb/minicpm5-2b",
-        settings.get("ocr_model", "openbmb/minicpm-ocr1.0"),
-        settings.get("vision_model", "openbmb/minicpm-v4.6"),
-        "openbmb/minicpm-v4.6",
+        settings.get("ocr_model") or DEFAULT_OCR_MODEL,
+        settings.get("vision_model") or DEFAULT_VISION_MODEL,
+        DEFAULT_OCR_MODEL,
+        DEFAULT_VISION_MODEL,
     }
+    base_url = settings.get("ollama_url", DEFAULT_SETTINGS["ollama_url"])
+    if model not in permitted and ollama.valid_model_name(model):
+        # Re-pulling (updating) a model that is already installed is fine.
+        try:
+            if model in ollama.list_models(base_url, timeout=1.5):
+                permitted.add(model)
+        except ollama.OllamaError:
+            pass
     if model not in permitted or not ollama.valid_model_name(model):
         return jsonify(error="Only the configured chat, OCR, or vision model can be installed here."), 400
-    base_url = settings.get("ollama_url", DEFAULT_SETTINGS["ollama_url"])
 
     def generate():
         try:

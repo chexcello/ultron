@@ -5,6 +5,7 @@ import json
 
 from flask import Blueprint, Response, jsonify, render_template, request, stream_with_context
 
+from ..constants import DEFAULT_VISION_MODEL
 from ..helpers import get_settings
 from ..services import ollama
 
@@ -25,7 +26,7 @@ def index():
         "vision.html",
         page="vision",
         page_title="Vision",
-        vision_model=settings.get("vision_model", "openbmb/minicpm-v4.6"),
+        vision_model=settings.get("vision_model") or DEFAULT_VISION_MODEL,
     )
 
 
@@ -94,7 +95,7 @@ def ask():
         return jsonify(error="Image is too large (maximum 12 MB)."), 400
 
     settings = get_settings()
-    model = settings.get("vision_model", "openbmb/minicpm-v4.6")
+    model = settings.get("vision_model") or DEFAULT_VISION_MODEL
     base_url = settings.get("ollama_url", "http://localhost:11434")
     num_ctx = settings.get("num_ctx")
     temperature = min(max(float(settings.get("temperature", "0.7")), 0.0), 2.0)
