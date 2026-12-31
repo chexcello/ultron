@@ -8,7 +8,7 @@ ULTRON is a local AI workspace for chat, research, vision, audio transcription, 
 - **Deep Research:** Search the web, read sources, and save cited Markdown reports to the research library.
 - **Vision:** Upload, drop, or paste an image (with zoom and full-screen view) and ask questions about it. Includes one-click actions to describe, extract text, explain charts or screenshots, summarize, write alt text, or spot issues. Large images resize automatically, and conversations can be saved to Documents.
 - **Audio:** Play recordings with a waveform, skip, and speed controls, and transcribe speech locally in its original language with timestamped lines. Click any line to jump to that moment, search the transcript, export as TXT, SRT, or VTT, or save to Documents.
-- **Image:** Generate images locally from text prompts with live step-by-step progress, cancel support, prompt/seed reuse, and a local gallery.
+- **Image Gen:** Generate images locally from text prompts with live step-by-step progress, cancel support, prompt/seed reuse, and a local gallery.
 - **Documents:** Write and edit documents, import text/Word/PDF files, and extract text from images and scanned PDFs (up to 20 pages) via OCR.
 - **Notes, Calendar, Tasks, and Projects:** Organize everyday work in one place and ask chat to search or update it.
 - **Memory and Evolution:** Review saved facts and preferences, and manage reusable approaches learned from successful tasks.
@@ -39,7 +39,7 @@ ULTRON is a local AI workspace for chat, research, vision, audio transcription, 
 
 - **Python** 3.10 or newer
 - **Ollama** installed and running locally (on Linux and macOS, ULTRON's launch scripts start `ollama serve` automatically if Ollama is installed and not already running)
-- **Optional (Image tab):** `stable-diffusion.cpp` (`sd-cli`), installed automatically by `install.sh` (building from source requires `git`, `cmake`, and a C++ compiler)
+- **Optional (Image Gen tab):** `stable-diffusion.cpp` (`sd-cli`), installed automatically by `install.sh` (building from source requires `git`, `cmake`, and a C++ compiler)
 
 ### Installing via `install.sh` (recommended)
 
@@ -52,7 +52,7 @@ This clones ULTRON into `~/ultron`, installs the local image engine (pass `ULTRO
 ### Running from a git clone
 
 ```bash
-./scripts/install-engines.sh   # optional: installs sd-cli for the Image tab
+./scripts/install-engines.sh   # optional: installs sd-cli for the Image Gen tab
 ./run.sh                       # creates .venv, installs dependencies, starts ULTRON
 ```
 
@@ -72,7 +72,7 @@ You can also pull these from **Settings → AI engine** or pick any other instal
 
 ### Local image engine (`stable-diffusion.cpp`)
 
-The Image tab uses [stable-diffusion.cpp](https://github.com/leejet/stable-diffusion.cpp) (`sd-cli`) rather than Ollama. On Linux x86_64 and Apple Silicon Macs, `scripts/install-engines.sh` downloads an official prebuilt release (verified by SHA-256) and tests that it runs and detects a GPU before keeping it:
+The Image Gen tab uses [stable-diffusion.cpp](https://github.com/leejet/stable-diffusion.cpp) (`sd-cli`) rather than Ollama. On Linux x86_64 and Apple Silicon Macs, `scripts/install-engines.sh` downloads an official prebuilt release (verified by SHA-256) and tests that it runs and detects a GPU before keeping it:
 
 | System / GPU | Backend selected | Notes |
 | --- | --- | --- |
@@ -115,7 +115,7 @@ Transcription runs on CPU with `INT8` by default (or on an NVIDIA GPU with `FLOA
 - **Automatic** (default): Uses the available GPU backend (Vulkan, ROCm, or Metal) and shows the active device.
 - **Off**: Keeps image generation on the CPU.
 
-If GPU inference fails (missing drivers/libraries or insufficient VRAM), image generation automatically retries on CPU with the same settings. You can also enable **Low memory mode** in the **Image** tab to offload weights to CPU RAM and decode images in tiles. Chat, OCR, and Vision run in Ollama, which uses your GPU automatically, and Audio transcription runs on CPU (`INT8`) by default.
+If GPU inference fails (missing drivers/libraries or insufficient VRAM), image generation automatically retries on CPU with the same settings. You can also enable **Low memory mode** in the **Image Gen** tab to offload weights to CPU RAM and decode images in tiles. Chat, OCR, and Vision run in Ollama, which uses your GPU automatically, and Audio transcription runs on CPU (`INT8`) by default.
 
 ---
 
@@ -124,7 +124,7 @@ If GPU inference fails (missing drivers/libraries or insufficient VRAM), image g
 - **Web app:** Run `ultron` (or `./run.sh` from a clone) and open <http://localhost:5000>.
   - **Documents & OCR:** Click **IMPORT** in **Documents** (or use the paperclip button in **Chat**) to import text files, Word documents, PDFs, or PNG/JPG/WebP images. Scanned PDFs (up to 20 pages) and images are transcribed via OCR.
   - **Audio:** Open **Audio**, select a recording (MP3, WAV, M4A, AAC, OGG, OPUS, FLAC, WebM, MP4, etc., up to 512 MB), choose a model, and click **Transcribe**.
-  - **Image:** Open **Image**, enter a prompt, and press `Ctrl+Enter` or click **Generate**. Use **Advanced settings** for size (`256`–`768`), steps, guidance, sampler, seed (`-1` for random), and **Low memory mode**.
+  - **Image Gen:** Open **Image Gen**, enter a prompt, and press `Ctrl+Enter` or click **Generate**. Use **Advanced settings** for size (`256`–`768`), steps, guidance, sampler, seed (`-1` for random), and **Low memory mode**.
 - **Terminal coding agent (`ultron-agent`):**
   ```bash
   cd path/to/your/project
@@ -176,7 +176,7 @@ If GPU inference fails (missing drivers/libraries or insufficient VRAM), image g
 - **Audio tab says `faster-whisper` is not installed:** Restart with `./run.sh` or run `.venv/bin/pip install -r requirements.txt`.
 - **Audio model download failed:** Check your connection and click **Install** again to resume.
 - **Audio file could not be read:** Convert the file to MP3 or WAV and retry.
-- **Image tab says `stable-diffusion.cpp` is not installed:** Run `./scripts/install-engines.sh` from the ULTRON directory and restart ULTRON.
+- **Image Gen tab says `stable-diffusion.cpp` is not installed:** Run `./scripts/install-engines.sh` from the ULTRON directory and restart ULTRON.
 - **Out of memory during image generation:** Enable **Low memory mode**, lower the image size, use **SDXS 512**, or close memory-heavy apps.
 - **`ultron-agent` stops partway through a long task:** Increase context with `/context 16k` or `/context 32k`, run `/clear` for a fresh session, or increase `ULTRON_REQUEST_TIMEOUT`.
 - **Python dependencies changed:** Restart via `run.sh` or `run-agent.sh` to update `.venv`.

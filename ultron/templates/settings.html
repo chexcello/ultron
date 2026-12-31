@@ -270,7 +270,7 @@
           <option value="{{ row.id }}"{% if image_model == row.id %} selected{% endif %}{% if not row.installed %} disabled{% endif %}>{{ row.label }} — {{ row.note }}{% if not row.installed %} · not installed{% endif %}</option>
           {% endfor %}
         </select>
-        <span class="field__hint">Used by the Image tab. stable-diffusion.cpp runs on the GPU when its GPU build is installed (otherwise the CPU), one image at a time, and frees the model when the image is done. SDXS-512 is the smallest and fastest.</span>
+        <span class="field__hint">Used by the Image Gen tab. stable-diffusion.cpp runs on the GPU when its GPU build is installed (otherwise the CPU), one image at a time, and frees the model when the image is done. SDXS-512 is the smallest and fastest.</span>
       </div>
       <div class="field">
         <label>Image models</label>

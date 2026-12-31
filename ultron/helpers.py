@@ -62,7 +62,7 @@ def nav_items():
         ("Deep Research", "chat.research", "research", "globe"),
         ("Vision", "vision.index", "vision", "spark"),
         ("Audio", "audio.index", "audio", "mic"),
-        ("Image", "imagegen.index", "imagegen", "image"),
+        ("Image Gen", "imagegen.index", "imagegen", "image"),
         ("Document Editor", "documents.editor", "document-editor", "doc"),
         ("Library", "search.index", "search", "search"),
         ("Notes", "notes.index", "notes", "notes"),

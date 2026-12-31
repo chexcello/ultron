@@ -33,7 +33,7 @@ def index():
     return render_template(
         "imagegen.html",
         page="image",
-        page_title="Image",
+        page_title="Image Gen",
         image_status=status,
         installed=[row for row in status["models"] if row["installed"]],
         selected_model=_selected_model(),
