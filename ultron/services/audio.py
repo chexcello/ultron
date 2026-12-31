@@ -87,9 +87,17 @@ def _partial_path(root, model_id):
 
 
 def _dir_bytes(path):
+    """Bytes of model data under ``path``.
+
+    Counts finished files and huggingface_hub's ``*.incomplete`` downloads,
+    but not its lock, metadata or tree-cache bookkeeping files.
+    """
     total = 0
     for root, _dirs, files in os.walk(path):
+        in_cache = os.path.join(".cache", "huggingface") in root
         for name in files:
+            if in_cache and not name.endswith(".incomplete"):
+                continue
             try:
                 total += os.path.getsize(os.path.join(root, name))
             except OSError:
@@ -202,7 +210,14 @@ def _spawn_download(model_id, output_dir):
         "from faster_whisper import download_model\n"
         "download_model(sys.argv[1], output_dir=sys.argv[2])\n"
     )
-    env = dict(os.environ, HF_HUB_DISABLE_PROGRESS_BARS="1", PYTHONWARNINGS="ignore")
+    # Progress is read from the bytes on disk, so the file must grow as data
+    # arrives. Hugging Face's Xet transfer (default in huggingface_hub >= 0.32)
+    # buffers chunks in memory and writes 64-256 MB blocks at a time, which
+    # makes the bar sit still and then jump (tiny/base go from ~3% to 100%).
+    # Plain HTTP streams the file to disk in small pieces, so the bar tracks
+    # the real download.
+    env = dict(os.environ, HF_HUB_DISABLE_PROGRESS_BARS="1", HF_HUB_DISABLE_XET="1",
+               PYTHONWARNINGS="ignore")
     return subprocess.Popen(
         [sys.executable, "-c", script, model_id, output_dir],
         stdout=subprocess.DEVNULL,

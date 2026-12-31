@@ -227,6 +227,29 @@ class DownloadTests(AudioTestCase):
         release.set()
         self.assertEqual(self.wait_state("tiny")["state"], "installed")
 
+    def test_download_child_streams_to_disk_without_xet(self):
+        captured = {}
+
+        def fake_popen(args, **kwargs):
+            captured.update(kwargs)
+            return mock.Mock()
+
+        with mock.patch.object(audio.subprocess, "Popen", fake_popen):
+            audio._spawn_download("tiny", "/tmp/out")
+        self.assertEqual(captured["env"].get("HF_HUB_DISABLE_XET"), "1")
+
+    def test_dir_bytes_ignores_hub_bookkeeping_but_counts_incomplete(self):
+        with tempfile.TemporaryDirectory() as root:
+            cache = os.path.join(root, ".cache", "huggingface", "download")
+            os.makedirs(cache)
+            for name, size in (("model.bin.incomplete", 1000), ("model.bin.metadata", 120),
+                               ("model.bin.lock", 0)):
+                with open(os.path.join(cache, name), "wb") as handle:
+                    handle.write(b"x" * size)
+            with open(os.path.join(root, "config.json"), "wb") as handle:
+                handle.write(b"x" * 50)
+            self.assertEqual(audio._dir_bytes(root), 1050)
+
     def test_only_one_download_at_a_time(self):
         _, release, _ = self.run_download("base")
         second = self.client.post("/api/audio/models/small/install")
