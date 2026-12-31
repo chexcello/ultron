@@ -66,6 +66,9 @@ class PromptCompositionTests(unittest.TestCase):
         self.assertFalse(chat_blueprint._workspace_mutation_requested(
             "How do I create a note?"
         ))
+        self.assertFalse(chat_blueprint._tool_matches_workspace_mutation(
+            "create_note", "How do I create a note?"
+        ))
         self.assertTrue(chat_blueprint._tool_matches_workspace_mutation(
             "create_note", "Create a note titled Study plan"
         ))
