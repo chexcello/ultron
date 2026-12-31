@@ -133,7 +133,6 @@ def index():
         image_status=imagegen.model_statuses(current_app.config["IMAGE_MODELS_DIR"]),
         image_model=settings.get("image_model") if imagegen.valid_model_id(settings.get("image_model")) else imagegen.DEFAULT_IMAGE_MODEL,
         gpu_acceleration=hardware.normalize_mode(settings.get("gpu_acceleration")),
-        audio_device=audio.runtime.device_status(hardware.gpu_allowed(settings)),
         image_device=imagegen.device_status(use_gpu=hardware.gpu_allowed(settings)),
     )
 

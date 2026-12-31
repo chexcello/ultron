@@ -558,10 +558,10 @@ class WhisperRuntime:
         elif self.gpu_error:
             detail = "CPU (INT8). The GPU could not be used: " + self.gpu_error[:200]
         elif names:
-            detail = ("CPU (INT8). An NVIDIA GPU was found, but CUDA is not available to faster-whisper. "
-                      "Restart ULTRON with ./run.sh to install the CUDA libraries.")
+            detail = ("CPU (INT8). NVIDIA GPU detected, but CUDA libraries (cuBLAS/cuDNN) are not "
+                      "installed for faster-whisper.")
         else:
-            detail = "CPU (INT8). No NVIDIA GPU was found."
+            detail = "CPU (INT8). faster-whisper only supports NVIDIA CUDA for GPU acceleration."
         return {"device": device, "compute_type": compute, "label": label, "detail": detail,
                 "gpu": device == "cuda"}
 

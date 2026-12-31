@@ -111,11 +111,13 @@ Transcription runs on CPU with `INT8` by default (or on an NVIDIA GPU with `FLOA
 
 ### GPU acceleration
 
-**Settings → GPU acceleration** controls GPU usage for both Audio and Image:
-- **Automatic** (default): Uses available GPUs and shows the active device/backend.
-- **Off**: Keeps both on the CPU.
-- **Automatic fallback**: If GPU inference fails (missing drivers/libraries or insufficient VRAM), Audio reloads on CPU and Image retries on CPU with the same settings.
+**Settings → GPU acceleration** controls GPU usage for image generation:
+- **Automatic** (default): Uses the available GPU backend (Vulkan, ROCm, or Metal) and shows the active device.
+- **Off**: Keeps image generation on the CPU.
+- **Automatic fallback**: If GPU inference fails (missing drivers/libraries or insufficient VRAM), image generation retries on CPU with the same settings.
 - **Low memory mode** (Image tab): Keeps model weights in RAM and streams them to VRAM as needed, and decodes images in tiles to reduce memory usage.
+
+Chat, OCR, and Vision run in Ollama, which uses your GPU automatically. Audio transcription runs on the CPU with `INT8` by default.
 
 ---
 

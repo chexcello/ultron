@@ -192,7 +192,7 @@
         <span class="settings-section__icon">{{ icon('cpu', 16) }}</span>
         <div>
           <h2>GPU acceleration</h2>
-          <p>Use a graphics card for audio transcription and image generation when this computer has one.</p>
+          <p>Use a graphics card for image generation when this computer has one.</p>
         </div>
       </div>
       <div class="field">
@@ -204,7 +204,6 @@
         <span class="field__hint">If the GPU can't be used (drivers, libraries or not enough video memory), ULTRON falls back to the CPU on its own. Chat, OCR and vision run in Ollama, which uses your GPU automatically.</span>
       </div>
       <dl class="gpu-status">
-        <div><dt>Audio transcription</dt><dd id="gpu-audio-state">{{ audio_device.detail }}</dd></div>
         <div><dt>Image generation</dt><dd id="gpu-image-state">{{ image_device.detail }}</dd></div>
         <div><dt>Chat, OCR &amp; vision</dt><dd>Ollama picks the GPU by itself.</dd></div>
       </dl>
@@ -225,7 +224,7 @@
           <option value="{{ row.id }}"{% if audio_model == row.id %} selected{% endif %}>{{ row.label }} — {{ row.note }}{% if not row.installed %} · not installed{% endif %}</option>
           {% endfor %}
         </select>
-        <span class="field__hint">Used by the Audio tab. Runs on an NVIDIA GPU (FLOAT16) when GPU acceleration is on and one is available, otherwise on the CPU with INT8. Loads only while transcribing. Base is recommended for 8 GB RAM.</span>
+        <span class="field__hint">Used by the Audio tab. Runs on the CPU with INT8 (or an NVIDIA GPU if CUDA is available). Loads only while transcribing. Base is recommended for 8 GB RAM.</span>
       </div>
       <div class="field">
         <label>Audio models</label>

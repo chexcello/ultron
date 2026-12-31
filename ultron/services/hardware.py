@@ -1,14 +1,9 @@
-"""GPU detection and the "Use GPU" setting shared by the local engines.
+"""GPU detection and the "Use GPU" setting for image generation.
 
-Ollama (chat, OCR and vision) picks the GPU by itself. The two engines ULTRON
-runs directly follow the ``gpu_acceleration`` setting:
-
-* audio transcription (faster-whisper / CTranslate2) uses an NVIDIA GPU
-  through CUDA when one is found, and
-* image generation (stable-diffusion.cpp) uses the GPU build that
-  ``scripts/install-engines.sh`` installed (CUDA, Vulkan, ROCm or Metal).
-
-Both fall back to the CPU on their own when the GPU cannot be used.
+Ollama (chat, OCR and vision) picks the GPU by itself. Image generation
+(stable-diffusion.cpp) follows the ``gpu_acceleration`` setting and uses the
+GPU build that ``scripts/install-engines.sh`` installed (Vulkan, ROCm, or
+Metal), falling back to the CPU on its own when the GPU cannot be used.
 """
 
 import ctypes
