@@ -204,13 +204,3 @@ CREATE TABLE IF NOT EXISTS learning_history (
     created_at TEXT NOT NULL
 );
 
-CREATE TABLE IF NOT EXISTS skills (
-    id INTEGER PRIMARY KEY AUTOINCREMENT,
-    name TEXT NOT NULL,
-    command TEXT NOT NULL UNIQUE,
-    description TEXT NOT NULL DEFAULT '',
-    instructions TEXT NOT NULL,
-    enabled INTEGER NOT NULL DEFAULT 1,
-    created_at TEXT NOT NULL,
-    updated_at TEXT NOT NULL
-);

@@ -10,7 +10,6 @@ ULTRON is a local AI workspace for chat, research, writing, planning, and notes.
 - **Audio:** Play a recording with a waveform, skip and speed controls, and transcribe it on your machine with [faster-whisper](https://github.com/SYSTRAN/faster-whisper). Each transcript line has a timestamp: click it to hear that moment, and the current line is highlighted while the recording plays. Search the transcript, download it as TXT, SRT, or VTT subtitles, or save it to Documents. Speech is kept in its original language, and the Whisper model loads only while transcribing.
 - **Documents:** Write and edit documents, import common text formats and Word files, and export your work. Import images and scanned PDFs to extract their text with OCR.
 - **Notes, Calendar, Tasks, and Projects:** Keep everyday information together and ask chat to find or manage it when requested.
-- **Skills:** Save reusable instructions, run them in Chat with slash commands such as `/eli5`, or ask Chat to manage them.
 - **Memory and Evolution:** Review saved facts and preferences, and manage reusable approaches recorded from successful work.
 - **ultron-agent:** Run a separate terminal coding agent in a project directory. It can inspect and edit project files, work with Git, and run commands with confirmation for actions that need it.
 

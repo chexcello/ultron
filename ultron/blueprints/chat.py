@@ -23,7 +23,7 @@ from flask import (
 from ..constants import DEFAULT_MODEL, MAX_CHAT_ATTACHMENT_LENGTH, normalize_num_ctx
 from ..db import get_db
 from ..helpers import clear_settings_cache, get_settings, now_str
-from ..services import ollama, skill_chat, skills, web_search, workspace_tools
+from ..services import ollama, web_search, workspace_tools
 from ..services.learning import retrieve_experiences, retrieve_failures, record_success
 from ..services.memory import memory_context
 from ..services.memory_extraction import extract_explicit_memories
@@ -48,20 +48,6 @@ CHAT_TOOLS |= {"read_notes", "read_note", "create_note", "update_note", "delete_
 EVOLUTION_TOOLS = {"read_experiences", "read_learning_history", "create_experience", "update_experience", "delete_experience"}
 CHAT_TOOLS |= EVOLUTION_TOOLS
 CHAT_TOOLS |= {"web_search", "fetch_webpage"}
-SKILL_CHANGE_TOOLS = {"create_skill", "update_skill", "delete_skill"}
-CHAT_TOOLS |= SKILL_CHANGE_TOOLS | {"list_skills"}
-
-
-def _skill_change_requested(text):
-    """True for direct requests to create, change, or remove a skill."""
-    normalized = (text or "").strip().casefold()
-    if re.match(r"(?:how|what|why|when|where|should)\b", normalized):
-        return False
-    return bool(re.search(
-        r"\b(?:create|make|add|build|save|edit|update|change|rename|delete|remove|enable|disable|activate|deactivate|turn)\b"
-        r"(?:[^.?!\n]{0,60}?\bskills?\b|(?:\s+(?:on|off|the|my))*\s+/[a-z0-9_-]+(?![\w/]))",
-        normalized,
-    ))
 
 
 def _tool_status(name):
@@ -104,10 +90,6 @@ def _tool_status(name):
         "update_experience": "Updating a saved approach…",
         "delete_experience": "Removing a saved approach…",
         "web_search": "Searching the web…",
-        "list_skills": "Checking your skills…",
-        "create_skill": "Creating the skill…",
-        "update_skill": "Updating the skill…",
-        "delete_skill": "Removing the skill…",
         "fetch_webpage": "Reading a webpage…",
     }.get(name, "Working with your workspace…")
 
@@ -162,7 +144,7 @@ def _explicit_web_search_query(text):
 def _requests_productivity_mutation(text):
     """Identify direct calendar changes that must be confirmed by a successful tool call."""
     normalized = (text or "").strip().casefold()
-    if re.match(r"^(how|what|why|when|where)\b", normalized) or _skill_change_requested(text):
+    if re.match(r"^(how|what|why|when|where)\b", normalized):
         return False
     target = re.search(r"\b(?:calendar|events?|reminders?|tasks?)\b|\bremind me to\b", normalized)
     action = re.search(
@@ -704,14 +686,6 @@ def _system_prompt(query):
         "Only change Evolution records on an explicit request. Never record an unconfirmed workflow as a successful experience."
     )
     prompt += (
-        "\nSkill tools (the Skills tab; reusable instructions run as /command): list_skills(skill?), "
-        "create_skill(name, instructions, command?, description?, enabled?), "
-        "update_skill(skill, name?, command?, description?, instructions?, enabled?), delete_skill(skill). "
-        "'skill' is a slash command or name. When asked to create, edit, delete, enable, or disable a skill, "
-        "call the tool; do not just explain. Write clear instructions from the user's description. "
-        "Before rewriting instructions, read them with list_skills(skill). Then confirm what was saved."
-    )
-    prompt += (
         "\nYou do not have tools for the user's computer files, shell, or Git repositories. "
         "If asked to inspect or change local project files, explain that ultron-agent is the tool for that work. "
         "You may use web_search(query, max_results?) and fetch_webpage(url) for web research."
@@ -872,17 +846,8 @@ def api_stream_reply(conversation_id):
     latest_user_id = next((row["id"] for row in history if row["role"] == "user"), None)
     latest_user_row = next((row for row in history if row["role"] == "user"), None)
     active_document_id = latest_user_row["document_id"] if latest_user_row else None
-    recent_user_messages = [row["content"] for row in history if row["role"] == "user"][:3]
-    invocation = skills.parse_invocation(db, latest_user_message)
-    active_skill, skill_notice = None, None
-    if invocation:
-        active_skill, rest, command = invocation
-        if active_skill is None:
-            skill_notice = f"No enabled skill uses /{command}. Check the Skills tab."
-        latest_user_message = rest or "Carry out the skill now. If it needs input you do not have, ask for it."
-    skill_request = not invocation and _skill_change_requested(latest_user_message)
     remembered_text = latest_user_message
-    if not skill_request and not invocation and remembered_text and settings.get("memory_auto_extract", "1") == "1":
+    if remembered_text and settings.get("memory_auto_extract", "1") == "1":
         try:
             extract_explicit_memories(db, remembered_text, auto_approve=True)
             db.commit()
@@ -892,8 +857,6 @@ def api_stream_reply(conversation_id):
         db, remembered_text, max_items=8, max_characters=3500,
         include_memories=False,
     )
-    if invocation:
-        workspace_context = []
     if requested_document_id is None:
         requested_document_id = active_document_id
     if active_document_id:
@@ -914,8 +877,6 @@ def api_stream_reply(conversation_id):
             ):
                 continue
             message_content = row["content"]
-            if invocation and row["id"] == latest_user_id:
-                message_content = latest_user_message
             if row["id"] != latest_user_id and len(message_content) > 1200:
                 message_content = message_content[:1200] + "… [earlier message shortened]"
             if row["role"] == "user" and row["id"] == latest_user_id and active_document_id:
@@ -938,16 +899,6 @@ def api_stream_reply(conversation_id):
                 message_content += "\n\n" + "\n".join(lines)
             chat_messages.append({"role": row["role"], "content": message_content})
 
-    if active_skill:
-        # Small models follow instructions best when they sit in the user turn.
-        chat_messages[-1]["content"] = (
-            f"Follow these instructions exactly:\n{active_skill['instructions']}\n\n"
-            f"Input:\n{chat_messages[-1]['content']}"
-        )
-        # Keep the normal system prompt (it includes tool schemas). Limit history for speed/focus.
-        chat_messages = [chat_messages[0], *chat_messages[1:-1][-2:], chat_messages[-1]]
-    previous_reply = next((row["content"] for row in history if row["role"] == "assistant"), "")
-    previous_user = recent_user_messages[1] if len(recent_user_messages) > 1 else ""
 
     attachment_meta = None
     if requested_document_id:
@@ -962,29 +913,6 @@ def api_stream_reply(conversation_id):
 
     def generate():
         yield _sse("meta", {"conversation_id": conversation_id, "model": model, "title": title})
-        def ask(system, user):
-            try:
-                return "".join(t for t in ollama.stream_chat(
-                    base_url=base_url, model=model, temperature=0.2, num_ctx=num_ctx, think=False,
-                    messages=[{"role": "system", "content": system}, {"role": "user", "content": user}],
-                ) if isinstance(t, str))
-            except ollama.OllamaError:
-                return ""
-
-        managed = skill_notice
-        if not managed and not invocation and not active_document_id:
-            yield _sse("status", {"message": "Thinking…"})
-            managed = skill_chat.handle(database_path, latest_user_message, previous_user, previous_reply, ask)
-        if managed:
-            yield _sse("token", {"token": managed})
-            finished_at = now_str()
-            message_id = _persist_reply(database_path, conversation_id, managed, finished_at, requested_document_id)
-            yield _sse("done", {"id": message_id, "content": managed, "created_at": finished_at, "title": title, "document_id": requested_document_id, "file_type": attachment_meta["file_type"] if attachment_meta else ""})
-            return
-
-        if active_skill:
-            yield _sse("status", {"message": f"Using /{active_skill['command']}…"})
-
         direct_task = None if active_document_id else _simple_task_request(latest_user_message)
         if direct_task:
             yield _sse("status", {"message": _tool_status("create_task")})
@@ -999,7 +927,7 @@ def api_stream_reply(conversation_id):
             yield _sse("done", {"id": message_id, "content": reply, "created_at": finished_at, "title": title, "document_id": requested_document_id, "file_type": attachment_meta["file_type"] if attachment_meta else ""})
             return
 
-        direct_query = None if skill_request else _explicit_web_search_query(latest_user_message)
+        direct_query = _explicit_web_search_query(latest_user_message)
         web_search_context = None
         if direct_query:
             if settings.get("web_search_enabled", "1") == "1":
@@ -1041,9 +969,7 @@ def api_stream_reply(conversation_id):
             malformed_tool_retries = 0
             action_retries = 0
             failed_tool_signatures = set()
-            requires_productivity_mutation = (not active_skill) and (skill_request or _requests_productivity_mutation(latest_user_message))
-            skill_error = ""
-            skill_changed = False
+            requires_productivity_mutation = _requests_productivity_mutation(latest_user_message)
             productivity_mutation_succeeded = False
             while True:
                 round_chunks = []
@@ -1102,11 +1028,6 @@ def api_stream_reply(conversation_id):
                             "error": "Evolution records can only be changed on an explicit request.",
                             "instruction": "Use read-only Evolution tools, or ask the user to clearly request the change.",
                         }
-                    elif tool_name in SKILL_CHANGE_TOOLS and not (
-                        any(_skill_change_requested(text) or re.search(r"\bskills?\b", text, re.I) for text in recent_user_messages)
-                        and (tool_name != "delete_skill" or any(re.search(r"\b(?:delete|remove)\b", text, re.I) for text in recent_user_messages))
-                    ):
-                        result = {"error": "Skills can only be changed when the user asks."}
                     elif tool_name == "delete_note" and arguments.get("permanent") is True and not re.search(
                         r"\b(?:permanent(?:ly)?|forever|empty (?:the )?trash)\b", latest_user_message, re.IGNORECASE
                     ):
@@ -1151,11 +1072,6 @@ def api_stream_reply(conversation_id):
                         and "error" not in result
                     ):
                         productivity_mutation_succeeded = True
-                    if tool_name in SKILL_CHANGE_TOOLS:
-                        if "error" in result:
-                            skill_error = result["error"]
-                        else:
-                            productivity_mutation_succeeded = skill_changed = True
                     if tool_name == "create_task" and "error" not in result:
                         productivity_mutation_succeeded = True
                     if settings.get("automatic_learning", "1") == "1" and "error" not in result and tool_name in {"create_calendar_event", "update_calendar_event"}:
@@ -1206,8 +1122,7 @@ def api_stream_reply(conversation_id):
                                 "update_task, delete_task, read_projects, create_project, update_project, delete_project, "
                                 "search_library, list_documents, read_document, create_document, edit_document, delete_document, read_reports, create_report, update_report, delete_report, "
                                 "read_settings, update_settings, update_note, delete_note, restore_note, read_experiences, read_learning_history, "
-                                "create_experience, update_experience, delete_experience, web_search, fetch_webpage, "
-                                "list_skills, create_skill, update_skill, delete_skill. "
+                                "create_experience, update_experience, delete_experience, web_search, fetch_webpage. "
                                 "The web chat has no tools for computer files, shell commands, or Git; use ultron-agent for local project work. "
                                 "Return only the JSON object."
                             )},
@@ -1222,9 +1137,6 @@ def api_stream_reply(conversation_id):
                             model_messages.extend([
                                 {"role": "assistant", "content": round_text},
                                 {"role": "user", "content": (
-                                    "The user directly requested a skill change. Your reply alone does not save it. "
-                                    "Call the skill tool now, or ask one question if a required detail is missing."
-                                    if skill_request else
                                     "The user directly requested a calendar or task change. Your reply alone does not make or save the change. "
                                     "Call the appropriate calendar or task tool now using the original request. Do not claim success unless the tool succeeds."
                                 )},
@@ -1232,8 +1144,6 @@ def api_stream_reply(conversation_id):
                             action_retries += 1
                             continue
                         reply = "I couldn't verify that change was saved, so I haven't marked it as done. Please try again."
-                        if skill_request:
-                            reply = round_text if round_text.endswith("?") else f"That skill change wasn't saved. {skill_error or 'Please try again.'}"
                         yield _sse("token", {"token": reply})
                     else:
                         reply = round_text
@@ -1253,14 +1163,6 @@ def api_stream_reply(conversation_id):
         if not reply:
             yield _sse("error", {"error": "The model returned an empty response. Try again."})
             return
-
-        if not invocation and not skill_changed and any(re.search(r"\bskills?\b", text, re.I) for text in recent_user_messages):
-            check = sqlite3.connect(database_path, timeout=15)
-            check.row_factory = sqlite3.Row
-            try:
-                reply = skill_chat.false_claim(check, reply) or reply
-            finally:
-                check.close()
 
         finished_at = now_str()
         message_id = _persist_reply(database_path, conversation_id, reply, finished_at, requested_document_id)

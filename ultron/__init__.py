@@ -47,7 +47,6 @@ def create_app(test_config=None):
     from .blueprints.search import bp as search_bp
     from .blueprints.tasks_projects import bp as tasks_projects_bp
     from .blueprints.settings import bp as settings_bp
-    from .blueprints.skills import bp as skills_bp
     from .blueprints.vision import bp as vision_bp
 
     for blueprint in (
@@ -64,7 +63,6 @@ def create_app(test_config=None):
         evolution_bp,
         memory_bp,
         notes_bp,
-        skills_bp,
         settings_bp,
     ):
         app.register_blueprint(blueprint)

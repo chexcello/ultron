@@ -8,7 +8,6 @@ import subprocess
 from datetime import datetime, timedelta
 from pathlib import Path
 
-from . import skills
 from ..constants import MEMORY_CATEGORIES, NOTE_COLORS
 from ..helpers import now_str
 from . import web_search
@@ -1201,45 +1200,7 @@ def _run_project_git(db, name, arguments, workspace_root):
     output = result.stdout or result.stderr or ("Done." if result.returncode == 0 else "Git command failed.")
     return {"exit_code": result.returncode, "output": output[:30_000]}
 
-def _skill_call(function, *args):
-    try:
-        return function(*args)
-    except skills.SkillError as error:
-        raise ToolError(str(error)) from error
-
-
-def _list_skills(db, arguments):
-    args = _arguments(arguments, {"skill"})
-    if args.get("skill"):
-        return {"skill": _skill_call(skills.find_skill, db, args["skill"])}
-    return {"skills": [
-        {key: value for key, value in item.items() if key != "instructions"}
-        for item in skills.list_skills(db)
-    ]}
-
-
-def _create_skill(db, arguments):
-    args = _arguments(arguments, skills.FIELDS, {"name", "instructions"})
-    return {"skill": _skill_call(skills.create_skill, db, args)}
-
-
-def _update_skill(db, arguments):
-    args = dict(_arguments(arguments, skills.FIELDS | {"skill"}, {"skill"}))
-    target = _skill_call(skills.find_skill, db, args.pop("skill"))
-    return {"skill": _skill_call(skills.update_skill, db, target["id"], args)}
-
-
-def _delete_skill(db, arguments):
-    args = _arguments(arguments, {"skill"}, {"skill"})
-    target = _skill_call(skills.find_skill, db, args["skill"])
-    return {"deleted": _skill_call(skills.delete_skill, db, target["id"])["command"]}
-
-
 _TOOL_HANDLERS = {
-    "list_skills": _list_skills,
-    "create_skill": _create_skill,
-    "update_skill": _update_skill,
-    "delete_skill": _delete_skill,
     "list_documents": _list_documents,
     "create_task": _create_task,
     "read_tasks": _read_tasks,
