@@ -202,6 +202,38 @@ def _direct_workspace_rows(db, kinds, limit):
     return rows[:limit]
 
 
+def workspace_listing_reply(db, query, limit=8):
+    """Build a factual response for explicit workspace listing/recent requests."""
+    lower_query = (query or "").casefold()
+    kinds = _explicit_workspace_types(lower_query)
+    list_request = re.search(
+        r"\b(?:recent|recently|latest|newest|show|list|what are|do i have|which)\b",
+        lower_query,
+    ) is not None
+    if not kinds or not list_request:
+        return None
+
+    items = _direct_workspace_rows(db, kinds, limit)
+    labels = [SEARCH_TYPES[k][1] for k in kinds]
+    if not items:
+        if len(labels) == 1:
+            return f"I couldn't find any saved {labels[0].lower()} entries in your workspace."
+        return "I couldn't find saved entries in the requested workspace areas."
+
+    if len(labels) == 1:
+        heading = f"Here are the latest {labels[0].lower()} entries I found:"
+    else:
+        heading = "Here are the latest entries I found in those workspace areas:"
+    lines = [heading]
+    for item in items:
+        updated = (item.get("updated_at") or "")[:10]
+        suffix = f" · {updated}" if updated else ""
+        lines.append(f"- [{item['title']}]({item['href']}){suffix}")
+        if item.get("snippet"):
+            lines.append(f"  {item['snippet']}")
+    return "\n".join(lines)
+
+
 def retrieve_context(db, query, max_items=6, max_characters=5000, include_memories=True):
     """Return a bounded set of relevant snippets for an assistant turn."""
     lower_query = (query or "").casefold()
