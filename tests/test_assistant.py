@@ -601,6 +601,13 @@ class GlobalWorkspaceTests(unittest.TestCase):
             chat_blueprint._explicit_calendar_read_range("My calendar for 2027-02", today),
             {"date_from": "2027-02-01", "date_to": "2027-02-28"},
         )
+        self.assertEqual(
+            chat_blueprint._explicit_calendar_read_range("What events do I have in May?", today),
+            {"date_from": "2027-05-01", "date_to": "2027-05-31"},
+        )
+        self.assertIsNone(
+            chat_blueprint._explicit_calendar_read_range("May I have any calendar events?", today)
+        )
         self.assertIsNone(
             chat_blueprint._explicit_calendar_read_range("Create a calendar event this month", today)
         )
