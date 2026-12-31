@@ -278,11 +278,21 @@
     }
   };
 
-  const consumeStream = async (response, target) => {
+  const consumeStream = async (response, target, requestStartedAt) => {
     if (!response.body) {
       throw new Error("Streaming is not supported by this browser.");
     }
 
+    const streamStartedAt = performance.now();
+    const streamMetrics = {
+      requestToResponseMs: Math.round((streamStartedAt - requestStartedAt) * 100) / 100,
+      firstTokenMs: null,
+      tokenEvents: 0,
+      characters: 0,
+      renderFrames: 0,
+      lastRenderAt: null,
+      ollama: null,
+    };
     const reader = response.body.getReader();
     const decoder = new TextDecoder();
     let buffer = "";
@@ -303,6 +313,13 @@
 
         if (event) {
           if (event.event === "token") {
+            if (event.data.token) {
+              if (streamMetrics.firstTokenMs === null) {
+                streamMetrics.firstTokenMs = Math.round((performance.now() - streamStartedAt) * 100) / 100;
+              }
+              streamMetrics.tokenEvents += 1;
+              streamMetrics.characters += event.data.token.length;
+            }
             if (event.data.token && target.thinking) {
               target.thinking.remove();
               target.thinking = null;
@@ -316,6 +333,8 @@
                 target.renderScheduled = false;
                 if (!target.wrap.classList.contains("is-streaming")) return;
                 renderStreamingText(target, received);
+                streamMetrics.renderFrames += 1;
+                streamMetrics.lastRenderAt = Math.round((performance.now() - streamStartedAt) * 100) / 100;
                 scrollBottom();
               });
             }
@@ -334,6 +353,8 @@
             applyTitle(event.data.title);
           } else if (event.event === "error") {
             throw new Error(event.data.error || "The local model returned an error.");
+          } else if (event.event === "diagnostics") {
+            streamMetrics.ollama = event.data;
           } else if (event.event === "done") {
             completed = true;
             if (event.data.content) {
@@ -360,6 +381,13 @@
     }
 
     scrollBottom();
+    if (new URLSearchParams(window.location.search).get("debug_stream") === "1") {
+      streamMetrics.totalMs = Math.round((performance.now() - streamStartedAt) * 100) / 100;
+      console.info("[ULTRON stream diagnostics]", streamMetrics);
+      if (streamMetrics.ollama?.ollama_rounds) {
+        console.table(streamMetrics.ollama.ollama_rounds);
+      }
+    }
     return received;
   };
 
@@ -386,6 +414,7 @@
     setStreaming(true);
 
     try {
+      const requestStartedAt = performance.now();
       const response = await fetch(`/api/conversations/${conversationId}/stream`, {
         method: "POST",
         signal: activeController.signal,
@@ -411,7 +440,7 @@
         throw new Error(message);
       }
 
-      await consumeStream(response, target);
+      await consumeStream(response, target, requestStartedAt);
     } catch (error) {
       if (error.name === "AbortError") {
         const partial = target.textSpan.textContent.trim();
