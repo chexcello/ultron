@@ -55,6 +55,34 @@ class PromptCompositionTests(unittest.TestCase):
             {"documents_and_library_tools"},
         )
 
+
+    def test_workspace_mutations_require_matching_explicit_intent(self):
+        self.assertTrue(chat_blueprint._workspace_mutation_requested(
+            "Create a note titled Study plan"
+        ))
+        self.assertTrue(chat_blueprint._workspace_mutation_requested(
+            "Change my settings to use the dark theme"
+        ))
+        self.assertFalse(chat_blueprint._workspace_mutation_requested(
+            "How do I create a note?"
+        ))
+        self.assertFalse(chat_blueprint._tool_matches_workspace_mutation(
+            "create_note", "How do I create a note?"
+        ))
+        self.assertTrue(chat_blueprint._tool_matches_workspace_mutation(
+            "create_note", "Create a note titled Study plan"
+        ))
+        self.assertFalse(chat_blueprint._tool_matches_workspace_mutation(
+            "create_task", "Create a note titled Study plan"
+        ))
+        self.assertFalse(chat_blueprint._tool_matches_workspace_mutation(
+            "delete_note", "Archive my note"
+        ))
+        self.assertTrue(chat_blueprint._tool_matches_workspace_mutation(
+            "update_note", "Archive my note"
+        ))
+
+
     def test_tool_prompt_filter_keeps_selected_sections_and_truthfulness(self):
         prompt = (
             "Core instructions. Use the documented JSON tool protocol."
@@ -432,6 +460,47 @@ class GlobalWorkspaceTests(unittest.TestCase):
         self.assertNotIn("Actual saved note", tasks_body)
         self.assertNotIn("Editor-only file", tasks_body)
 
+
+    def test_note_write_is_not_confirmed_until_backend_tool_succeeds(self):
+        conversation = self.client.post(
+            "/api/conversations",
+            json={"first_message": "Create a note titled Study plan with content: Review algebra."},
+        ).get_json()
+        calls = []
+
+        def fake_stream_chat(**kwargs):
+            calls.append(kwargs["messages"])
+            if len(calls) == 1:
+                yield "I've created the note for you."
+            elif len(calls) == 2:
+                yield json.dumps({
+                    "ultron_tool": "create_note",
+                    "arguments": {"title": "Study plan", "content": "Review algebra."},
+                })
+            else:
+                yield "Created the Study plan note."
+
+        with patch.object(chat_blueprint.ollama, "stream_chat", fake_stream_chat):
+            response = self.client.post(
+                f"/api/conversations/{conversation['id']}/stream",
+                json={},
+                buffered=True,
+            )
+
+        body = response.get_data(as_text=True)
+        self.assertEqual(len(calls), 3)
+        self.assertNotIn("I've created the note for you.", body)
+        self.assertIn("Created the Study plan note.", body)
+        with self.app.app_context():
+            from ultron.db import get_db
+            note = get_db().execute(
+                "SELECT title, content FROM notes WHERE title = ?",
+                ("Study plan",),
+            ).fetchone()
+        self.assertIsNotNone(note)
+        self.assertEqual(note["content"], "Review algebra.")
+
+
     def test_calendar_month_question_reads_exact_month_without_model(self):
         today = date.today()
         month_start = today.replace(day=1)
@@ -478,6 +547,41 @@ class GlobalWorkspaceTests(unittest.TestCase):
         self.assertNotIn("Previous month event", body)
         self.assertNotIn("Next month event", body)
 
+    def test_short_calendar_period_query_bypasses_model_even_with_attached_document(self):
+        today = date.today()
+        next_month_start = (today.replace(day=28) + timedelta(days=4)).replace(day=1)
+        following_month_start = (next_month_start.replace(day=28) + timedelta(days=4)).replace(day=1)
+        self.client.post(
+            "/api/events",
+            json={"title": "Next month event", "date": next_month_start.isoformat()},
+        )
+        self.client.post(
+            "/api/events",
+            json={"title": "Following month event", "date": following_month_start.isoformat()},
+        )
+        document = self.client.post(
+            "/api/documents",
+            json={"title": "Calendar context", "content": "This document is unrelated."},
+        ).get_json()["document"]
+        conversation = self.client.post(
+            "/api/conversations",
+            json={"first_message": "Events next month", "document_id": document["id"]},
+        ).get_json()
+        with patch.object(
+            chat_blueprint.ollama,
+            "stream_chat",
+            side_effect=AssertionError("explicit calendar reads must use database records"),
+        ):
+            response = self.client.post(
+                f"/api/conversations/{conversation['id']}/stream",
+                json={},
+                buffered=True,
+            )
+        body = response.get_data(as_text=True)
+        self.assertIn("Checking your calendar", body)
+        self.assertIn("Next month event", body)
+        self.assertNotIn("Following month event", body)
+
     def test_explicit_calendar_period_ranges(self):
         today = date(2027, 1, 1)
         self.assertEqual(
@@ -487,6 +591,25 @@ class GlobalWorkspaceTests(unittest.TestCase):
         self.assertEqual(
             chat_blueprint._explicit_calendar_read_range("Show my calendar next month", today),
             {"date_from": "2027-02-01", "date_to": "2027-02-28"},
+        )
+        self.assertEqual(
+            chat_blueprint._explicit_calendar_read_range("Events next month", today),
+            {"date_from": "2027-02-01", "date_to": "2027-02-28"},
+        )
+        self.assertEqual(
+            chat_blueprint._explicit_calendar_read_range("What events do I have in March 2027?", today),
+            {"date_from": "2027-03-01", "date_to": "2027-03-31"},
+        )
+        self.assertEqual(
+            chat_blueprint._explicit_calendar_read_range("My calendar for 2027-02", today),
+            {"date_from": "2027-02-01", "date_to": "2027-02-28"},
+        )
+        self.assertEqual(
+            chat_blueprint._explicit_calendar_read_range("What events do I have in May?", today),
+            {"date_from": "2027-05-01", "date_to": "2027-05-31"},
+        )
+        self.assertIsNone(
+            chat_blueprint._explicit_calendar_read_range("May I have any calendar events?", today)
         )
         self.assertIsNone(
             chat_blueprint._explicit_calendar_read_range("Create a calendar event this month", today)
@@ -721,7 +844,7 @@ class ChatBehaviorTests(unittest.TestCase):
         self.assertIn("Added the task to your list.", body)
         self.assertNotIn("Okay, added that to your tasks.", body)
         self.assertTrue(any(
-            "The user directly requested a calendar or task change" in message["content"]
+            "The user directly requested a workspace change" in message["content"]
             for message in calls[1]
         ))
 

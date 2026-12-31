@@ -50,6 +50,18 @@ EVOLUTION_TOOLS = {"read_experiences", "read_learning_history", "create_experien
 CHAT_TOOLS |= EVOLUTION_TOOLS
 CHAT_TOOLS |= {"web_search", "fetch_webpage"}
 
+# Mutating workspace tools require an explicit request and a successful backend result.
+WORKSPACE_MUTATION_TOOLS = {
+    "create_calendar_event", "update_calendar_event", "delete_calendar_event",
+    "create_task", "update_task", "delete_task",
+    "create_project", "update_project", "delete_project",
+    "create_note", "update_note", "delete_note", "restore_note",
+    "create_document", "edit_document", "delete_document",
+    "create_report", "update_report", "delete_report",
+    "update_settings",
+    "create_experience", "update_experience", "delete_experience",
+}
+
 
 def _tool_status(name):
     return {
@@ -147,13 +159,78 @@ def _requests_productivity_mutation(text):
     normalized = (text or "").strip().casefold()
     if re.match(r"^(how|what|why|when|where)\b", normalized):
         return False
-    target = re.search(r"\b(?:calendar|events?|reminders?|tasks?)\b|\bremind me to\b", normalized)
+    target = re.search(r"\b(?:calendar|events?|appointments?|meetings?|agenda|reminders?|tasks?)\b|\bremind me to\b", normalized)
     action = re.search(
-        r"\b(add|create|make|put|schedule|set up|remove|delete|complete|finish|mark|update|edit|change|move|reschedule|remind)\b",
+        r"\b(add|create|make|put|schedule|set|set up|remove|delete|complete|finish|mark|update|edit|change|move|reschedule|remind)\b",
         normalized,
     )
     return bool(target and action)
 
+
+
+def _workspace_mutation_domain(tool_name):
+    if "calendar_event" in tool_name:
+        return r"\b(?:calendar|events?|appointments?|meetings?|agenda)\b"
+    if "task" in tool_name:
+        return r"\b(?:tasks?|to[ -]?dos?|assignments?|reminders?)\b|\bremind me\b"
+    if "project" in tool_name:
+        return r"\bprojects?\b"
+    if "note" in tool_name:
+        return r"\bnotes?\b|\b(?:jot|write) (?:this )?down\b"
+    if "document" in tool_name:
+        return r"\b(?:documents?|docs?|docx|pdfs?)\b"
+    if "report" in tool_name:
+        return r"\b(?:research reports?|reports?)\b"
+    if tool_name == "update_settings":
+        return r"\b(?:settings?|theme|accent color|font|temperature|default model|thinking mode|web search enabled|memory enabled)\b"
+    if "experience" in tool_name:
+        return r"\b(?:evolution|experiences?|workflows?|approaches?|learning history)\b"
+    return None
+
+
+def _workspace_mutation_requested(text):
+    """Detect explicit write intent across the app's data-backed workspace tabs."""
+    normalized = (text or "").strip().casefold()
+    if re.match(r"^(?:how|what|why|when|where|should)\b", normalized):
+        return False
+    if _requests_productivity_mutation(normalized):
+        return True
+    target = re.search(
+        r"\b(?:projects?|notes?|documents?|docs?|docx|pdfs?|reports?|settings?|theme|"
+        r"accent color|font|evolution|experiences?|workflows?|approaches?|learning history)\b"
+        r"|\b(?:jot|write) (?:this )?down\b",
+        normalized,
+    )
+    action = re.search(
+        r"\b(?:add|create|make|put|save|write|take|start|remove|delete|trash|restore|"
+        r"update|edit|revise|change|rename|pin|archive|unarchive|complete|finish|mark|"
+        r"switch|set)\b",
+        normalized,
+    )
+    return bool(target and action)
+
+
+def _tool_matches_workspace_mutation(tool_name, text):
+    """Ensure a write tool matches both the requested workspace area and action."""
+    if tool_name not in WORKSPACE_MUTATION_TOOLS:
+        return True
+    normalized = (text or "").casefold()
+    if re.match(r"^(?:how|what|why|when|where|should)\b", normalized.strip()):
+        return False
+    domain = _workspace_mutation_domain(tool_name)
+    if not domain or not re.search(domain, normalized):
+        return False
+    if tool_name.startswith("create_"):
+        action = r"\b(?:add|create|make|put|save|write|take|start|schedule|set|set up|remind)\b"
+    elif tool_name.startswith("update_") or tool_name == "edit_document":
+        action = r"\b(?:update|edit|revise|change|rename|move|reschedule|pin|archive|unarchive|complete|finish|mark|switch|set)\b"
+    elif tool_name.startswith("delete_"):
+        action = r"\b(?:remove|delete|trash|cancel)\b"
+    elif tool_name == "restore_note":
+        action = r"\brestore\b"
+    else:
+        return False
+    return bool(re.search(action, normalized))
 
 def _tool_matches_productivity_request(tool_name, text):
     """Ensure calendar actions match the user's request."""
@@ -676,7 +753,7 @@ def _tool_prompt_categories(query):
 
 
 def _explicit_calendar_read_range(query, today=None):
-    """Resolve explicit calendar-period questions without relying on the model."""
+    """Resolve explicit calendar-period questions without relying on model interpretation."""
     text = (query or "").casefold()
     if not re.search(r"\b(?:calendar|events?|appointments?|meetings?|agenda)\b", text):
         return None
@@ -685,14 +762,34 @@ def _explicit_calendar_read_range(query, today=None):
         text,
     ):
         return None
+
+    today = today or date.today()
+    period_match = re.search(
+        r"\b(?:this month|next month|this week|next week|this weekend|tomorrow|today|"
+        r"next 7 days|next 30 days)\b",
+        text,
+    )
+    month_names_pattern = (
+        r"(january|february|march|april|may|june|july|august|september|october|november|december)"
+    )
+    month_match = re.search(
+        r"\b(?:in|for|during|of)\s+(?:the\s+)?" + month_names_pattern + r"(?:\s+(20\d{2}))?\b",
+        text,
+    )
+    month_year_match = re.search(r"\b" + month_names_pattern + r"\s+(20\d{2})\b", text)
+    year_month_match = re.search(r"\b(20\d{2})-(0[1-9]|1[0-2])\b", text)
+    if not period_match and not month_match and not month_year_match and not year_month_match:
+        return None
+
+    # A period is sufficient evidence of a read request. This deliberately
+    # accepts short natural-language queries such as "events next month".
     if not re.search(
         r"\b(?:what|show|list|find|check|see|look|any|do i have|is there|are there|"
-        r"tell me|give me|upcoming)\b",
+        r"tell me|give me|upcoming|events?|calendar|appointments?|meetings?|agenda)\b",
         text,
     ):
         return None
 
-    today = today or date.today()
     if re.search(r"\bthis month\b", text):
         start = today.replace(day=1)
         next_month = (start.replace(day=28) + timedelta(days=4)).replace(day=1)
@@ -713,10 +810,30 @@ def _explicit_calendar_read_range(query, today=None):
         start = end = today + timedelta(days=1)
     elif re.search(r"\btoday\b", text):
         start = end = today
+    elif re.search(r"\bnext 7 days\b", text):
+        start, end = today, today + timedelta(days=6)
+    elif re.search(r"\bnext 30 days\b", text):
+        start, end = today, today + timedelta(days=29)
+    elif year_month_match:
+        year, month = int(year_month_match.group(1)), int(year_month_match.group(2))
+        start = date(year, month, 1)
+        end = (start.replace(day=28) + timedelta(days=4)).replace(day=1) - timedelta(days=1)
+    elif month_match or month_year_match:
+        month_names = {
+            "january": 1, "february": 2, "march": 3, "april": 4,
+            "may": 5, "june": 6, "july": 7, "august": 8,
+            "september": 9, "october": 10, "november": 11, "december": 12,
+        }
+        matched_month = month_match or month_year_match
+        month = month_names[matched_month.group(1)]
+        year = int(matched_month.group(2)) if matched_month.group(2) else today.year
+        if not matched_month.group(2) and month < today.month:
+            year += 1
+        start = date(year, month, 1)
+        end = (start.replace(day=28) + timedelta(days=4)).replace(day=1) - timedelta(days=1)
     else:
         return None
     return {"date_from": start.isoformat(), "date_to": end.isoformat()}
-
 
 def _format_calendar_read_reply(events, date_from, date_to):
     """Render calendar rows as factual Markdown, without model-generated claims."""
@@ -1135,50 +1252,50 @@ def api_stream_reply(conversation_id):
     )
     # Simple workspace listing/recent questions are answered from database rows
     # directly, so a small local model cannot fabricate titles or contents.
-    if not active_document_id:
-        calendar_range = _explicit_calendar_read_range(remembered_text)
-        if calendar_range is not None:
-            database_path = current_app.config["DATABASE"]
+    calendar_range = _explicit_calendar_read_range(remembered_text)
+    if calendar_range is not None:
+        database_path = current_app.config["DATABASE"]
 
-            def generate_calendar_read():
-                yield _sse("status", {"message": _tool_status("read_calendar_events")})
-                try:
-                    result = workspace_tools.execute_tool(
-                        database_path, "read_calendar_events", calendar_range
-                    )
-                    reply = _format_calendar_read_reply(
-                        result.get("events", []),
-                        calendar_range["date_from"],
-                        calendar_range["date_to"],
-                    )
-                except workspace_tools.ToolError as error:
-                    reply = f"I couldn't read your calendar: {error}"
-                finished_at = now_str()
-                message_id = _persist_reply(
-                    database_path, conversation_id, reply, finished_at,
-                    requested_document_id,
+        def generate_calendar_read():
+            yield _sse("status", {"message": _tool_status("read_calendar_events")})
+            try:
+                result = workspace_tools.execute_tool(
+                    database_path, "read_calendar_events", calendar_range
                 )
-                yield _sse("token", {"token": reply})
-                yield _sse(
-                    "done",
-                    {
-                        "id": message_id,
-                        "content": reply,
-                        "created_at": finished_at,
-                        "title": title,
-                        "document_id": requested_document_id,
-                        "file_type": "",
-                    },
+                reply = _format_calendar_read_reply(
+                    result.get("events", []),
+                    calendar_range["date_from"],
+                    calendar_range["date_to"],
                 )
-
-            response = Response(
-                stream_with_context(generate_calendar_read()),
-                mimetype="text/event-stream",
+            except workspace_tools.ToolError as error:
+                reply = f"I couldn't read your calendar: {error}"
+            finished_at = now_str()
+            message_id = _persist_reply(
+                database_path, conversation_id, reply, finished_at,
+                requested_document_id,
             )
-            response.headers["Cache-Control"] = "no-cache"
-            response.headers["X-Accel-Buffering"] = "no"
-            return response
+            yield _sse("token", {"token": reply})
+            yield _sse(
+                "done",
+                {
+                    "id": message_id,
+                    "content": reply,
+                    "created_at": finished_at,
+                    "title": title,
+                    "document_id": requested_document_id,
+                    "file_type": "",
+                },
+            )
 
+        response = Response(
+            stream_with_context(generate_calendar_read()),
+            mimetype="text/event-stream",
+        )
+        response.headers["Cache-Control"] = "no-cache"
+        response.headers["X-Accel-Buffering"] = "no"
+        return response
+
+    if not active_document_id:
         direct_workspace_reply = workspace_listing_reply(db, remembered_text, limit=8)
         if direct_workspace_reply is not None:
             database_path = current_app.config["DATABASE"]
@@ -1342,8 +1459,8 @@ def api_stream_reply(conversation_id):
             malformed_tool_retries = 0
             action_retries = 0
             failed_tool_signatures = set()
-            requires_productivity_mutation = _requests_productivity_mutation(latest_user_message)
-            productivity_mutation_succeeded = False
+            requires_workspace_mutation = _workspace_mutation_requested(latest_user_message)
+            workspace_mutation_succeeded = False
             stream_diagnostics = []
             while True:
                 round_chunks = []
@@ -1383,11 +1500,11 @@ def api_stream_reply(conversation_id):
                         decided = True
                         structured_candidate = False
                         if not structured_candidate and (
-                            not requires_productivity_mutation or productivity_mutation_succeeded
+                            not requires_workspace_mutation or workspace_mutation_succeeded
                         ):
                             yield _sse("token", {"token": "".join(round_chunks)})
                     elif not structured_candidate and (
-                        not requires_productivity_mutation or productivity_mutation_succeeded
+                        not requires_workspace_mutation or workspace_mutation_succeeded
                     ):
                         yield _sse("token", {"token": token})
 
@@ -1440,6 +1557,11 @@ def api_stream_reply(conversation_id):
                         }
                     elif tool_name == "create_task" and not _tool_matches_productivity_request(tool_name, latest_user_message):
                         result = {"error": "This task action does not match the kind of change the user requested.", "instruction": "Use the matching tool for the user's original request. The rejected action was not saved."}
+                    elif tool_name in WORKSPACE_MUTATION_TOOLS and not _tool_matches_workspace_mutation(tool_name, latest_user_message):
+                        result = {
+                            "error": "This write action does not match the workspace area and action the user requested.",
+                            "instruction": "Use the matching write tool for the user's original request. The rejected action was not saved.",
+                        }
                     elif tool_name == "save_memory" and settings.get("use_memory", "1") != "1":
                         result = {
                             "error": "Long-term memory is disabled in Settings.",
@@ -1470,13 +1592,8 @@ def api_stream_reply(conversation_id):
                                         failure_db.commit()
                                     finally:
                                         failure_db.close()
-                    if (
-                        tool_name in {"create_calendar_event", "update_calendar_event", "delete_calendar_event"}
-                        and "error" not in result
-                    ):
-                        productivity_mutation_succeeded = True
-                    if tool_name == "create_task" and "error" not in result:
-                        productivity_mutation_succeeded = True
+                    if tool_name in WORKSPACE_MUTATION_TOOLS and "error" not in result:
+                        workspace_mutation_succeeded = True
                     if settings.get("automatic_learning", "1") == "1" and "error" not in result and tool_name in {"create_calendar_event", "update_calendar_event"}:
                         try:
                             learning_db = sqlite3.connect(database_path, timeout=15)
@@ -1535,13 +1652,13 @@ def api_stream_reply(conversation_id):
                     reply = "I couldn't complete that action. Please restate what you want me to do."
                     yield _sse("token", {"token": reply})
                 else:
-                    if requires_productivity_mutation and not productivity_mutation_succeeded:
+                    if requires_workspace_mutation and not workspace_mutation_succeeded:
                         if action_retries == 0:
                             model_messages.extend([
                                 {"role": "assistant", "content": round_text},
                                 {"role": "user", "content": (
-                                    "The user directly requested a calendar or task change. Your reply alone does not make or save the change. "
-                                    "Call the appropriate calendar or task tool now using the original request. Do not claim success unless the tool succeeds."
+                                    "The user directly requested a workspace change. Your reply alone does not make or save the change. "
+                                    "Call the matching workspace write tool now using the original request. Do not claim success unless the tool succeeds."
                                 )},
                             ])
                             action_retries += 1
