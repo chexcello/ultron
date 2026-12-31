@@ -693,7 +693,7 @@ def _filter_tool_prompt_sections(prompt, query):
     for index in range(len(positions) - 1, -1, -1):
         start, name = positions[index]
         if name in categories or name in {
-            "local_capabilities", "workspace_truthfulness", "local_clock", "web_search"
+            "local_capabilities", "workspace_truthfulness", "local_clock"
         }:
             continue
         end = positions[index + 1][0] if index + 1 < len(positions) else len(prompt)
