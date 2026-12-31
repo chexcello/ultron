@@ -38,7 +38,7 @@ demoButtons.forEach((button) => {
     const view = button.dataset.demoView;
     demoButtons.forEach((item) => {
       const active = item === button;
-      item.classList.toggle("mini-active", active);
+      item.classList.toggle("is-active", active);
       item.setAttribute("aria-pressed", String(active));
     });
     demoPanels.forEach((panel) => {

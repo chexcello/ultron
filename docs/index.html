@@ -3,350 +3,380 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <meta name="theme-color" content="#07070b">
-  <meta name="description" content="A local AI desk for the note you meant to finish, the plan that changed, and the code that needs a second set of eyes.">
-  <title>ultron — keep the thread</title>
+  <meta name="theme-color" content="#06090b">
+  <meta name="description" content="ULTRON — a local-first AI workspace for chat, research, notes, documents, vision, audio transcription, image generation, and code.">
+  <title>ULTRON — Keep the thread</title>
   <link rel="icon" type="image/svg+xml" href="assets/favicon.svg?v=3">
-  <link rel="stylesheet" href="assets/marketing.css?v=11">
-  <script src="assets/marketing.js?v=2" defer></script>
+  <link rel="stylesheet" href="assets/marketing.css?v=12">
+  <script src="assets/marketing.js?v=3" defer></script>
 </head>
 <body>
   <header class="top" id="top">
-    <a class="wordmark" href="#top" aria-label="ultron home">
-      <svg class="logo-mark wordmark__mark" width="32" height="32" viewBox="0 0 40 40" fill="none" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">
+    <a class="wordmark" href="#top" aria-label="ULTRON home">
+      <svg class="logo-mark wordmark__mark" width="28" height="28" viewBox="0 0 40 40" fill="none" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">
         <path d="M20 3.25 34.5 11.6v16.8L20 36.75 5.5 28.4V11.6L20 3.25Z" stroke="currentColor" stroke-width="1.5"/>
-        <path d="M13.4 12.2v9.55L20 26.9l6.6-5.15V12.2" stroke="var(--logo-core, #E8E8F0)" stroke-width="1.7" stroke-linejoin="miter"/>
+        <path d="M13.4 12.2v9.55L20 26.9l6.6-5.15V12.2" stroke="var(--logo-core, #edf4f4)" stroke-width="1.7" stroke-linejoin="miter"/>
         <path d="M20 7.1v2.9" stroke="currentColor" stroke-width="1.5"/>
         <circle cx="20" cy="6.5" r="1.35" fill="currentColor"/>
       </svg>
       <span>ULTRON</span>
     </a>
     <nav class="top__nav" aria-label="Main navigation">
-      <a href="#features">The workspace</a>
-      <a href="#local">Why local?</a>
+      <a href="#features">Workspace</a>
+      <a href="#architecture">Architecture</a>
+      <a href="#install">Install</a>
     </nav>
-    <a class="top__launch" href="https://github.com/chexcello/ultron#quick-start">Make it yours <span>↗</span></a>
+    <a class="top__launch" href="https://github.com/chexcello/ultron">GitHub <span>↗</span></a>
   </header>
 
   <main>
     <section class="hero">
       <div class="hero__copy">
-        <div class="eyebrow"><span class="live-dot"></span> A LOCAL PLACE FOR EVERYTHING IN PROGRESS</div>
+        <div class="eyebrow"><span class="live-dot"></span> LOCAL-FIRST AI WORKSPACE</div>
         <h1>Keep the<br><span>thread.</span></h1>
-        <p class="hero__lead">For the note you meant to finish, the plan that changed, and the code that needs a second set of eyes. One personal AI desk, running on your machine.</p>
+        <p class="hero__lead">For the note you meant to finish, the plan that shifted, and the code that needs a second set of eyes. One personal AI desk running quietly on your own machine.</p>
         <div class="hero__actions">
-          <a class="button button--dark" href="https://github.com/chexcello/ultron#quick-start">Step inside <span>↗</span></a>
-          <a class="button button--line" href="https://github.com/chexcello/ultron">Look under the hood <span>↗</span></a>
+          <a class="button button--primary" href="#install">Install locally <span>↓</span></a>
+          <a class="button button--ghost" href="https://github.com/chexcello/ultron">Explore source <span>↗</span></a>
         </div>
-        <div class="hero__note"><span>✳</span> Ollama runs the model <i>·</i> Your workspace stays here</div>
+        <div class="hero__meta">
+          <span><b>✳</b> Ollama + SQLite</span>
+          <span><b>·</b> Vulkan &amp; CPU friendly</span>
+          <span><b>·</b> Open source</span>
+        </div>
       </div>
 
-      <div class="hero-art" aria-label="Ultron local intelligence workspace interface">
-        <div class="hero-readout hero-readout--top">
-          <span>NOW IN SESSION <b>01</b></span>
-          <strong><i></i> LOCAL NODE IS READY</strong>
-          <small>MODEL: YOUR CHOICE / ENGINE: OLLAMA</small>
-        </div>
-        <div class="orbit orbit--one"></div>
-        <div class="orbit orbit--two"></div>
-        <div class="sun"></div>
-        <div class="reactor-core"><img src="assets/brand-mark.svg?v=2" alt=""></div>
-        <div class="sticker sticker--top">BUILT FOR<br>YOUR FLOW <span>↘</span></div>
-        <div class="sticker sticker--side">NO CLOUD<br>NEEDED</div>
-        <div class="hero-readout hero-readout--bottom">
-          <span>STAYS ON YOUR MACHINE</span>
-          <b>CHAT <i>NOTES</i> <i>PLANS</i></b>
-        </div>
-        <div class="app-window">
-          <div class="app-window__bar">
-            <span class="window-dots"><i></i><i></i><i></i></span>
-            <span>ULTRON / YOUR DESK</span>
-            <span class="window-status"><b></b> LOCAL</span>
+      <div class="hero__stage" aria-label="Interactive preview of the ULTRON workspace">
+        <div class="stage-halo" aria-hidden="true"></div>
+        <div class="desk-window">
+          <div class="desk-window__bar">
+            <span class="window-dots" aria-hidden="true"><i></i><i></i><i></i></span>
+            <span class="window-title">ULTRON / LOCALHOST:5000</span>
+            <span class="window-status"><b></b> ON-DEVICE</span>
           </div>
-          <div class="window-scan"></div>
-          <div class="app-window__body">
-            <nav class="mini-sidebar" aria-label="Workspace preview">
-              <div class="mini-mark"><img src="assets/brand-mark.svg?v=2" alt=""></div>
-              <button class="mini-active" type="button" data-demo-view="chat" aria-label="Preview chat" aria-pressed="true">◉</button>
-              <button type="button" data-demo-view="notes" aria-label="Preview notes" aria-pressed="false">▤</button>
-              <button type="button" data-demo-view="calendar" aria-label="Preview calendar" aria-pressed="false">▦</button>
+          <div class="desk-window__body">
+            <nav class="desk-rail" aria-label="Workspace preview tabs">
+              <div class="desk-rail__brand"><img src="assets/brand-mark.svg?v=2" alt=""></div>
+              <button class="is-active" type="button" data-demo-view="chat" aria-label="Preview Chat" aria-pressed="true" title="Chat">◉</button>
+              <button type="button" data-demo-view="notes" aria-label="Preview Notes" aria-pressed="false" title="Notes">▤</button>
+              <button type="button" data-demo-view="imagegen" aria-label="Preview Image Gen" aria-pressed="false" title="Image Gen">◈</button>
+              <button type="button" data-demo-view="agent" aria-label="Preview ultron-agent" aria-pressed="false" title="ultron-agent">&gt;_</button>
             </nav>
-            <div class="mini-content" data-demo-panel="chat">
-              <div class="mini-kicker">CHAT / LOCAL MODEL</div>
-              <div class="mini-title">A thought,<br><strong>untangled.</strong></div>
-              <div class="mini-sub">Bring the messy first draft. Start anywhere.</div>
-              <div class="mini-prompt"><span>“Help me find the next step…”</span><b>↑</b></div>
-              <div class="mini-cards">
-                <div><small>WORKSPACE SEARCH</small><b>Notes, tasks, docs</b><span>Ready when asked</span></div>
-                <div><small>WEB SEARCH</small><b>Optional</b><span>Fresh sources</span></div>
+
+            <div class="desk-panel" data-demo-panel="chat">
+              <div class="desk-kicker">01 / CHAT · LOCAL MODEL</div>
+              <h2 class="desk-title">A thought, <em>untangled.</em></h2>
+              <p class="desk-sub">Bring the messy first draft. Search notes, tasks, and documents—or enable web search when you need fresh sources.</p>
+              <div class="desk-prompt"><span>“Help me pull the next steps from yesterday’s notes…”</span><b>↑</b></div>
+              <div class="desk-cards">
+                <div><small>WORKSPACE</small><b>Notes, docs, calendar</b><span>Indexed in SQLite</span></div>
+                <div><small>WEB SEARCH</small><b>Optional DuckDuckGo</b><span>Off until asked</span></div>
               </div>
             </div>
-            <div class="mini-content" data-demo-panel="notes" hidden>
-              <div class="mini-kicker">NOTES / QUICK CAPTURE</div>
-              <div class="mini-title">Catch it now.<br><strong>Find it later.</strong></div>
-              <div class="mini-sub">Small thoughts deserve a place to land.</div>
-              <div class="mini-note"><small>SCRAP OF AN IDEA</small><b>What if the project started with the ending?</b><span>Saved here · ready to pick back up</span></div>
+
+            <div class="desk-panel" data-demo-panel="notes" hidden>
+              <div class="desk-kicker">02 / NOTES · QUICK CAPTURE</div>
+              <h2 class="desk-title">Catch it now. <em>Find it later.</em></h2>
+              <p class="desk-sub">Small sparks deserve a quiet place to land—pinned, labeled, and searchable by chat.</p>
+              <div class="desk-note-card">
+                <small>SCRAP OF AN IDEA · PINNED</small>
+                <strong>What if the project started with the ending?</strong>
+                <span>Saved locally · ready to pick back up</span>
+              </div>
             </div>
-            <div class="mini-content" data-demo-panel="calendar" hidden>
-              <div class="mini-kicker">CALENDAR / TODAY, ROUGHLY</div>
-              <div class="mini-title">A day with<br><strong>some air in it.</strong></div>
-              <div class="mini-schedule">
-                <div><time>09:30</time><span>Make a first pass</span></div>
-                <div><time>11:00</time><span>Check in with Sam</span></div>
-                <div><time>14:15</time><span>Leave room to think</span></div>
+
+            <div class="desk-panel" data-demo-panel="imagegen" hidden>
+              <div class="desk-kicker">03 / IMAGE GEN · STABLE-DIFFUSION.CPP</div>
+              <h2 class="desk-title">Describe it. <em>Render locally.</em></h2>
+              <p class="desk-sub">Powered by a lightweight ~40 MB Vulkan build for NVIDIA, AMD, and Intel GPUs—or CPU fallback.</p>
+              <div class="desk-image-card">
+                <div class="desk-image-preview"><span>512×512 · SDXS</span></div>
+                <div class="desk-image-meta">
+                  <strong>“A lighthouse on a cliff at sunset”</strong>
+                  <span>VULKAN · STEP 1 / 1</span>
+                </div>
+              </div>
+            </div>
+
+            <div class="desk-panel" data-demo-panel="agent" hidden>
+              <div class="desk-kicker">04 / TERMINAL · ULTRON-AGENT</div>
+              <h2 class="desk-title">Code, with <em>your go-ahead.</em></h2>
+              <p class="desk-sub">Inspect repositories, edit files, and run commands from your terminal with explicit confirmation.</p>
+              <div class="desk-terminal">
+                <div><b>$</b> ultron-agent</div>
+                <span>context: 8k · tools: read, edit, git, shell</span>
+                <p>Ready in project root. Waiting for instruction…</p>
               </div>
             </div>
           </div>
         </div>
-        <div class="art-caption"><span>01 —</span> A DESK THAT KEEPS YOUR PLACE</div>
+        <div class="stage-caption"><span>INTERACTIVE PREVIEW</span> · CLICK THE RAIL TO SWITCH VIEWS</div>
       </div>
-
-      <div class="hero__index">PERSONAL INTELLIGENCE <span>NO. 001 / START WHERE YOU ARE</span></div>
     </section>
 
-    <section class="signal-strip" aria-label="Ultron at a glance">
-      <div><span>01 / ENGINE</span><b>Ollama, on your machine</b></div>
-      <div><span>02 / HOME</span><b>Your workspace, in SQLite</b></div>
-      <div><span>03 / CONTROL</span><b>You choose what the model can do</b></div>
-      <div class="signal-strip__stamp"><span>LOCAL</span><b>BY DEFAULT</b></div>
+    <section class="spec-strip" aria-label="System highlights">
+      <div class="spec-item"><span>01 / ENGINE</span><b>Ollama on your machine</b></div>
+      <div class="spec-item"><span>02 / STORAGE</span><b>Local SQLite workspace</b></div>
+      <div class="spec-item"><span>03 / MEDIA</span><b>Vulkan Image Gen · CPU Audio</b></div>
+      <div class="spec-item"><span>04 / PRIVACY</span><b>No cloud account required</b></div>
     </section>
 
-    <section class="manifesto" id="local">
-      <div class="manifesto__label">A HOME FOR OPEN LOOPS <span>✳</span></div>
-      <div class="manifesto__body">
+    <section class="manifesto" id="why-local">
+      <div class="manifesto__label">A HOME FOR OPEN LOOPS</div>
+      <div class="manifesto__grid">
         <h2>Pick up<br><em>where you left off.</em></h2>
-        <p>Ideas don’t arrive in neat folders. Ultron puts chat, notes, documents, calendar, research, images, recordings, and code tools close enough to keep the context together.</p>
-      </div>
-      <div class="manifesto__footer">
-        <span>LOCAL MODEL INFERENCE</span>
-        <span>YOUR WORKSPACE, ON DEVICE</span>
-        <span>OPEN SOURCE <b>↗</b></span>
+        <div class="manifesto__copy">
+          <p>Ideas rarely arrive in neat folders. ULTRON keeps chat, notes, documents, calendar, deep research, vision, audio transcription, image generation, and code tools close enough to share context—without sending your workspace to a third-party server.</p>
+          <div class="manifesto__tags">
+            <span>FLASK + SQLITE</span>
+            <span>LOCAL INFERENCE</span>
+            <span>OPEN SOURCE</span>
+          </div>
+        </div>
       </div>
     </section>
 
     <section class="features" id="features">
       <div class="section-head">
-        <div class="eyebrow">THE USEFUL BITS, ALL IN ONE PLACE</div>
+        <div class="eyebrow">01 — 11 / CAPABILITIES</div>
         <h2>Less tab-hopping.<br><span>More getting back to it.</span></h2>
-        <p>Keep the pieces of a project close, then let your local assistant help connect them.</p>
+        <p>Every tool lives under one roof at <code>localhost:5000</code>, with models downloaded only when you ask for them.</p>
       </div>
 
-      <div class="feature-grid">
-        <article class="feature">
-          <div class="feature__art chat-art">
-            <span class="chat-bubble">I have six ideas and no order.</span>
-            <span class="chat-reply">Good. Give me the pile.</span>
-            <i>✳</i>
+      <div class="bento">
+        <article class="card card--wide">
+          <div class="card__art art-chat">
+            <div class="chat-bubble">I have six ideas and no order.</div>
+            <div class="chat-reply">Good. Give me the pile—we’ll sort what matters first.</div>
           </div>
-          <div class="feature__text">
-            <span>01 / TALK IT THROUGH</span>
-            <h3>Chat that can see your workspace.</h3>
-            <p>Ask about saved notes, tasks, or documents. Bring in web search when the answer needs fresh sources.</p>
+          <div class="card__body">
+            <span>01 / CHAT</span>
+            <h3>Chat that knows your workspace</h3>
+            <p>Talk to any local Ollama model, search saved notes, tasks, and documents, and toggle DuckDuckGo web search only when you want fresh sources.</p>
           </div>
         </article>
 
-        <article class="feature">
-          <div class="feature__art notes-art">
-            <div class="paper">
-              <small>FIELD NOTES / 04</small>
-              <strong>Make room<br>for the good<br>ideas.</strong>
-              <span>Saved locally · just now</span>
+        <article class="card card--wide">
+          <div class="card__art art-docs">
+            <div class="doc-sheet">
+              <small>DOCUMENT EDITOR · OCR</small>
+              <strong>Draft, import &amp; extract</strong>
+              <span>Markdown · Word (.docx) · PDF · Scanned images</span>
             </div>
-            <span class="scribble">✳</span>
           </div>
-          <div class="feature__text">
-            <span>02 / GET IT DOWN</span>
-            <h3>Write, import, keep moving.</h3>
-            <p>Draft in Documents, bring in text or Word files, and use local OCR to turn images and scanned PDFs into editable text.</p>
+          <div class="card__body">
+            <span>02 / DOCUMENTS</span>
+            <h3>Write, import, and OCR scanned pages</h3>
+            <p>Draft in the editor, import text, Word, or PDF files, and extract text from images and scanned PDFs (up to 20 pages) using local OCR.</p>
           </div>
         </article>
 
-        <article class="feature">
-          <div class="feature__art keep-art">
-            <div class="keep-preview">
-              <small>QUICK NOTE / TODAY</small>
+        <article class="card">
+          <div class="card__art art-notes">
+            <div class="note-tile">
+              <small>QUICK NOTE · PINNED</small>
               <strong>Ideas for later</strong>
-              <span>Saved. Out of your head.</span>
-              <b><i></i><i></i><i></i></b>
+              <span>Out of your head, saved locally.</span>
             </div>
           </div>
-          <div class="feature__text">
-            <span>03 / CATCH A THOUGHT</span>
-            <h3>Notes for the passing thought.</h3>
-            <p>Capture it, label it, pin it, or hand it to chat to find again. Your little sparks get a place to land.</p>
+          <div class="card__body">
+            <span>03 / NOTES</span>
+            <h3>Notes for passing thoughts</h3>
+            <p>Capture quick notes, add labels and color, pin priorities, and let chat search or organize them.</p>
           </div>
         </article>
 
-        <article class="feature">
-          <div class="feature__art plan-art">
-            <div class="plan-card">
-              <small>TODAY, AT YOUR PACE</small>
-              <div><b>09:30</b><span>Make a first pass</span><i>●</i></div>
-              <div><b>11:00</b><span>Check in with Sam</span><i>●</i></div>
-              <div><b>14:15</b><span>Leave room to think</span><i>○</i></div>
+        <article class="card">
+          <div class="card__art art-calendar">
+            <div class="cal-list">
+              <div><time>09:30</time><span>First pass</span><i>●</i></div>
+              <div><time>11:00</time><span>Check-in</span><i>●</i></div>
+              <div><time>14:15</time><span>Deep work</span><i>○</i></div>
             </div>
-            <span class="plan-spark">↗</span>
           </div>
-          <div class="feature__text">
-            <span>04 / MAKE A LITTLE ROOM</span>
-            <h3>Plans that don’t boss you around.</h3>
-            <p>Shape the day in your local calendar, then ask chat to add or adjust events when you want.</p>
+          <div class="card__body">
+            <span>04 / CALENDAR</span>
+            <h3>Plans at your own pace</h3>
+            <p>Keep your schedule in a local calendar by month, week, or day, and ask chat to add or update events.</p>
           </div>
         </article>
 
-        <article class="feature">
-          <div class="feature__art memory-art">
-            <div class="memory-preview">
+        <article class="card">
+          <div class="card__art art-memory">
+            <div class="mem-pill">
               <small>ACTIVE MEMORY</small>
-              <span>✳</span>
-              <strong>Prefers concise<br>answers.</strong>
-              <i>Available to local chat</i>
+              <strong>“Prefers concise, direct answers.”</strong>
+              <span>Editable · Toggleable</span>
             </div>
           </div>
-          <div class="feature__text">
-            <span>05 / MAKE IT PERSONAL</span>
-            <h3>Memory you can manage.</h3>
-            <p>Keep useful facts and preferences available to chat. Review, edit, pause, or remove saved memories whenever you like.</p>
+          <div class="card__body">
+            <span>05 / MEMORY</span>
+            <h3>Memory you control</h3>
+            <p>Keep helpful facts and preferences available to chat—and inspect, edit, pause, or delete them anytime.</p>
           </div>
         </article>
 
-        <article class="feature">
-          <div class="feature__art evolution-art">
-            <div class="experience-preview">
-              <small>EVOLUTION / CONFIRMED</small>
-              <strong>Calendar update</strong>
-              <span>Reusable steps saved</span>
-              <b>SUCCESSFUL USES <i>03</i></b>
+        <article class="card">
+          <div class="card__art art-evolution">
+            <div class="evo-box">
+              <small>EVOLUTION · VERIFIED</small>
+              <strong>Reusable workflow</strong>
+              <b>USED <em>03×</em></b>
             </div>
           </div>
-          <div class="feature__text">
-            <span>06 / LEARN FROM GOOD WORK</span>
-            <h3>Reusable experience, with your oversight.</h3>
-            <p>Review approaches captured from successful work, then edit, archive, or delete them as your needs change.</p>
+          <div class="card__body">
+            <span>06 / EVOLUTION</span>
+            <h3>Learn from good work</h3>
+            <p>Review reusable approaches captured from successful tasks, then refine, archive, or remove them.</p>
           </div>
         </article>
 
-        <article class="feature">
-          <div class="feature__art research-art">
-            <div class="research-sheet">
-              <small>DEEP RESEARCH / REPORT</small>
-              <strong>Evidence, gathered<br>into one place.</strong>
-              <span><i></i><i></i><i></i></span>
-              <b>## Findings <em>↗ source</em></b>
+        <article class="card">
+          <div class="card__art art-research">
+            <div class="research-doc">
+              <small>DEEP RESEARCH</small>
+              <strong>Cited Markdown report</strong>
+              <i></i><i></i>
+              <b>## Sources <em>↗</em></b>
             </div>
           </div>
-          <div class="feature__text">
-            <span>07 / FOLLOW THE EVIDENCE</span>
-            <h3>Deep research, saved in its own library.</h3>
-            <p>Search the web, read sources, and have your local model synthesize a cited Markdown report with clickable links.</p>
+          <div class="card__body">
+            <span>07 / DEEP RESEARCH</span>
+            <h3>Research saved in its own library</h3>
+            <p>Search the web, read pages, and synthesize structured Markdown reports with clickable source links.</p>
           </div>
         </article>
 
-        <article class="feature">
-          <div class="feature__art vision-art">
-            <div class="vision-frame">
-              <small>VISION / LOCAL MODEL</small>
-              <div class="vision-photo"><i></i><b></b></div>
-              <span>“A whiteboard with three steps and an arrow.”</span>
+        <article class="card">
+          <div class="card__art art-vision">
+            <div class="vision-box">
+              <small>VISION · MINICPM-V4.6</small>
+              <div class="vision-scan"><i></i></div>
+              <span>“A whiteboard with three steps.”</span>
             </div>
           </div>
-          <div class="feature__text">
-            <span>08 / LOOK CLOSER</span>
-            <h3>Ask about an image.</h3>
-            <p>Upload a photo, screenshot, or diagram and ask <code>openbmb/minicpm-v4.6</code> to describe it, explain it, or read its text.</p>
+          <div class="card__body">
+            <span>08 / VISION</span>
+            <h3>Look closer at any image</h3>
+            <p>Drop or paste photos, charts, or screenshots to describe, extract text, or ask follow-up questions.</p>
           </div>
         </article>
 
-        <article class="feature">
-          <div class="feature__art audio-art">
-            <div class="audio-card">
-              <small>AUDIO / FASTER-WHISPER</small>
-              <div class="audio-wave" aria-hidden="true"><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i></div>
-              <span>“…so the first draft goes out Friday.”</span>
-              <b>1:20 OF 5:30 <em>LOCAL · STREAMING</em></b>
+        <article class="card card--wide">
+          <div class="card__art art-audio">
+            <div class="audio-box">
+              <small>AUDIO · FASTER-WHISPER</small>
+              <div class="wave-bars" aria-hidden="true"><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i></div>
+              <b>01:20 / 05:30 <em>CPU · INT8</em></b>
             </div>
           </div>
-          <div class="feature__text">
-            <span>09 / HEAR IT BACK</span>
-            <h3>Recordings, turned into text.</h3>
-            <p>Transcribe meetings, voice memos, and lectures locally with faster-whisper. Timestamps stream in as speech is recognized, in its original language.</p>
+          <div class="card__body">
+            <span>09 / AUDIO</span>
+            <h3>Recordings, turned into timestamped text</h3>
+            <p>Transcribe meetings and voice memos locally with <code>faster-whisper</code>. Click any line to jump to that moment, search, or export TXT, SRT, and VTT.</p>
           </div>
         </article>
 
-        <article class="feature">
-          <div class="feature__art image-art">
-            <div class="image-frame">
-              <small>IMAGE / STABLE-DIFFUSION.CPP</small>
-              <div class="image-canvas"><i></i><b>512×512</b></div>
-              <span>“A lighthouse on a cliff at sunset, oil painting.”</span>
+        <article class="card card--wide">
+          <div class="card__art art-imagegen">
+            <div class="img-box">
+              <small>IMAGE GEN · STABLE-DIFFUSION.CPP</small>
+              <div class="img-canvas"><span>512×512</span></div>
               <b>VULKAN · ~40 MB ENGINE <em>STEP 1/1</em></b>
             </div>
           </div>
-          <div class="feature__text">
-            <span>10 / DRAW IT OUT</span>
-            <h3>Pictures, made on your machine.</h3>
-            <p>Generate images locally with stable-diffusion.cpp over Vulkan, ROCm, Metal, or CPU. Watch live progress, stop anytime, and keep prompts and seeds in your gallery.</p>
+          <div class="card__body">
+            <span>10 / IMAGE GEN</span>
+            <h3>Generate images on your own hardware</h3>
+            <p>Run <code>stable-diffusion.cpp</code> over Vulkan (~40 MB build for NVIDIA, AMD, and Intel), ROCm, Metal, or CPU with live step progress and a local gallery.</p>
           </div>
         </article>
 
-        <article class="feature feature--agent">
-          <div class="feature__art agent-art">
-            <div class="agent-window">
-              <small>ULTRON-AGENT / PROJECT ROOT</small>
-              <b><i>$</i> inspect the messy bit</b>
-              <span>files found&nbsp; · &nbsp;changes proposed</span>
-              <strong>awaiting your go-ahead <i>▌</i></strong>
+        <article class="card card--full">
+          <div class="card__art art-agent">
+            <div class="agent-box">
+              <small>ULTRON-AGENT · TERMINAL</small>
+              <div><b>$</b> ultron-agent</div>
+              <span>inspecting repo · proposing diff · awaiting confirmation</span>
+              <strong>[y/N] Run tests before committing? <i>▌</i></strong>
             </div>
           </div>
-          <div class="feature__text">
-            <span>11 / GET INTO THE PROJECT</span>
-            <h3>When the work lives in code.</h3>
-            <p>Open <code>ultron-agent</code> in a terminal to inspect files, check Git state, and run project commands. It always asks before running shell commands or changing Git state.</p>
+          <div class="card__body">
+            <span>11 / TERMINAL AGENT</span>
+            <h3>When the work lives in code</h3>
+            <p>Launch <code>ultron-agent</code> in any project directory to read and edit files, inspect Git state, and run commands. It always asks before running shell commands or changing Git state, and includes <code>/undo</code>, <code>/context</code>, and <code>/think</code>.</p>
           </div>
         </article>
       </div>
     </section>
 
-    <section class="local-band">
-      <div class="local-band__glyph"><img src="assets/brand-mark.svg?v=2" alt=""></div>
-      <div>
-        <div class="eyebrow">YOUR MACHINE, YOUR CALL</div>
-        <h2>Private by nature.<br><em>Light on its feet.</em></h2>
+    <section class="architecture" id="architecture">
+      <div class="arch-intro">
+        <div class="eyebrow">LEAN BY DESIGN</div>
+        <h2>Your machine.<br><em>Your call.</em></h2>
+        <p>Every piece is modular and downloaded only when you need it—no giant bundled runtimes, no forced cloud sync.</p>
+        <a class="text-link" href="https://github.com/chexcello/ultron#models--engines">Read full model &amp; engine docs <span>↗</span></a>
       </div>
-      <div class="local-band__copy">
-        <p>Built with Flask, SQLite, and Ollama. Models and workspace data stay on your machine. Recommended models: <code>openbmb/minicpm5-2b</code> for chat, <code>openbmb/minicpm-ocr1.0</code> for OCR, <code>openbmb/minicpm-v4.6</code> for vision, faster-whisper <code>base</code> for audio, and <code>SDXS 512</code> with a lightweight ~40 MB Vulkan build of stable-diffusion.cpp for images.</p>
-        <a href="https://github.com/chexcello/ultron">See how it works <span>↗</span></a>
+      <div class="arch-table" role="table" aria-label="Local stack summary">
+        <div class="arch-row" role="row">
+          <span role="cell">Chat</span>
+          <code role="cell">openbmb/minicpm5-2b</code>
+          <small role="cell">Ollama (or any local model; fallback gemma3:1b)</small>
+        </div>
+        <div class="arch-row" role="row">
+          <span role="cell">OCR &amp; Vision</span>
+          <code role="cell">minicpm-ocr1.0 · minicpm-v4.6</code>
+          <small role="cell">Ollama · loaded only when used</small>
+        </div>
+        <div class="arch-row" role="row">
+          <span role="cell">Audio</span>
+          <code role="cell">faster-whisper (base)</code>
+          <small role="cell">CPU INT8 by default · ~145 MB</small>
+        </div>
+        <div class="arch-row" role="row">
+          <span role="cell">Image Gen</span>
+          <code role="cell">stable-diffusion.cpp (SDXS 512)</code>
+          <small role="cell">Vulkan (~40 MB), ROCm, Metal, or CPU</small>
+        </div>
+        <div class="arch-row" role="row">
+          <span role="cell">Workspace</span>
+          <code role="cell">Flask + SQLite</code>
+          <small role="cell">Stored in instance/ultron.db</small>
+        </div>
       </div>
     </section>
 
-    <section class="closing">
+    <section class="closing" id="install">
       <div class="eyebrow">READY WHEN YOU ARE</div>
-      <h2>Your next good idea<br>could start <em>right here.</em></h2>
-      <a class="button button--dark" href="https://github.com/chexcello/ultron#quick-start">Get started <span>↗</span></a>
-      <div class="install-command">
-        <div class="install-command__header">
-          <span>QUICK INSTALL / LINUX &amp; MACOS</span>
-          <button class="install-command__copy" type="button" data-copy-install>Copy</button>
+      <h2>Your next good idea<br>starts at <em>localhost:5000</em></h2>
+      <p class="closing__sub">Requires Python 3.10+ and <a href="https://ollama.com/download">Ollama</a>. Works on Linux and macOS.</p>
+      <div class="install-box">
+        <div class="install-box__bar">
+          <span>QUICK INSTALL · LINUX &amp; MACOS</span>
+          <button class="install-box__copy" type="button" data-copy-install>Copy</button>
         </div>
         <code id="install-command">curl -fsSL https://raw.githubusercontent.com/chexcello/ultron/main/install.sh | bash</code>
-        <span class="install-command__feedback" data-copy-feedback aria-live="polite"></span>
+        <span class="install-box__feedback" data-copy-feedback aria-live="polite"></span>
       </div>
-      <div class="closing-orbit"></div>
+      <div class="closing__actions">
+        <a class="button button--primary" href="https://github.com/chexcello/ultron#quick-start">Quick start guide <span>↗</span></a>
+        <a class="button button--ghost" href="https://github.com/chexcello/ultron">View on GitHub <span>↗</span></a>
+      </div>
     </section>
   </main>
 
   <footer>
     <a class="wordmark" href="#top">
-      <svg class="logo-mark wordmark__mark" width="28" height="28" viewBox="0 0 40 40" fill="none" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">
+      <svg class="logo-mark wordmark__mark" width="24" height="24" viewBox="0 0 40 40" fill="none" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">
         <path d="M20 3.25 34.5 11.6v16.8L20 36.75 5.5 28.4V11.6L20 3.25Z" stroke="currentColor" stroke-width="1.5"/>
-        <path d="M13.4 12.2v9.55L20 26.9l6.6-5.15V12.2" stroke="var(--logo-core, #E8E8F0)" stroke-width="1.7" stroke-linejoin="miter"/>
+        <path d="M13.4 12.2v9.55L20 26.9l6.6-5.15V12.2" stroke="var(--logo-core, #edf4f4)" stroke-width="1.7" stroke-linejoin="miter"/>
         <path d="M20 7.1v2.9" stroke="currentColor" stroke-width="1.5"/>
         <circle cx="20" cy="6.5" r="1.35" fill="currentColor"/>
       </svg>
       <span>ULTRON</span>
     </a>
-    <span>YOUR SPACE. YOUR RULES.</span>
-    <a href="https://github.com/chexcello/ultron">VIEW ON GITHUB ↗</a>
+    <span>LOCAL-FIRST AI WORKSPACE</span>
+    <a href="https://github.com/chexcello/ultron">GITHUB ↗</a>
     <span>© ULTRON</span>
   </footer>
 </body>
