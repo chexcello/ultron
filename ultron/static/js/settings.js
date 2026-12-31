@@ -144,6 +144,9 @@
   const taskLabels = { ocr: "OCR model", vision: "vision model" };
 
   const taskOptionText = (model) => `${model.label} — ${model.note}`;
+  // Ollama treats "name" and "name:latest" as the same model.
+  const baseModel = (name) => String(name || "").replace(/:latest$/, "");
+  const sameModel = (a, b) => Boolean(a) && baseModel(a) === baseModel(b);
 
   const syncPullButton = (role) => {
     const select = taskSelects[role];
@@ -162,10 +165,10 @@
         const option = document.createElement("option");
         option.value = model.id;
         option.textContent = taskOptionText(model);
-        option.selected = model.id === selected;
+        option.selected = sameModel(model.id, selected);
         select.appendChild(option);
       });
-      if (!models.some((model) => model.id === selected)) {
+      if (selected && !models.some((model) => sameModel(model.id, selected))) {
         // Keep an unsaved pick visible even if the refreshed list lacks it.
         const option = document.createElement("option");
         option.value = selected;

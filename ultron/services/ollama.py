@@ -52,29 +52,44 @@ def model_options(base_url, timeout=1.5, installed_models=None):
     return choices
 
 
+def canonical_model(name):
+    """Ollama treats "name" and "name:latest" as the same model."""
+    name = (name or "").strip()
+    return name[: -len(":latest")] if name.endswith(":latest") else name
+
+
+def same_model(first, second):
+    return bool(first) and bool(second) and canonical_model(first) == canonical_model(second)
+
+
 def role_model_options(installed_options, current, default):
     """Choices for a task model (OCR or vision).
 
     The default model is always listed first, then the other installed
     models, then the saved choice if it is no longer installed, so every
-    option stays selectable and can be installed from Settings.
+    option stays selectable and can be installed from Settings. Names that
+    differ only by Ollama's implicit ":latest" tag are one model, so the
+    default never appears twice. The option matching the saved choice is
+    marked "selected".
     """
-    installed = {option["id"] for option in installed_options}
+    installed = {canonical_model(option["id"]) for option in installed_options}
     choices = []
     if valid_model_name(default):
+        default_installed = canonical_model(default) in installed
         choices.append({
             "id": default,
             "label": default,
-            "note": "Default" + ("" if default in installed else " · not installed"),
-            "installed": default in installed,
+            "note": "Default" + ("" if default_installed else " · not installed"),
+            "installed": default_installed,
             "default": True,
         })
-    known = {default}
+    known = {canonical_model(default)}
     for option in installed_options:
-        if option["id"] not in known:
+        key = canonical_model(option["id"])
+        if key not in known:
             choices.append(dict(option, default=False))
-            known.add(option["id"])
-    if current and current not in known and valid_model_name(current):
+            known.add(key)
+    if current and canonical_model(current) not in known and valid_model_name(current):
         choices.append({
             "id": current,
             "label": current,
@@ -82,6 +97,8 @@ def role_model_options(installed_options, current, default):
             "installed": False,
             "default": False,
         })
+    for choice in choices:
+        choice["selected"] = same_model(choice["id"], current)
     return choices
 
 

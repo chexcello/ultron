@@ -329,7 +329,7 @@ def ollama_pull():
     if model not in permitted and ollama.valid_model_name(model):
         # Re-pulling (updating) a model that is already installed is fine.
         try:
-            if model in ollama.list_models(base_url, timeout=1.5):
+            if any(ollama.same_model(model, name) for name in ollama.list_models(base_url, timeout=1.5)):
                 permitted.add(model)
         except ollama.OllamaError:
             pass

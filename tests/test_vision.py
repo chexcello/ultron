@@ -157,6 +157,34 @@ class TaskModelSettingsTests(unittest.TestCase):
         self.assertEqual(options[0]["note"], "Default · not installed")
         self.assertFalse(options[2]["installed"])
 
+    def test_installed_default_with_latest_tag_is_listed_once(self):
+        # Ollama reports pulled models as "name:latest".
+        installed = [
+            {"id": "openbmb/minicpm-ocr1.0:latest", "label": "openbmb/minicpm-ocr1.0:latest",
+             "note": "Installed in Ollama", "installed": True},
+            {"id": "llava:7b", "label": "llava:7b", "note": "Installed in Ollama", "installed": True},
+        ]
+        options = ollama.role_model_options(installed, "openbmb/minicpm-ocr1.0", "openbmb/minicpm-ocr1.0")
+        self.assertEqual([o["id"] for o in options], ["openbmb/minicpm-ocr1.0", "llava:7b"])
+        self.assertEqual(options[0]["note"], "Default")
+        self.assertTrue(options[0]["installed"])
+        self.assertTrue(options[0]["selected"])
+
+    def test_saved_latest_tag_selects_default(self):
+        options = ollama.role_model_options([], "openbmb/minicpm-ocr1.0:latest", "openbmb/minicpm-ocr1.0")
+        self.assertEqual([o["id"] for o in options], ["openbmb/minicpm-ocr1.0"])
+        self.assertTrue(options[0]["selected"])
+
+    def test_settings_page_lists_default_once_when_installed(self):
+        names = ["openbmb/minicpm-ocr1.0:latest", "openbmb/minicpm-v4.6:latest", "gemma3:1b"]
+        with mock.patch.object(ollama, "list_models", lambda *a, **k: names):
+            page = self.client.get("/settings").get_data(as_text=True)
+        start = page.index('id="ocr_model"')
+        ocr_select = page[start:page.index("</select>", start)]
+        self.assertEqual(ocr_select.count("openbmb/minicpm-ocr1.0"), 2)  # value + label of one option
+        self.assertNotIn("minicpm-ocr1.0:latest", ocr_select)
+        self.assertIn("openbmb/minicpm-ocr1.0 — Default<", ocr_select)
+
     def test_defaults_are_minicpm(self):
         page = self.client.get("/settings").get_data(as_text=True)
         self.assertIn('<option value="openbmb/minicpm-ocr1.0" selected>', page)

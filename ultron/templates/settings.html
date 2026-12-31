@@ -133,7 +133,7 @@
         <label for="ocr_model">OCR model</label>
         <select id="ocr_model" name="ocr_model" data-task-model="ocr">
           {% for model in ocr_models %}
-          <option value="{{ model.id }}"{% if ocr_model == model.id %} selected{% endif %}>{{ model.label }} — {{ model.note }}</option>
+          <option value="{{ model.id }}"{% if model.selected %} selected{% endif %}>{{ model.label }} — {{ model.note }}</option>
           {% endfor %}
         </select>
         <span class="field__hint">Reads text from images and scanned PDF pages in Documents. Default: openbmb/minicpm-ocr1.0. You can switch to another vision-capable model installed in Ollama.</span>
@@ -142,7 +142,7 @@
         <label for="vision_model">Vision model</label>
         <select id="vision_model" name="vision_model" data-task-model="vision">
           {% for model in vision_models %}
-          <option value="{{ model.id }}"{% if vision_model == model.id %} selected{% endif %}>{{ model.label }} — {{ model.note }}</option>
+          <option value="{{ model.id }}"{% if model.selected %} selected{% endif %}>{{ model.label }} — {{ model.note }}</option>
           {% endfor %}
         </select>
         <span class="field__hint">Answers questions about images in the Vision tab. Default: openbmb/minicpm-v4.6. You can switch to another vision-capable model installed in Ollama.</span>
