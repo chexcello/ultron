@@ -256,8 +256,9 @@ def retrieve_context(db, query, max_items=6, max_characters=5000, include_memori
     seen = set()
 
     # Listing/recent requests use direct database rows, not FTS keyword guesses.
-    if explicit_types and list_request and "memories" not in explicit_types:
-        direct_rows = _direct_workspace_rows(db, explicit_types, max_items)
+    direct_types = [kind for kind in explicit_types if kind != "memories"]
+    if direct_types and list_request:
+        direct_rows = _direct_workspace_rows(db, direct_types, max_items)
         allowed_sources = {SEARCH_TYPES[k][0] for k in explicit_types}
         for item in direct_rows:
             if item["type"] not in allowed_sources:
