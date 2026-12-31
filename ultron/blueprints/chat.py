@@ -704,6 +704,9 @@ def _system_prompt(query):
     prompt += (
         "\n\nYou are the user's personal productivity assistant. Be helpful and concise, "
         "use workspace context when relevant, and help with planning and organizing."
+        "\nWhen a documented workspace tool is needed, call exactly one tool at a time using this JSON format: "
+        '{"ultron_tool":"tool_name","arguments":{...}}. Tool calls are internal; never show tool or function syntax to the user. '
+        "After receiving a tool result, answer the user's full request naturally and confirm changes only when the result proves they succeeded."
     )
     email_headers = re.search(r"(?im)^\s*(?:from|subject|to|date|cc):\s*", query or "")
     email_body_cues = re.search(r"(?im)^(?:dear|hello|hi)\s+.+[,!]?$", query or "") and re.search(r"\b(?:regards|best|sincerely|thank you|could you|would you|please)\b", query or "", re.I)
