@@ -75,11 +75,11 @@ You can also pull these from **Settings → AI engine** or pick any other instal
 
 Market Analysis requires these two Ollama models. The dedicated OCR model is optional and is called only as a fallback when the vision pass cannot identify a symbol or timeframe:
 
-| Role | Required model | Install command |
+| Role | Model | Install command |
 | --- | --- | --- |
-| **Reasoning** | `openbmb/minicpm5-2b` | `ollama pull openbmb/minicpm5-2b` |
-| **OCR** | `openbmb/minicpm-ocr1.0` | `ollama pull openbmb/minicpm-ocr1.0` |
-| **Chart vision** | `openbmb/minicpm-v4.6` | `ollama pull openbmb/minicpm-v4.6` |
+| **Reasoning (required)** | `openbmb/minicpm5-2b` | `ollama pull openbmb/minicpm5-2b` |
+| **Chart vision (required)** | `openbmb/minicpm-v4.6` | `ollama pull openbmb/minicpm-v4.6` |
+| **OCR fallback (optional)** | `openbmb/minicpm-ocr1.0` | `ollama pull openbmb/minicpm-ocr1.0` |
 
 Install the reasoning and chart-vision models from **Settings → AI engine** or with the commands above. OCR is optional. A normal analysis uses one vision pass per chart and one reasoning pass. Models are not downloaded automatically.
 
