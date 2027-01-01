@@ -223,6 +223,13 @@ class MarketAnalysisRouteTests(unittest.TestCase):
         self.assertIn("chart", html)
         self.assertIn("Market Analysis", about.get_data(as_text=True))
 
+    def test_market_page_remains_available_without_optional_ocr_model(self):
+        required_models = ["openbmb/minicpm-v4.6:latest", "openbmb/minicpm5-2b:latest"]
+        with mock.patch.object(ollama, "list_models", return_value=required_models):
+            response = self.client.get("/market-analysis")
+        self.assertEqual(response.status_code, 200)
+        self.assertIn('data-models-ready="true"', response.get_data(as_text=True))
+
     def test_settings_lists_fixed_market_analysis_models(self):
         with mock.patch.object(ollama, "list_models", return_value=[]), \
              mock.patch.object(ollama, "supports_thinking", return_value=False):
