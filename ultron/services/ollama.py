@@ -3,6 +3,7 @@
 import json
 import re
 import base64
+import time
 from urllib import request as urlrequest
 from urllib.error import HTTPError, URLError
 
@@ -348,6 +349,12 @@ def _open_chat_with_think_fallback(base_url, payload, timeout, model, accept="ap
 
 def stream_chat(base_url, model, messages, temperature=0.7, timeout=300, include_thinking=False, think=False, num_ctx=None, metrics_callback=None):
     """Yield answer chunks, and optionally separate reasoning chunks."""
+    request_started = time.perf_counter()
+
+    def report_metrics(values):
+        if callable(metrics_callback):
+            metrics_callback(values)
+
     payload = {
         "model": model,
         "messages": messages,
@@ -360,8 +367,47 @@ def stream_chat(base_url, model, messages, temperature=0.7, timeout=300, include
 
     try:
         response = _open_chat_with_think_fallback(base_url, payload, timeout, model)
+        report_metrics({
+            "ollama_request_open_ms": round(
+                (time.perf_counter() - request_started) * 1000, 2
+            )
+        })
         with response:
-            for raw_line in response:
+            def response_lines():
+                if not callable(getattr(response, "read", None)):
+                    iterator = iter(response)
+                    first_line = next(iterator, None)
+                    if first_line:
+                        report_metrics({
+                            "ollama_first_response_byte_ms": round(
+                                (time.perf_counter() - request_started) * 1000, 2
+                            ),
+                            "ollama_first_event_ms": round(
+                                (time.perf_counter() - request_started) * 1000, 2
+                            ),
+                        })
+                        yield first_line
+                    yield from iterator
+                    return
+                first_byte = response.read(1)
+                if first_byte:
+                    report_metrics({
+                        "ollama_first_response_byte_ms": round(
+                            (time.perf_counter() - request_started) * 1000, 2
+                        )
+                    })
+                    first_line = first_byte + response.readline()
+                    report_metrics({
+                        "ollama_first_event_ms": round(
+                            (time.perf_counter() - request_started) * 1000, 2
+                        )
+                    })
+                    yield first_line
+                yield from response
+
+            first_thinking = True
+            first_content = True
+            for raw_line in response_lines():
                 line = raw_line.decode("utf-8", "replace").strip()
                 if not line:
                     continue
@@ -374,20 +420,33 @@ def stream_chat(base_url, model, messages, temperature=0.7, timeout=300, include
                 message = event.get("message") or {}
                 thinking = message.get("thinking", "")
                 if include_thinking and thinking:
+                    if first_thinking:
+                        first_thinking = False
+                        report_metrics({
+                            "ollama_first_thinking_ms": round(
+                                (time.perf_counter() - request_started) * 1000, 2
+                            )
+                        })
                     yield {"type": "thinking", "text": thinking}
                 content = message.get("content", "")
                 if content:
+                    if first_content:
+                        first_content = False
+                        report_metrics({
+                            "ollama_first_answer_text_ms": round(
+                                (time.perf_counter() - request_started) * 1000, 2
+                            )
+                        })
                     yield content
                 if event.get("done"):
-                    if callable(metrics_callback):
-                        metrics_callback({
-                            key: event[key]
-                            for key in (
-                                "total_duration", "load_duration", "prompt_eval_count",
-                                "prompt_eval_duration", "eval_count", "eval_duration",
-                            )
-                            if key in event
-                        })
+                    report_metrics({
+                        key: event[key]
+                        for key in (
+                            "total_duration", "load_duration", "prompt_eval_count",
+                            "prompt_eval_duration", "eval_count", "eval_duration",
+                        )
+                        if key in event
+                    })
                     break
     except HTTPError as error:
         detail = ""

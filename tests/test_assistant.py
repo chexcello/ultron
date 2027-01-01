@@ -102,6 +102,59 @@ class PromptCompositionTests(unittest.TestCase):
             {"documents_and_library_tools"},
         )
 
+    def test_proactive_search_is_case_insensitive_and_selective(self):
+        for question in (
+            "What causes fog?",
+            "WHAT CAUSES FOG?",
+            "wHaT cAuSeS fOg?",
+            "Why do black holes evaporate?",
+            "How does nuclear fusion work?",
+            "What is a quasar?",
+            "what is a QUASAR?",
+            "What is the trump phone?",
+            "who is ada lovelace?",
+            "When did the bay of pigs invasion happen?",
+            "Who is the current prime minister of canada?",
+        ):
+            with self.subTest(question=question):
+                self.assertEqual(
+                    chat_blueprint._proactive_web_search_query(
+                        question, date(2027, 1, 1)
+                    ),
+                    question,
+                )
+
+        for question in (
+            "What is gravity?",
+            "What is a noun?",
+            "What is 2 + 2?",
+            "What is the best film?",
+            "What's on my calendar today?",
+            "Create a project called Qorval theorem",
+        ):
+            with self.subTest(question=question):
+                self.assertIsNone(
+                    chat_blueprint._proactive_web_search_query(
+                        question, date(2027, 1, 1)
+                    )
+                )
+
+        self.assertEqual(
+            chat_blueprint._proactive_web_search_query(
+                "What about its price?",
+                date(2027, 1, 1),
+                prior_user_messages=["What is a quasar?"],
+            ),
+            "What is a quasar? What about its price?",
+        )
+        self.assertIsNone(
+            chat_blueprint._proactive_web_search_query(
+                "What about it?",
+                date(2027, 1, 1),
+                prior_user_messages=["What's on my calendar?"],
+            )
+        )
+
 
     def test_workspace_mutations_require_matching_explicit_intent(self):
         self.assertTrue(chat_blueprint._workspace_mutation_requested(
@@ -212,6 +265,59 @@ class PromptCompositionTests(unittest.TestCase):
         )
 
 
+class OllamaStreamingMetricsTests(unittest.TestCase):
+    def test_stream_chat_measures_first_byte_event_and_content(self):
+        events = [
+            {"message": {"thinking": "Thinking"}},
+            {"message": {"content": "Answer"}},
+            {
+                "done": True,
+                "total_duration": 100,
+                "load_duration": 10,
+                "prompt_eval_count": 5,
+                "prompt_eval_duration": 20,
+                "eval_count": 2,
+                "eval_duration": 30,
+            },
+        ]
+        response = io.BytesIO(
+            b"".join((json.dumps(event) + "\n").encode() for event in events)
+        )
+        metrics = {}
+        with patch.object(
+            ollama, "_open_chat_with_think_fallback", return_value=response
+        ):
+            chunks = list(
+                ollama.stream_chat(
+                    base_url="http://localhost:11434",
+                    model="test-model",
+                    messages=[{"role": "user", "content": "Hi"}],
+                    include_thinking=True,
+                    think=True,
+                    metrics_callback=metrics.update,
+                )
+            )
+
+        self.assertEqual(
+            chunks,
+            [
+                {"type": "thinking", "text": "Thinking"},
+                "Answer",
+            ],
+        )
+        for key in (
+            "ollama_request_open_ms",
+            "ollama_first_response_byte_ms",
+            "ollama_first_event_ms",
+            "ollama_first_thinking_ms",
+            "ollama_first_answer_text_ms",
+            "load_duration",
+            "prompt_eval_duration",
+            "eval_duration",
+        ):
+            self.assertIn(key, metrics)
+
+
 class WorkspaceToolTests(unittest.TestCase):
     def setUp(self):
         self.temporary = tempfile.TemporaryDirectory()
@@ -272,6 +378,61 @@ class WorkspaceToolTests(unittest.TestCase):
         self.assertNotIn(
             "[Relevant local workspace excerpts]",
             captured["messages"][-1]["content"],
+        )
+
+    def test_new_conversation_can_be_created_and_streamed_in_one_request(self):
+        captured = []
+
+        def fake_stream(**kwargs):
+            captured.append(kwargs)
+            yield {"type": "thinking", "text": "Thinking"}
+            yield "Hello."
+
+        with patch.object(chat_blueprint.ollama, "stream_chat", fake_stream):
+            response = self.client.post(
+                "/api/conversations/stream",
+                json={"content": "Hello there", "thinking": True},
+                buffered=True,
+            )
+
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(len(captured), 1)
+        self.assertEqual(response.headers["X-Conversation-Id"], "1")
+        body = response.get_data(as_text=True)
+        meta_frame = next(
+            frame for frame in body.split("\n\n") if frame.startswith("event: meta")
+        )
+        meta = json.loads(next(
+            line[6:] for line in meta_frame.splitlines() if line.startswith("data: ")
+        ))
+        self.assertEqual(meta["conversation_id"], 1)
+        self.assertGreaterEqual(meta["backend_timings"]["conversation_creation_ms"], 0)
+        with self.app.app_context():
+            from ultron.db import get_db
+            messages = get_db().execute(
+                "SELECT role, content FROM messages WHERE conversation_id = ? ORDER BY id",
+                (meta["conversation_id"],),
+            ).fetchall()
+        self.assertEqual(
+            [(message["role"], message["content"]) for message in messages],
+            [("user", "Hello there"), ("assistant", "Hello.")],
+        )
+
+    def test_workspace_context_search_is_skipped_for_plain_chat_only(self):
+        self.assertFalse(chat_blueprint._needs_workspace_search_context("Hello there"))
+        self.assertFalse(chat_blueprint._needs_workspace_search_context("What causes fog?"))
+        self.assertTrue(chat_blueprint._needs_workspace_search_context("Show me my notes"))
+        self.assertTrue(chat_blueprint._needs_workspace_search_context("Edit that note"))
+        self.assertTrue(chat_blueprint._needs_workspace_search_context("Show me the second one"))
+        self.assertTrue(
+            chat_blueprint._needs_workspace_search_context(
+                "What about it?", prior_user_messages=["Show me my notes"]
+            )
+        )
+        self.assertFalse(
+            chat_blueprint._needs_workspace_search_context(
+                "What about it?", prior_user_messages=["What causes fog?"]
+            )
         )
 
     def test_ambiguous_workspace_followup_keeps_all_tools_without_search_error(self):
@@ -1317,7 +1478,7 @@ class ChatBehaviorTests(unittest.TestCase):
         self.assertIn("https://example.com/laptops", body)
         self.assertIn("event: done", body)
 
-    def test_uncertain_factual_questions_can_search_without_an_explicit_search_request(self):
+    def test_specific_factual_questions_search_before_the_model_answers(self):
         temporary = tempfile.TemporaryDirectory()
         self.addCleanup(temporary.cleanup)
         app = create_app(
@@ -1341,15 +1502,10 @@ class ChatBehaviorTests(unittest.TestCase):
 
         def fake_stream_chat(**kwargs):
             calls.append(kwargs["messages"])
-            if len(calls) == 1:
-                yield "I'm"
-                yield " unable to provide a factual answer"
-                yield " to this question."
-            else:
-                yield (
-                    "Fog forms when water vapor condenses near the ground "
-                    "[source](https://example.com/fog)."
-                )
+            yield (
+                "Fog forms when water vapor condenses near the ground "
+                "[source](https://example.com/fog)."
+            )
 
         with patch.object(chat_blueprint.web_search, "search", return_value=results) as search:
             with patch.object(chat_blueprint.ollama, "stream_chat", fake_stream_chat):
@@ -1362,8 +1518,9 @@ class ChatBehaviorTests(unittest.TestCase):
         search.assert_called_once_with(
             "What causes fog?", max_results=5
         )
+        self.assertEqual(len(calls), 1)
         self.assertIn("WEB RESEARCH POLICY", calls[0][0]["content"])
-        self.assertIn("water vapor condenses", calls[1][0]["content"])
+        self.assertIn("water vapor condenses", calls[0][0]["content"])
         self.assertIn("https://example.com/fog", body)
         self.assertIn("water vapor condenses", body)
         self.assertNotIn("web search providers didn't return results", body.lower())
@@ -1377,12 +1534,12 @@ class ChatBehaviorTests(unittest.TestCase):
         client = app.test_client()
         conversation = client.post(
             "/api/conversations",
-            json={"first_message": "What causes fog?"},
+            json={"first_message": "Is that claim accurate?"},
         ).get_json()
         calls = []
         results = {
             "ok": True,
-            "query": "What causes fog?",
+            "query": "Is that claim accurate?",
             "results": [{
                 "title": "How fog forms",
                 "url": "https://example.com/fog",
@@ -1408,7 +1565,7 @@ class ChatBehaviorTests(unittest.TestCase):
                 )
         body = response.get_data(as_text=True)
         search.assert_called_once_with(
-            "What causes fog?", max_results=5
+            "Is that claim accurate?", max_results=5
         )
         self.assertEqual(len(calls), 2)
         self.assertIn("water vapor condenses", calls[1][0]["content"])

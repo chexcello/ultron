@@ -348,6 +348,7 @@
       requestToResponseMs: Math.round((streamStartedAt - requestStartedAt) * 100) / 100,
       submissionToResponseMs: Math.round((streamStartedAt - submittedAt) * 100) / 100,
       conversationCreationMs: setupMetrics.conversationCreationMs ?? null,
+      firstSseByteMs: null,
       firstSseEventMs: null,
       firstSseTextMs: null,
       firstThinkingChunkMs: null,
@@ -365,6 +366,21 @@
       backend: null,
     };
     const debugStream = new URLSearchParams(window.location.search).get("debug_stream") === "1";
+    const reportProgress = (stage) => {
+      if (!debugStream) return;
+      console.info("[ULTRON stream progress]", {
+        stage,
+        firstSseByteMs: streamMetrics.firstSseByteMs,
+        firstSseEventMs: streamMetrics.firstSseEventMs,
+        firstThinkingChunkMs: streamMetrics.firstThinkingChunkMs,
+        firstAnswerTextChunkMs: streamMetrics.firstAnswerTextChunkMs,
+        firstThinkingRenderMs: streamMetrics.firstThinkingRenderMs,
+        firstRenderFrameMs: streamMetrics.firstRenderFrameMs,
+        firstVisibleRenderMs: streamMetrics.firstVisibleRenderMs,
+        backend: streamMetrics.backend,
+        ollama: streamMetrics.ollama,
+      });
+    };
     const paintMeasurements = [];
     const scheduledPaints = new Set();
     const elapsedSinceSubmit = () =>
@@ -382,6 +398,7 @@
               streamMetrics[key] = elapsedSinceSubmit();
             }
             scheduledPaints.delete(key);
+            reportProgress(key);
             resolve();
           });
         };
@@ -394,6 +411,7 @@
               streamMetrics[key] = elapsedSinceSubmit();
             }
             scheduledPaints.delete(key);
+            reportProgress(key);
             resolve();
           });
         } else {
@@ -412,6 +430,10 @@
       const { value, done } = await reader.read();
       if (done) break;
 
+      if (value?.length && streamMetrics.firstSseByteMs === null) {
+        streamMetrics.firstSseByteMs = elapsedSinceSubmit();
+        reportProgress("firstSseByte");
+      }
       buffer += decoder.decode(value, { stream: true });
       let boundary = buffer.indexOf("\n\n");
 
@@ -429,6 +451,7 @@
               if (streamMetrics.firstTokenMs === null) {
                 streamMetrics.firstTokenMs = Math.round((performance.now() - streamStartedAt) * 100) / 100;
                 streamMetrics.firstAnswerTextChunkMs = elapsedSinceSubmit();
+                reportProgress("firstAnswerTextChunk");
               }
               if (streamMetrics.firstSseTextMs === null) {
                 streamMetrics.firstSseTextMs = elapsedSinceSubmit();
@@ -468,6 +491,7 @@
             if (target.thinkingContent && event.data.text) {
               if (streamMetrics.firstThinkingChunkMs === null) {
                 streamMetrics.firstThinkingChunkMs = elapsedSinceSubmit();
+                reportProgress("firstThinkingChunk");
               }
               if (streamMetrics.firstSseTextMs === null) {
                 streamMetrics.firstSseTextMs = elapsedSinceSubmit();
@@ -478,8 +502,18 @@
             }
             scrollBottom();
           } else if (event.event === "meta") {
+            if (!conversationId && event.data.conversation_id) {
+              activateConversation({
+                id: event.data.conversation_id,
+                title: event.data.title || "New conversation",
+                model: event.data.model,
+              });
+            }
             applyTitle(event.data.title);
             streamMetrics.backend = event.data.backend_timings || null;
+            streamMetrics.conversationCreationMs =
+              streamMetrics.backend?.conversation_creation_ms ??
+              streamMetrics.conversationCreationMs;
           } else if (event.event === "error") {
             throw new Error(event.data.error || "The local model returned an error.");
           } else if (event.event === "diagnostics") {
@@ -550,7 +584,7 @@
     submittedAt = performance.now(),
     setupMetrics = {},
   ) => {
-    if (streaming || !conversationId) return;
+    if (streaming || (!conversationId && !content)) return;
     errorBanner.hidden = true;
     const target = createStreamingMessage();
     if (documentId) target.wrap.dataset.documentId = documentId;
@@ -559,7 +593,10 @@
 
     try {
       const requestStartedAt = performance.now();
-      const response = await fetch(`/api/conversations/${conversationId}/stream`, {
+      const streamUrl = conversationId
+        ? `/api/conversations/${conversationId}/stream`
+        : "/api/conversations/stream";
+      const response = await fetch(streamUrl, {
         method: "POST",
         signal: activeController.signal,
         headers: {
@@ -572,6 +609,10 @@
           thinking: thinkingEnabled,
         }),
       });
+      const responseConversationId = response.headers.get("X-Conversation-Id");
+      if (!conversationId && responseConversationId) {
+        activateConversation({ id: Number(responseConversationId) });
+      }
 
       if (!response.ok) {
         let message = `Request failed (${response.status}).`;
@@ -631,28 +672,10 @@
     const submittedAt = performance.now();
 
     if (!conversationId) {
-      if (input.readOnly) return;
-      input.readOnly = true;
-      try {
-        const data = await Ultron.api("/api/conversations", {
-          method: "POST",
-          body: { first_message: content },
-        });
-        input.readOnly = false;
-        activateConversation(data);
-        createMessage("user", content);
-        input.value = "";
-        autoResize();
-        await startStream(
-          null,
-          null,
-          submittedAt,
-          { conversationCreationMs: Math.round((performance.now() - submittedAt) * 100) / 100 },
-        );
-      } catch (error) {
-        input.readOnly = false;
-        Ultron.toast(error.message, "error");
-      }
+      createMessage("user", content);
+      input.value = "";
+      autoResize();
+      await startStream(content, null, submittedAt);
       return;
     }
 

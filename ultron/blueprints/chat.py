@@ -285,8 +285,8 @@ def _explicit_web_search_query(text):
     return query or None
 
 
-def _proactive_web_search_query(text, today=None):
-    """Search current topics and specific subject lookups before a model can guess."""
+def _proactive_web_search_query(text, today=None, prior_user_messages=None):
+    """Search time-sensitive, unfamiliar, and specific factual topics before a model can guess."""
     categories = _tool_prompt_categories(text)
     if not categories or "web_search" not in categories:
         return None
@@ -297,6 +297,19 @@ def _proactive_web_search_query(text, today=None):
     if categories & workspace_categories:
         return None
     normalized = (text or "").casefold()
+    if re.search(
+        r"\b(?:in my opinion|your opinion|what do you think|favorite|favourite|"
+        r"would you recommend|should i)\b",
+        normalized,
+    ):
+        return None
+    if re.fullmatch(
+        r"\s*(?:(?:what is|what's|calculate|compute)\s+)?"
+        r"\d+(?:\s*(?:[+\-*/%^]|\bplus\b|\bminus\b|\btimes\b|"
+        r"\bmultiplied by\b|\bdivided by\b)\s*\d+)+\s*[?!.]?\s*",
+        normalized,
+    ):
+        return None
     current_year = (today or date.today()).year
     years = [
         int(match.group(0))
@@ -311,6 +324,27 @@ def _proactive_web_search_query(text, today=None):
         r"how much|how many dollars)\b",
         normalized,
     )
+    subject_lookup = re.search(
+        r"\b(?:who is|who was|who founded|who created|who invented|where is|where was|"
+        r"when did|when was|what happened to|what happened in|history of|"
+        r"is it true|did .{1,120}\b(?:happen|occur|exist|invent|discover|change))\b",
+        normalized,
+    )
+    specialized_subject = re.search(
+        r"\b(?:fog|black holes?|event horizons?|nuclear fusion|nuclear fission|"
+        r"quasars?|dark matter|gravitational waves?|quantum|neutrinos?|"
+        r"superconductors?|theorems?|algorithms?|protocols?|cryptography|"
+        r"gene editing|crispr|machine learning|neural networks?|"
+        r"programming languages?|software frameworks?|trump phone|trump mobile|"
+        r"iphone|galaxy phone|pixel phone|ollama|minicpm|"
+        r"python|linux|android|docker|react|sqlite|kubernetes)\b",
+        normalized,
+    )
+    historical_subject = re.search(
+        r"\b(?:war|invasion|battle|revolution|treaty|coup|assassination|"
+        r"plague|pandemic|independence|historical event)\b",
+        normalized,
+    )
     specific_subject = re.search(
         r"(?i:\b(?:who|what|where|when|why|how|explain|tell me about|look up|find out about)\b)"
         r"[^.!?\n]{0,160}\b[A-Z][A-Za-z0-9'-]{2,}\b",
@@ -321,9 +355,43 @@ def _proactive_web_search_query(text, today=None):
         r"know anything about|what do we know about)\b",
         normalized,
     )
-    if recent_year or current_topic or specific_subject or unfamiliar_subject:
-        return (text or "").strip()[:200] or None
+    followup_reference = re.search(
+        r"\b(?:it|its|they|them|their|that|those|there|this|he|she|one|"
+        r"first|second|third|last)\b",
+        normalized,
+    )
+    prior_topic = None
+    if followup_reference:
+        for previous in prior_user_messages or ():
+            prior_topic = (
+                _explicit_web_search_query(previous)
+                or _proactive_web_search_query(previous, today=today)
+            )
+            if prior_topic:
+                break
+    if (
+        recent_year or current_topic or subject_lookup or specialized_subject
+        or historical_subject or specific_subject or unfamiliar_subject or prior_topic
+    ):
+        query = " ".join(part for part in (prior_topic, (text or "").strip()) if part)
+        return query[:200] or None
     return None
+
+
+def _expand_web_search_followup(query, request_text, prior_user_messages, today=None):
+    if not re.search(
+        r"\b(?:it|its|they|them|their|that|those|there|this|he|she|one)\b",
+        (request_text or "").casefold(),
+    ):
+        return query
+    for previous in prior_user_messages or ():
+        topic = (
+            _explicit_web_search_query(previous)
+            or _proactive_web_search_query(previous, today=today)
+        )
+        if topic:
+            return f"{topic} {query}"[:200]
+    return query
 
 
 def _requests_productivity_mutation(text):
@@ -1248,6 +1316,30 @@ def _needs_workspace_reference_context(query):
     return bool(has_reference and has_action)
 
 
+def _needs_workspace_search_context(query, prior_user_messages=None):
+    categories = _tool_prompt_categories(query)
+    if _needs_workspace_reference_context(query):
+        return True
+    workspace_categories = {
+        "calendar_tools", "memory_tools", "task_tools", "notes_tools",
+        "documents_and_library_tools", "settings_tools", "evolution_tools",
+    }
+    if categories is None or categories & workspace_categories:
+        return True
+    has_reference = re.search(
+        r"\b(?:it|its|they|them|their|that|those|there|this|he|she|one|"
+        r"first|second|third|last)\b",
+        (query or "").casefold(),
+    )
+    return bool(
+        has_reference
+        and any(
+            (_tool_prompt_categories(previous) or set()) & workspace_categories
+            for previous in prior_user_messages or ()
+        )
+    )
+
+
 def _filter_tool_prompt_sections(
     prompt,
     query,
@@ -1595,13 +1687,35 @@ def api_set_thinking():
     return jsonify(ok=True, enabled=enabled)
 
 
+@bp.post("/api/conversations/stream")
 @bp.post("/api/conversations/<int:conversation_id>/stream")
-def api_stream_reply(conversation_id):
+def api_stream_reply(conversation_id=None):
     request_started = time.perf_counter()
     request_received_ms = round(time.time() * 1000, 2)
     data = request.get_json(silent=True) or {}
     content = (data.get("content") or "").strip()
     requested_document_id = data.get("document_id")
+    created_conversation = conversation_id is None
+    conversation_creation_ms = None
+    if created_conversation:
+        if not content:
+            return jsonify(error="A message is required to start a conversation."), 400
+        if len(content) > MAX_MESSAGE_LENGTH:
+            return jsonify(error="Message is too long."), 400
+        conversation_creation_started = time.perf_counter()
+        try:
+            created = _create_conversation(
+                first_message=content,
+                model=(data.get("model") or "").strip() or None,
+                document_id=requested_document_id,
+            )
+        except ValueError as error:
+            return jsonify(error=str(error)), 400
+        conversation_creation_ms = round(
+            (time.perf_counter() - conversation_creation_started) * 1000, 2
+        )
+        conversation_id = created["id"]
+        content = ""
     settings = get_settings()
     thinking = data.get("thinking")
     if not isinstance(thinking, bool):
@@ -1676,9 +1790,20 @@ def api_stream_reply(conversation_id):
             db.commit()
         except Exception:
             db.rollback()
-    workspace_context = retrieve_context(
-        db, remembered_text, max_items=8, max_characters=3500,
-        include_memories=False,
+    workspace_context = (
+        retrieve_context(
+            db, remembered_text, max_items=8, max_characters=3500,
+            include_memories=False,
+        )
+        if _needs_workspace_search_context(
+            remembered_text,
+            prior_user_messages=[
+                row["content"]
+                for row in history
+                if row["role"] == "user" and row["id"] != latest_user_id
+            ],
+        )
+        else []
     )
     workspace_context = [
         item for item in workspace_context
@@ -1734,6 +1859,7 @@ def api_stream_reply(conversation_id):
         )
         response.headers["Cache-Control"] = "no-cache"
         response.headers["X-Accel-Buffering"] = "no"
+        response.headers["X-Conversation-Id"] = str(conversation_id)
         return response
 
     if not active_document_id:
@@ -1770,6 +1896,7 @@ def api_stream_reply(conversation_id):
             )
             response.headers["Cache-Control"] = "no-cache"
             response.headers["X-Accel-Buffering"] = "no"
+            response.headers["X-Conversation-Id"] = str(conversation_id)
             return response
     if requested_document_id is None:
         requested_document_id = active_document_id
@@ -1869,6 +1996,7 @@ def api_stream_reply(conversation_id):
     database_path = current_app.config["DATABASE"]
     backend_preparation_timings = {
         "request_received_ms": request_received_ms,
+        "conversation_creation_ms": conversation_creation_ms,
         "request_preparation_ms": round(
             (time.perf_counter() - request_started) * 1000, 2
         ),
@@ -1876,6 +2004,8 @@ def api_stream_reply(conversation_id):
         "prompt_construction_ms": round(prompt_construction_ms, 2),
     }
     first_sse_text_generated_ms = None
+    tool_classification_ms = None
+    web_search_ms = None
 
     def text_event(text):
         nonlocal first_sse_text_generated_ms
@@ -1886,6 +2016,7 @@ def api_stream_reply(conversation_id):
         return _sse("token", {"token": text})
 
     def generate():
+        nonlocal tool_classification_ms, web_search_ms
         first_sse_event_ms = (time.perf_counter() - request_started) * 1000
         yield _sse("meta", {
             "conversation_id": conversation_id,
@@ -1910,14 +2041,30 @@ def api_stream_reply(conversation_id):
             yield _sse("done", {"id": message_id, "content": reply, "created_at": finished_at, "title": title, "document_id": requested_document_id, "file_type": attachment_meta["file_type"] if attachment_meta else ""})
             return
 
+        prior_user_messages = [
+            row["content"]
+            for row in history
+            if row["role"] == "user" and row["id"] != latest_user_id
+        ]
+        classification_started = time.perf_counter()
         direct_query = _explicit_web_search_query(latest_user_message)
-        if not direct_query and settings.get("web_search_enabled", "1") == "1":
-            direct_query = _proactive_web_search_query(latest_user_message)
+        if direct_query:
+            direct_query = _expand_web_search_followup(
+                direct_query, latest_user_message, prior_user_messages
+            )
+        elif settings.get("web_search_enabled", "1") == "1":
+            direct_query = _proactive_web_search_query(
+                latest_user_message, prior_user_messages=prior_user_messages
+            )
+        tool_classification_ms = round(
+            (time.perf_counter() - classification_started) * 1000, 2
+        )
         web_search_context = None
         search_result = None
         if direct_query:
             if settings.get("web_search_enabled", "1") == "1":
                 yield _sse("status", {"message": "Searching the web…"})
+                search_started = time.perf_counter()
                 try:
                     search_result = web_search.search(direct_query, max_results=5)
                     if search_result.get("ok") and search_result.get("results"):
@@ -1927,6 +2074,10 @@ def api_stream_reply(conversation_id):
                 except Exception:
                     current_app.logger.exception("Chat web search failed")
                     reply = "Web search failed unexpectedly, so I couldn't verify that information."
+                finally:
+                    web_search_ms = round(
+                        (time.perf_counter() - search_started) * 1000, 2
+                    )
             else:
                 reply = "Web search is disabled. Enable it in Settings and try again."
 
@@ -2051,6 +2202,15 @@ def api_stream_reply(conversation_id):
                     "ollama_request_start_ms": round(
                         (ollama_started - request_started) * 1000, 2
                     ),
+                    "ollama_request_open_ms": ollama_metrics.get(
+                        "ollama_request_open_ms"
+                    ),
+                    "ollama_first_response_byte_ms": ollama_metrics.get(
+                        "ollama_first_response_byte_ms"
+                    ),
+                    "ollama_first_event_ms": ollama_metrics.get(
+                        "ollama_first_event_ms"
+                    ),
                     "ollama_first_thinking_ms": (
                         round(ollama_first_thinking_ms, 2)
                         if ollama_first_thinking_ms is not None else None
@@ -2093,6 +2253,7 @@ def api_stream_reply(conversation_id):
                     yield _sse("status", {"message": "Searching the web…"})
                     search_query = latest_user_message.strip()[:200]
                     automatic_search_query = search_query
+                    search_started = time.perf_counter()
                     try:
                         search_result = web_search.search(
                             search_query, max_results=5
@@ -2105,6 +2266,10 @@ def api_stream_reply(conversation_id):
                             "error": "Web search failed unexpectedly.",
                             "offline": False,
                         }
+                    finally:
+                        web_search_ms = round(
+                            (time.perf_counter() - search_started) * 1000, 2
+                        )
                     automatic_search_result = search_result
                     if search_result.get("ok") and search_result.get("results"):
                         model_messages[0]["content"] += (
@@ -2319,6 +2484,8 @@ def api_stream_reply(conversation_id):
                 "backend_timings": {
                     **backend_preparation_timings,
                     "first_sse_event_ms": round(first_sse_event_ms, 2),
+                    "tool_classification_ms": tool_classification_ms,
+                    "web_search_ms": web_search_ms,
                     "first_sse_text_generated_ms": (
                         round(first_sse_text_generated_ms, 2)
                         if first_sse_text_generated_ms is not None else None
@@ -2340,6 +2507,7 @@ def api_stream_reply(conversation_id):
     response = Response(stream_with_context(generate()), mimetype="text/event-stream")
     response.headers["Cache-Control"] = "no-cache"
     response.headers["X-Accel-Buffering"] = "no"
+    response.headers["X-Conversation-Id"] = str(conversation_id)
     return response
 
 
