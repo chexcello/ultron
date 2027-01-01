@@ -63,8 +63,9 @@
     {% endif %}
     <details class="market-model-details">
       <summary>About analysis and data</summary>
-      <p>Chart-only readings are visual estimates. Attach OHLCV CSV data to calculate indicators. Market Analysis requires these local models:</p>
-      <ul><li>{{ models.ocr }}</li><li>{{ models.vision }}</li><li>{{ models.reasoning }}</li></ul>
+      <p>Chart-only readings are visual estimates. Attach OHLCV CSV data to calculate indicators. Required models:</p>
+      <ul><li>{{ models.vision }} (chart vision)</li><li>{{ models.reasoning }} (reasoning)</li></ul>
+      <p>Optional OCR fallback: {{ models.ocr }}. It is used only when chart labels cannot be identified visually.</p>
       <p>Informational analysis only—not a trading recommendation.</p>
     </details>
   </section>

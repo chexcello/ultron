@@ -73,15 +73,15 @@ You can also pull these from **Settings → AI engine** or pick any other instal
 
 ### Market Analysis models
 
-Market Analysis requires all three of these exact Ollama models; its model choices are separate from the configurable general OCR and Vision selectors:
+Market Analysis requires these two Ollama models. The dedicated OCR model is optional and is called only as a fallback when the vision pass cannot identify a symbol or timeframe:
 
-| Role | Required model | Install command |
+| Role | Model | Install command |
 | --- | --- | --- |
-| **Reasoning** | `openbmb/minicpm5-2b` | `ollama pull openbmb/minicpm5-2b` |
-| **OCR** | `openbmb/minicpm-ocr1.0` | `ollama pull openbmb/minicpm-ocr1.0` |
-| **Chart vision** | `openbmb/minicpm-v4.6` | `ollama pull openbmb/minicpm-v4.6` |
+| **Reasoning (required)** | `openbmb/minicpm5-2b` | `ollama pull openbmb/minicpm5-2b` |
+| **Chart vision (required)** | `openbmb/minicpm-v4.6` | `ollama pull openbmb/minicpm-v4.6` |
+| **OCR fallback (optional)** | `openbmb/minicpm-ocr1.0` | `ollama pull openbmb/minicpm-ocr1.0` |
 
-Install them from **Settings → AI engine → Market Analysis required models** or with the commands above. They are not downloaded automatically, and analysis is unavailable until all three are installed.
+Install the reasoning and chart-vision models from **Settings → AI engine** or with the commands above. OCR is optional. A normal analysis uses one vision pass per chart and one reasoning pass. Models are not downloaded automatically.
 
 ### Local image engine (`stable-diffusion.cpp`)
 
@@ -187,7 +187,7 @@ If GPU inference fails (missing drivers/libraries or insufficient VRAM), image g
 - **Ollama connection failed:** Ensure Ollama is running and check the URL in **Settings → AI engine** (default `http://localhost:11434`).
 - **Model not found:** Install the model in Settings or run `ollama pull MODEL_NAME`.
 - **OCR failed:** Verify the OCR model (`openbmb/minicpm-ocr1.0` by default) is installed and Ollama is reachable.
-- **Market Analysis unavailable:** Open **Settings → AI engine** and install the listed Market Analysis reasoning, OCR, and Vision models. Check that the selected Ollama endpoint can reach them.
+- **Market Analysis unavailable:** Open **Settings → AI engine** and install the Market Analysis reasoning and Vision models. OCR is optional and only used as a fallback. Check that the selected Ollama endpoint can reach the required models.
 - **Market Analysis cannot calculate indicators:** Supply an OHLCV CSV with timestamp (optional), open, high, low, close, and optional volume columns. Screenshot-only charts do not contain machine-readable candle data.
 - **Audio tab says `faster-whisper` is not installed:** Restart with `./run.sh` or run `.venv/bin/pip install -r requirements.txt`.
 - **Audio model download failed:** Check your connection and click **Install** again to resume.

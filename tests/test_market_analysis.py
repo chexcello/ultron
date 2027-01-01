@@ -223,6 +223,13 @@ class MarketAnalysisRouteTests(unittest.TestCase):
         self.assertIn("chart", html)
         self.assertIn("Market Analysis", about.get_data(as_text=True))
 
+    def test_market_page_remains_available_without_optional_ocr_model(self):
+        required_models = ["openbmb/minicpm-v4.6:latest", "openbmb/minicpm5-2b:latest"]
+        with mock.patch.object(ollama, "list_models", return_value=required_models):
+            response = self.client.get("/market-analysis")
+        self.assertEqual(response.status_code, 200)
+        self.assertIn('data-models-ready="true"', response.get_data(as_text=True))
+
     def test_settings_lists_fixed_market_analysis_models(self):
         with mock.patch.object(ollama, "list_models", return_value=[]), \
              mock.patch.object(ollama, "supports_thinking", return_value=False):
@@ -231,13 +238,13 @@ class MarketAnalysisRouteTests(unittest.TestCase):
         for model in MODELS:
             self.assertIn(f'data-model="openbmb/{model.split("/", 1)[1].removesuffix(":latest")}"', html)
 
-    def test_analysis_uses_existing_models_and_persists_original_chart(self):
+    def test_analysis_skips_optional_ocr_when_vision_identifies_chart(self):
         response = self._post_analysis()
         self.assertEqual(response.status_code, 200)
-        self.assertEqual(self.ocr_call_args.kwargs["keep_alive"], 0)
+        self.assertIsNone(self.ocr_call_args)
         self.assertEqual(self.vision_calls[0].kwargs["keep_alive"], 0)
         self.assertEqual(self.reasoning_call_args.kwargs["response_format"], "json")
-        self.assertEqual(self.reasoning_call_args.kwargs["num_predict"], 900)
+        self.assertEqual(self.reasoning_call_args.kwargs["num_predict"], 420)
         body = response.get_data(as_text=True)
         done = next(line[6:] for line in body.splitlines() if line.startswith("data: {") and '"id"' in line)
         payload = json.loads(done)
@@ -261,13 +268,34 @@ class MarketAnalysisRouteTests(unittest.TestCase):
         self.assertEqual(self.client.get("/api/market-analysis/history").get_json()["items"], [])
         self.assertEqual(self.client.get(detail["charts"][0]["image_url"]).status_code, 404)
 
+    def test_ocr_is_used_only_as_fallback_for_missing_visual_labels(self):
+        visual = json.loads(self._vision()[0])
+        visual["symbol"] = {"value": "", "confidence": "low", "evidence": ""}
+        visual["timeframe"] = {"value": "", "confidence": "low", "evidence": ""}
+        with mock.patch.object(ollama, "list_models", return_value=MODELS), \
+             mock.patch.object(ollama, "ocr_image", side_effect=self._ocr) as ocr_mock, \
+             mock.patch.object(ollama, "describe_image", return_value=[json.dumps(visual)]), \
+             mock.patch.object(ollama, "stream_chat", side_effect=self._reasoning):
+            response = self.client.post(
+                "/api/market-analysis/analyze",
+                data={
+                    "charts": (io.BytesIO(PNG), "chart.png"),
+                    "chart_metadata": "[{}]",
+                    "market_type": "Forex",
+                },
+                content_type="multipart/form-data",
+            )
+            response.get_data()
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(ocr_mock.call_count, 1)
+
     def test_analysis_uses_resized_copy_but_keeps_original_for_history(self):
         resized = b"\xff\xd8\xffresized-chart"
         response = self._post_analysis(
             analysis_chart_0=(io.BytesIO(resized), "chart-resized.jpg")
         )
         self.assertEqual(response.status_code, 200)
-        self.assertEqual(self.ocr_call_args.args[2], resized)
+        self.assertEqual(self.vision_calls[0].args[2], resized)
         body = response.get_data(as_text=True)
         done = next(line[6:] for line in body.splitlines() if line.startswith("data: {") and '"id"' in line)
         payload = json.loads(done)
@@ -340,8 +368,7 @@ class MarketAnalysisRouteTests(unittest.TestCase):
         self.assertFalse(result["timeframes_comparable"])
         self.assertTrue(result["combined_assessment_withheld"])
         self.assertEqual(result["status"], "partial")
-        self.assertEqual(ocr_mock.call_args_list[0].kwargs["keep_alive"], ollama.VISION_KEEP_ALIVE)
-        self.assertEqual(ocr_mock.call_args_list[1].kwargs["keep_alive"], 0)
+        self.assertEqual(ocr_mock.call_count, 0)
         self.assertEqual(vision_mock.call_args_list[0].kwargs["keep_alive"], ollama.VISION_KEEP_ALIVE)
         self.assertEqual(vision_mock.call_args_list[1].kwargs["keep_alive"], 0)
 
