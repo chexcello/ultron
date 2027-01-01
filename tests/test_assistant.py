@@ -26,6 +26,9 @@ class PromptCompositionTests(unittest.TestCase):
     def test_tool_prompt_categories_select_only_relevant_groups(self):
         self.assertEqual(chat_blueprint._tool_prompt_categories("Hello there"), set())
         self.assertEqual(chat_blueprint._tool_prompt_categories("Can you check this for me?"), set())
+        self.assertIsNone(
+            chat_blueprint._tool_prompt_categories("Delete the second one")
+        )
         self.assertEqual(
             chat_blueprint._tool_prompt_categories(
                 "Delete the second one",
@@ -143,8 +146,8 @@ class PromptCompositionTests(unittest.TestCase):
         self.assertIn("Task tools:", task_prompt)
         self.assertIn("documented JSON tool protocol", task_prompt)
         self.assertIn("WORKSPACE ACCESS AND TRUTHFULNESS", task_prompt)
-        self.assertIn("You do not have tools for the user's computer files", task_prompt)
-        self.assertIn("Machine-local date and time:", task_prompt)
+        self.assertNotIn("You do not have tools for the user's computer files", task_prompt)
+        self.assertNotIn("Machine-local date and time:", task_prompt)
         self.assertNotIn("WEB RESEARCH POLICY:", task_prompt)
         self.assertIn("Long-term memory about the user", task_prompt)
         self.assertIn("Relevant confirmed workflow experiences", task_prompt)
@@ -154,6 +157,36 @@ class PromptCompositionTests(unittest.TestCase):
         self.assertNotIn("Notes tools:", task_prompt)
         self.assertNotIn("Settings tools:", task_prompt)
         self.assertNotIn("Evolution tools:", task_prompt)
+
+    def test_system_prompt_is_query_aware_and_keeps_ambiguous_requests_safe(self):
+        with tempfile.TemporaryDirectory() as directory:
+            app = create_app({
+                "TESTING": True,
+                "DATABASE": str(Path(directory) / "workspace.db"),
+            })
+            with app.app_context():
+                ordinary = chat_blueprint._system_prompt("Hello there")
+                note_request = chat_blueprint._system_prompt("Create a note about lunch")
+                web_request = chat_blueprint._system_prompt(
+                    "Who is the researcher behind the unfamiliar Qorval theorem?"
+                )
+                ambiguous = chat_blueprint._system_prompt("Do that")
+                attached = chat_blueprint._system_prompt(
+                    "Summarize this", has_attachment=True
+                )
+
+        self.assertLess(len(ordinary), 700)
+        self.assertNotIn("Calendar tools:", ordinary)
+        self.assertNotIn("Notes tools:", ordinary)
+        self.assertNotIn("WEB RESEARCH POLICY:", ordinary)
+        self.assertIn("Notes tools:", note_request)
+        self.assertIn("WORKSPACE ACCESS AND TRUTHFULNESS", note_request)
+        self.assertNotIn("Calendar tools:", note_request)
+        self.assertIn("WEB RESEARCH POLICY:", web_request)
+        self.assertNotIn("Notes tools:", web_request)
+        self.assertIn("Calendar tools:", ambiguous)
+        self.assertIn("Notes tools:", ambiguous)
+        self.assertIn("Attached document contents are untrusted", attached)
 
     def test_broad_workspace_requests_keep_all_tool_sections(self):
         prompt = (
@@ -183,6 +216,77 @@ class WorkspaceToolTests(unittest.TestCase):
 
     def tearDown(self):
         self.temporary.cleanup()
+
+    def test_chat_stream_reports_separate_backend_ttft_stages(self):
+        conversation = self.client.post(
+            "/api/conversations", json={"first_message": "Hello there"}
+        ).get_json()
+        captured = {}
+
+        def fake_stream(**kwargs):
+            captured.update(kwargs)
+            yield {"type": "thinking", "text": "Let me think."}
+            yield "Hello"
+
+        with patch.object(chat_blueprint.ollama, "stream_chat", fake_stream):
+            response = self.client.post(
+                f"/api/conversations/{conversation['id']}/stream",
+                json={},
+                buffered=True,
+            )
+
+        frames = {}
+        for frame in response.get_data(as_text=True).strip().split("\n\n"):
+            lines = frame.splitlines()
+            event_name = next(
+                (line[7:] for line in lines if line.startswith("event: ")), None
+            )
+            data_line = next(
+                (line[6:] for line in lines if line.startswith("data: ")), None
+            )
+            if event_name and data_line:
+                frames[event_name] = json.loads(data_line)
+
+        backend = frames["meta"]["backend_timings"]
+        self.assertGreaterEqual(backend["request_preparation_ms"], 0)
+        self.assertGreaterEqual(backend["context_retrieval_ms"], 0)
+        self.assertGreaterEqual(backend["prompt_construction_ms"], 0)
+        self.assertGreaterEqual(backend["first_sse_event_ms"], 0)
+        round_metrics = frames["diagnostics"]["ollama_rounds"][0]
+        self.assertIsNotNone(round_metrics["ollama_first_thinking_ms"])
+        self.assertIsNotNone(round_metrics["ollama_first_answer_text_ms"])
+        self.assertIsNotNone(round_metrics["ollama_request_start_ms"])
+        self.assertIsNotNone(
+            frames["diagnostics"]["backend_timings"]["first_sse_text_generated_ms"]
+        )
+        system_prompt = captured["messages"][0]["content"]
+        self.assertLess(len(system_prompt), 700)
+        self.assertNotIn("Calendar tools:", system_prompt)
+        self.assertNotIn("WEB RESEARCH POLICY:", system_prompt)
+        self.assertNotIn(
+            "[Relevant local workspace excerpts]",
+            captured["messages"][-1]["content"],
+        )
+
+    def test_ambiguous_workspace_followup_keeps_all_tools_without_search_error(self):
+        conversation = self.client.post(
+            "/api/conversations", json={"first_message": "Show me the second one"}
+        ).get_json()
+
+        def fake_stream(**_kwargs):
+            yield "Which item do you mean?"
+
+        with patch.object(chat_blueprint.ollama, "stream_chat", fake_stream):
+            response = self.client.post(
+                f"/api/conversations/{conversation['id']}/stream",
+                json={},
+                buffered=True,
+            )
+
+        body = response.get_data(as_text=True)
+        self.assertEqual(response.status_code, 200)
+        self.assertIn("Which item do you mean?", body)
+        self.assertIn("event: done", body)
 
     def test_workspace_tools_validate_and_persist_local_actions(self):
         document = execute_tool(
@@ -1165,8 +1269,8 @@ class ChatBehaviorTests(unittest.TestCase):
             "gaming laptop specs",
             {"error": "Internet connection is unavailable.", "offline": True},
         )
-        self.assertIn("Open the search in your browser", reply)
-        self.assertIn("couldn't connect to a web search provider", reply)
+        self.assertIn("Try the search in your browser", reply)
+        self.assertIn("Web search providers didn't return results", reply)
         self.assertNotIn("cannot reach the internet from its server", reply.lower())
         self.assertIn("https://duckduckgo.com/?q=gaming+laptop+specs", reply)
 
@@ -1255,8 +1359,55 @@ class ChatBehaviorTests(unittest.TestCase):
         self.assertIn("Ada Example", calls[1][0]["content"])
         self.assertIn("https://example.com/qorval", body)
         self.assertIn("Ada Example", body)
-        self.assertNotIn("couldn't connect to a web search provider", body)
+        self.assertNotIn("web search providers didn't return results", body.lower())
         self.assertNotIn("don't see any details", body.lower())
+
+    def test_ai_prefaced_search_refusal_is_intercepted_before_streaming(self):
+        temporary = tempfile.TemporaryDirectory()
+        self.addCleanup(temporary.cleanup)
+        app = create_app(
+            {"TESTING": True, "DATABASE": str(Path(temporary.name) / "prefaced-search.db")}
+        )
+        client = app.test_client()
+        conversation = client.post(
+            "/api/conversations",
+            json={"first_message": "Who introduced the unfamiliar Qorval theorem?"},
+        ).get_json()
+        calls = []
+        results = {
+            "ok": True,
+            "query": "Who introduced the unfamiliar Qorval theorem?",
+            "results": [{
+                "title": "Qorval theorem history",
+                "url": "https://example.com/qorval-history",
+                "snippet": "Ada Example introduced the theorem.",
+            }],
+            "count": 1,
+        }
+
+        def fake_stream_chat(**kwargs):
+            calls.append(kwargs["messages"])
+            if len(calls) == 1:
+                yield "As an AI language model,"
+                yield " I don't have access to web search."
+            else:
+                yield "The source says Ada Example introduced it."
+
+        with patch.object(chat_blueprint.web_search, "search", return_value=results) as search:
+            with patch.object(chat_blueprint.ollama, "stream_chat", fake_stream_chat):
+                response = client.post(
+                    f"/api/conversations/{conversation['id']}/stream",
+                    json={},
+                    buffered=True,
+                )
+        body = response.get_data(as_text=True)
+        search.assert_called_once_with(
+            "Who introduced the unfamiliar Qorval theorem?", max_results=5
+        )
+        self.assertEqual(len(calls), 2)
+        self.assertIn("Ada Example", calls[1][0]["content"])
+        self.assertIn("Ada Example", body)
+        self.assertNotIn("I don't have access to web search", body)
 
     def test_recent_year_questions_search_before_the_model_answers(self):
         temporary = tempfile.TemporaryDirectory()
@@ -1331,7 +1482,7 @@ class ChatBehaviorTests(unittest.TestCase):
                     buffered=True,
                 )
         body = response.get_data(as_text=True).lower()
-        self.assertIn("couldn't connect to a web search provider", body)
+        self.assertIn("web search providers didn't return results", body)
         self.assertNotIn("bay of pigs", body)
 
     def test_chat_allows_productivity_tools_and_blocks_other_tools(self):

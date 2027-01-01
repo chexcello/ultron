@@ -4,7 +4,7 @@
   const app = document.getElementById("chat-app");
   if (!app) return;
 
-  const conversationId = app.dataset.conversationId ? Number(app.dataset.conversationId) : null;
+  let conversationId = app.dataset.conversationId ? Number(app.dataset.conversationId) : null;
   const messagesEl = document.getElementById("chat-messages");
   const emptyEl = document.getElementById("chat-empty");
   const form = document.getElementById("chat-form");
@@ -13,6 +13,7 @@
   const stopBtn = document.getElementById("chat-stop");
   const thinkingBtn = document.getElementById("composer-thinking");
   const titleEl = document.getElementById("chat-title");
+  const subtitleEl = document.getElementById("chat-subtitle");
   const deleteBtn = document.getElementById("delete-conversation");
   const renameBtn = document.getElementById("rename-conversation");
   const renameDialog = document.getElementById("rename-dialog");
@@ -176,9 +177,59 @@
   const applyTitle = (title) => {
     if (!title) return;
     titleEl.textContent = title;
+    app.dataset.conversationTitle = title;
     document.title = `${title} · ULTRON`;
     const activeThread = document.querySelector(".chat-rail .thread.is-active .thread__title");
     if (activeThread) activeThread.textContent = title;
+  };
+
+  const activateConversation = (conversation) => {
+    conversationId = Number(conversation.id);
+    app.dataset.conversationId = String(conversationId);
+    app.dataset.conversationTitle = conversation.title || "New conversation";
+    const url = new URL(`/chat/${conversationId}`, window.location.origin);
+    const debugStream = new URLSearchParams(window.location.search).get("debug_stream");
+    if (debugStream) url.searchParams.set("debug_stream", debugStream);
+    window.history.pushState({ conversationId }, "", `${url.pathname}${url.search}`);
+
+    applyTitle(conversation.title || "New conversation");
+    if (subtitleEl && conversation.model) {
+      subtitleEl.textContent = `${conversation.model} · local inference`;
+    }
+    const composerModel = document.getElementById("composer-model");
+    if (composerModel && conversation.model) composerModel.textContent = conversation.model;
+    renameBtn.hidden = false;
+    deleteBtn.hidden = false;
+
+    const threadList = rail?.querySelector(".chat-rail__list");
+    if (threadList) {
+      threadList.querySelector(".chat-rail__empty")?.remove();
+      threadList.querySelectorAll(".thread").forEach((thread) => {
+        thread.classList.remove("is-active");
+      });
+      const thread = document.createElement("a");
+      thread.className = "thread is-active";
+      thread.href = url.pathname;
+      const threadTitle = document.createElement("span");
+      threadTitle.className = "thread__title";
+      threadTitle.textContent = conversation.title || "New conversation";
+      const threadMeta = document.createElement("span");
+      threadMeta.className = "thread__meta";
+      const threadModel = document.createElement("span");
+      threadModel.textContent = conversation.model || "";
+      const threadUpdated = document.createElement("span");
+      threadUpdated.textContent = "just now";
+      threadMeta.append(threadModel, threadUpdated);
+      thread.append(threadTitle, threadMeta);
+      thread.addEventListener("click", () => setRail(false));
+      threadList.prepend(thread);
+
+      const threadCount = threadList.querySelectorAll(".thread").length;
+      const railFoot = rail.querySelector(".chat-rail__foot");
+      if (railFoot) {
+        railFoot.textContent = `${String(threadCount).padStart(2, "0")} THREADS · LOCAL`;
+      }
+    }
   };
 
   const markThreadCurrent = () => {
@@ -281,7 +332,13 @@
     }
   };
 
-  const consumeStream = async (response, target, requestStartedAt) => {
+  const consumeStream = async (
+    response,
+    target,
+    requestStartedAt,
+    submittedAt,
+    setupMetrics = {},
+  ) => {
     if (!response.body) {
       throw new Error("Streaming is not supported by this browser.");
     }
@@ -289,12 +346,61 @@
     const streamStartedAt = performance.now();
     const streamMetrics = {
       requestToResponseMs: Math.round((streamStartedAt - requestStartedAt) * 100) / 100,
+      submissionToResponseMs: Math.round((streamStartedAt - submittedAt) * 100) / 100,
+      conversationCreationMs: setupMetrics.conversationCreationMs ?? null,
+      firstSseEventMs: null,
+      firstSseTextMs: null,
+      firstThinkingChunkMs: null,
+      firstAnswerTextChunkMs: null,
+      firstRenderFrameMs: null,
+      firstVisibleRenderMs: null,
+      firstThinkingFrameMs: null,
+      firstThinkingRenderMs: null,
       firstTokenMs: null,
       tokenEvents: 0,
       characters: 0,
       renderFrames: 0,
       lastRenderAt: null,
       ollama: null,
+      backend: null,
+    };
+    const debugStream = new URLSearchParams(window.location.search).get("debug_stream") === "1";
+    const paintMeasurements = [];
+    const scheduledPaints = new Set();
+    const elapsedSinceSubmit = () =>
+      Math.round((performance.now() - submittedAt) * 100) / 100;
+    const measurePaint = (key, frameKey, mutationInAnimationFrame = false) => {
+      if (!debugStream || streamMetrics[key] !== null || scheduledPaints.has(key)) return;
+      scheduledPaints.add(key);
+      const measurement = new Promise((resolve) => {
+        const afterFrame = () => {
+          if (streamMetrics[frameKey] === null) {
+            streamMetrics[frameKey] = elapsedSinceSubmit();
+          }
+          window.requestAnimationFrame(() => {
+            if (streamMetrics[key] === null) {
+              streamMetrics[key] = elapsedSinceSubmit();
+            }
+            scheduledPaints.delete(key);
+            resolve();
+          });
+        };
+        if (mutationInAnimationFrame) {
+          if (streamMetrics[frameKey] === null) {
+            streamMetrics[frameKey] = elapsedSinceSubmit();
+          }
+          window.requestAnimationFrame(() => {
+            if (streamMetrics[key] === null) {
+              streamMetrics[key] = elapsedSinceSubmit();
+            }
+            scheduledPaints.delete(key);
+            resolve();
+          });
+        } else {
+          window.requestAnimationFrame(afterFrame);
+        }
+      });
+      paintMeasurements.push(measurement);
     };
     const reader = response.body.getReader();
     const decoder = new TextDecoder();
@@ -315,10 +421,17 @@
         const event = parseEvent(raw);
 
         if (event) {
+          if (streamMetrics.firstSseEventMs === null) {
+            streamMetrics.firstSseEventMs = elapsedSinceSubmit();
+          }
           if (event.event === "token") {
             if (event.data.token) {
               if (streamMetrics.firstTokenMs === null) {
                 streamMetrics.firstTokenMs = Math.round((performance.now() - streamStartedAt) * 100) / 100;
+                streamMetrics.firstAnswerTextChunkMs = elapsedSinceSubmit();
+              }
+              if (streamMetrics.firstSseTextMs === null) {
+                streamMetrics.firstSseTextMs = elapsedSinceSubmit();
               }
               streamMetrics.tokenEvents += 1;
               streamMetrics.characters += event.data.token.length;
@@ -338,6 +451,11 @@
                 renderStreamingText(target, received);
                 streamMetrics.renderFrames += 1;
                 streamMetrics.lastRenderAt = Math.round((performance.now() - streamStartedAt) * 100) / 100;
+                measurePaint(
+                  "firstVisibleRenderMs",
+                  "firstRenderFrameMs",
+                  true,
+                );
                 scrollBottom();
               });
             }
@@ -348,16 +466,25 @@
             scrollBottom();
           } else if (event.event === "thinking") {
             if (target.thinkingContent && event.data.text) {
+              if (streamMetrics.firstThinkingChunkMs === null) {
+                streamMetrics.firstThinkingChunkMs = elapsedSinceSubmit();
+              }
+              if (streamMetrics.firstSseTextMs === null) {
+                streamMetrics.firstSseTextMs = elapsedSinceSubmit();
+              }
               target.thinkingContent.hidden = false;
               target.thinkingContent.textContent += event.data.text;
+              measurePaint("firstThinkingRenderMs", "firstThinkingFrameMs");
             }
             scrollBottom();
           } else if (event.event === "meta") {
             applyTitle(event.data.title);
+            streamMetrics.backend = event.data.backend_timings || null;
           } else if (event.event === "error") {
             throw new Error(event.data.error || "The local model returned an error.");
           } else if (event.event === "diagnostics") {
             streamMetrics.ollama = event.data;
+            streamMetrics.backend = event.data.backend_timings || streamMetrics.backend;
           } else if (event.event === "done") {
             completed = true;
             if (event.data.content) {
@@ -370,6 +497,9 @@
             target.thinking = null;
             target.wrap.classList.remove("is-streaming");
             renderAssistant(target.wrap, received);
+            if (received) {
+              measurePaint("firstVisibleRenderMs", "firstRenderFrameMs");
+            }
             applyTitle(event.data.title);
             markThreadCurrent();
           }
@@ -384,15 +514,18 @@
     }
 
     scrollBottom();
-    if (new URLSearchParams(window.location.search).get("debug_stream") === "1") {
+    if (debugStream) {
       streamMetrics.totalMs = Math.round((performance.now() - streamStartedAt) * 100) / 100;
-      console.info("[ULTRON stream diagnostics]", streamMetrics);
-      if (streamMetrics.ollama?.ollama_rounds) {
-        console.table(streamMetrics.ollama.ollama_rounds);
-      }
-      if (streamMetrics.ollama?.prompt_breakdown) {
-        console.info("[ULTRON prompt breakdown]", streamMetrics.ollama.prompt_breakdown);
-      }
+      streamMetrics.submissionToCompleteMs = elapsedSinceSubmit();
+      Promise.all(paintMeasurements).then(() => {
+        console.info("[ULTRON stream diagnostics]", streamMetrics);
+        if (streamMetrics.ollama?.ollama_rounds) {
+          console.table(streamMetrics.ollama.ollama_rounds);
+        }
+        if (streamMetrics.ollama?.prompt_breakdown) {
+          console.info("[ULTRON prompt breakdown]", streamMetrics.ollama.prompt_breakdown);
+        }
+      });
     }
     return received;
   };
@@ -411,7 +544,12 @@
     scrollBottom(true);
   };
 
-  const startStream = async (content = null, documentId = null) => {
+  const startStream = async (
+    content = null,
+    documentId = null,
+    submittedAt = performance.now(),
+    setupMetrics = {},
+  ) => {
     if (streaming || !conversationId) return;
     errorBanner.hidden = true;
     const target = createStreamingMessage();
@@ -446,7 +584,13 @@
         throw new Error(message);
       }
 
-      await consumeStream(response, target, requestStartedAt);
+      await consumeStream(
+        response,
+        target,
+        requestStartedAt,
+        submittedAt,
+        setupMetrics,
+      );
     } catch (error) {
       if (error.name === "AbortError") {
         const partial = target.textSpan.textContent.trim();
@@ -484,6 +628,7 @@
       input.focus();
       return;
     }
+    const submittedAt = performance.now();
 
     if (!conversationId) {
       if (input.readOnly) return;
@@ -493,7 +638,17 @@
           method: "POST",
           body: { first_message: content },
         });
-        window.location.assign(`/chat/${data.id}?autosend=1`);
+        input.readOnly = false;
+        activateConversation(data);
+        createMessage("user", content);
+        input.value = "";
+        autoResize();
+        await startStream(
+          null,
+          null,
+          submittedAt,
+          { conversationCreationMs: Math.round((performance.now() - submittedAt) * 100) / 100 },
+        );
       } catch (error) {
         input.readOnly = false;
         Ultron.toast(error.message, "error");
@@ -504,7 +659,7 @@
     createMessage("user", content);
     input.value = "";
     autoResize();
-    await startStream(content);
+    await startStream(content, null, submittedAt);
   });
 
   thinkingBtn?.addEventListener("click", async () => {
@@ -554,7 +709,14 @@
         method: "POST",
         body: {},
       });
-      window.location.href = `/chat/${created.id}`;
+      messagesEl.querySelectorAll(".msg").forEach((message) => message.remove());
+      if (emptyEl) emptyEl.hidden = false;
+      errorBanner.hidden = true;
+      activateConversation(created);
+      input.value = "";
+      autoResize();
+      input.focus();
+      newBtn.disabled = false;
     } catch (error) {
       newBtn.disabled = false;
       Ultron.toast(error.message, "error");
@@ -624,6 +786,7 @@
       setRail(false);
     }
   });
+  window.addEventListener("popstate", () => window.location.reload());
 
   window.addEventListener("resize", () => {
     if (window.innerWidth > 1024) setRail(false);
