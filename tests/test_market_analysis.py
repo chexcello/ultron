@@ -231,13 +231,13 @@ class MarketAnalysisRouteTests(unittest.TestCase):
         for model in MODELS:
             self.assertIn(f'data-model="openbmb/{model.split("/", 1)[1].removesuffix(":latest")}"', html)
 
-    def test_analysis_uses_existing_models_and_persists_original_chart(self):
+    def test_analysis_skips_optional_ocr_when_vision_identifies_chart(self):
         response = self._post_analysis()
         self.assertEqual(response.status_code, 200)
-        self.assertEqual(self.ocr_call_args.kwargs["keep_alive"], 0)
+        self.assertIsNone(self.ocr_call_args)
         self.assertEqual(self.vision_calls[0].kwargs["keep_alive"], 0)
         self.assertEqual(self.reasoning_call_args.kwargs["response_format"], "json")
-        self.assertEqual(self.reasoning_call_args.kwargs["num_predict"], 900)
+        self.assertEqual(self.reasoning_call_args.kwargs["num_predict"], 420)
         body = response.get_data(as_text=True)
         done = next(line[6:] for line in body.splitlines() if line.startswith("data: {") and '"id"' in line)
         payload = json.loads(done)
