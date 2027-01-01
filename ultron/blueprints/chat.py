@@ -24,7 +24,7 @@ from flask import (
 from ..constants import DEFAULT_MODEL, MAX_CHAT_ATTACHMENT_LENGTH, normalize_num_ctx
 from ..db import get_db
 from ..helpers import clear_settings_cache, get_settings, now_str
-from ..services import ai_models, ollama, web_search, workspace_tools
+from ..services import ai_models, evolution, ollama, web_search, workspace_tools
 from ..services.learning import retrieve_experiences, retrieve_failures, record_success
 from ..services.memory import memory_context
 from ..services.memory_extraction import extract_explicit_memories
@@ -1820,6 +1820,14 @@ def api_stream_reply(conversation_id=None):
     latest_user_row = next((row for row in history if row["role"] == "user"), None)
     active_document_id = latest_user_row["document_id"] if latest_user_row else None
     remembered_text = latest_user_message
+    # Lightweight local signal only; no model call and no work before first token.
+    if content and latest_user_message:
+        previous_assistant = next(
+            (row["content"] for row in history
+             if row["role"] == "assistant" and latest_user_id is not None and row["id"] < latest_user_id),
+            "",
+        )
+        evolution.record_user_correction(db, latest_user_message, previous_assistant)
     tool_categories_started = time.perf_counter()
     request_tool_categories = _tool_prompt_categories(remembered_text)
     request_tool_categories_ms = (
@@ -2168,6 +2176,10 @@ def api_stream_reply(conversation_id=None):
                     )
             else:
                 reply = "Web search is disabled. Enable it in Settings and try again."
+                try:
+                    evolution.record_feature_blocked(get_db(), "web_search", latest_user_message[:400])
+                except Exception:
+                    pass
 
             if not web_search_context:
                 yield text_event(reply)
@@ -2400,6 +2412,7 @@ def api_stream_reply(conversation_id=None):
                     tool_name, arguments = tool_call
                     yield _sse("status", {"message": _tool_status(tool_name)})
                     record_workspace_action = False
+                    executed_tool = False
 
                     if tool_name in AUTOMATIC_CALENDAR_TOOLS and not _tool_matches_productivity_request(tool_name, latest_user_message):
                         result = {
@@ -2455,7 +2468,9 @@ def api_stream_reply(conversation_id=None):
                                     context_items=current_workspace_items,
                                     user_text=latest_user_message,
                                 )
+                                executed_tool = True
                             except workspace_tools.ToolError as error:
+                                executed_tool = True
                                 failed_tool_signatures.add(signature)
                                 result = {
                                     "error": str(error),
@@ -2468,6 +2483,11 @@ def api_stream_reply(conversation_id=None):
                                         failure_db.commit()
                                     finally:
                                         failure_db.close()
+                    if executed_tool and settings.get("automatic_learning", "1") == "1":
+                        try:
+                            evolution.record_tool_outcome(get_db(), tool_name, result)
+                        except Exception:
+                            pass
                     remembered_items = workspace_tools.remember_tool_result(
                         get_db(), conversation_id, tool_name, result
                     )

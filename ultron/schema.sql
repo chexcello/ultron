@@ -214,3 +214,76 @@ CREATE TABLE IF NOT EXISTS learning_history (
     created_at TEXT NOT NULL
 );
 
+CREATE TABLE IF NOT EXISTS evolution_runs (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    trigger TEXT NOT NULL DEFAULT 'periodic' CHECK (trigger IN ('periodic', 'manual')),
+    status TEXT NOT NULL DEFAULT 'running' CHECK (status IN ('running', 'completed', 'failed')),
+    model TEXT NOT NULL DEFAULT '',
+    signals_considered INTEGER NOT NULL DEFAULT 0,
+    proposals_created INTEGER NOT NULL DEFAULT 0,
+    summary TEXT NOT NULL DEFAULT '',
+    error TEXT NOT NULL DEFAULT '',
+    started_at TEXT NOT NULL,
+    finished_at TEXT
+);
+CREATE INDEX IF NOT EXISTS idx_evolution_runs_started ON evolution_runs(started_at DESC, id DESC);
+
+CREATE TABLE IF NOT EXISTS evolution_signals (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    kind TEXT NOT NULL,
+    title TEXT NOT NULL,
+    detail TEXT NOT NULL DEFAULT '',
+    source TEXT NOT NULL DEFAULT '',
+    created_at TEXT NOT NULL,
+    analyzed_at TEXT
+);
+CREATE INDEX IF NOT EXISTS idx_evolution_signals_pending ON evolution_signals(analyzed_at, kind, created_at DESC);
+
+CREATE TABLE IF NOT EXISTS evolution_proposals (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    run_id INTEGER,
+    title TEXT NOT NULL,
+    category TEXT NOT NULL,
+    problem TEXT NOT NULL,
+    why_it_matters TEXT NOT NULL,
+    proposed_change TEXT NOT NULL,
+    expected_benefit TEXT NOT NULL,
+    action_type TEXT NOT NULL,
+    action_json TEXT NOT NULL DEFAULT '{}',
+    evidence_json TEXT NOT NULL DEFAULT '[]',
+    reasoning TEXT NOT NULL DEFAULT '',
+    plan_json TEXT NOT NULL DEFAULT '[]',
+    risk TEXT NOT NULL DEFAULT 'low' CHECK (risk IN ('low', 'medium', 'high')),
+    requires_approval INTEGER NOT NULL DEFAULT 1,
+    status TEXT NOT NULL DEFAULT 'proposed' CHECK (status IN ('proposed', 'approved', 'rejected', 'completed', 'failed', 'rolled_back')),
+    source TEXT NOT NULL DEFAULT 'rules',
+    signature TEXT NOT NULL UNIQUE,
+    model TEXT NOT NULL DEFAULT '',
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL,
+    approved_at TEXT,
+    completed_at TEXT,
+    result TEXT NOT NULL DEFAULT '',
+    verification TEXT NOT NULL DEFAULT '',
+    verified INTEGER NOT NULL DEFAULT 0,
+    before_json TEXT NOT NULL DEFAULT '{}',
+    after_json TEXT NOT NULL DEFAULT '{}',
+    outcome_json TEXT NOT NULL DEFAULT '{}',
+    rollback_json TEXT NOT NULL DEFAULT '{}',
+    rolled_back_at TEXT,
+    evaluated_at TEXT
+);
+CREATE INDEX IF NOT EXISTS idx_evolution_proposals_status ON evolution_proposals(status, updated_at DESC);
+
+CREATE TABLE IF NOT EXISTS evolution_logs (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    proposal_id INTEGER REFERENCES evolution_proposals(id) ON DELETE CASCADE,
+    run_id INTEGER,
+    level TEXT NOT NULL DEFAULT 'info' CHECK (level IN ('info', 'success', 'warning', 'error')),
+    message TEXT NOT NULL,
+    details TEXT NOT NULL DEFAULT '',
+    created_at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_evolution_logs_proposal ON evolution_logs(proposal_id, id DESC);
+CREATE INDEX IF NOT EXISTS idx_evolution_logs_created ON evolution_logs(created_at DESC, id DESC);
+

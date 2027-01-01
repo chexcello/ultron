@@ -137,6 +137,8 @@ class LineupTests(unittest.TestCase):
         self.assertTrue(options[0]["installed"])
         self.assertIn("Not installed", options[1]["note"])
         self.assertEqual(options[1]["label"], "qwen3.5:4b")
+        self.assertEqual(options[3]["note"], "Installed")
+        self.assertNotIn("other model", options[3]["note"])
         self.assertTrue(options[-1]["selected"])
 
     def test_ocr_status_reports_exact_id_and_install_state(self):

@@ -15,7 +15,7 @@ ULTRON is a local AI workspace for chat, research, vision, audio transcription, 
 - **Document Editor:** Write and edit documents, import text, Word, and PDF files, preview or export your work, and extract text from images and scanned PDFs (up to 20 pages) via OCR.
 - **Library:** Search notes, documents, conversations, Deep Research reports, calendar events, tasks, projects, and memories in one place.
 - **Notes and Calendar:** Capture quick notes with labels, color, and pinning, and plan events by month, week, or day. Tasks and projects do not have their own tabs; you can add, update, and search them through Chat and Library.
-- **Memory and Evolution:** Review saved facts and preferences, and manage reusable approaches learned from successful tasks.
+- **Memory and Evolution:** Review saved facts and preferences. Evolution analyzes local evidence in the background, proposes improvements for review, applies approved safe changes, verifies them, and keeps rollback history. Code changes stay manual.
 - **`ultron-agent`:** A terminal coding agent that inspects and edits files, checks Git state, and runs commands (with confirmation) inside a project directory.
 
 ---

@@ -1,15 +1,230 @@
 {% extends "base.html" %}
 {% from "components/icons.html" import icon %}
 {% block content %}
-<section class="page-head"><div><span class="label label--muted">WORKSPACE / LEARNING</span><h1 class="page-head__title">Evolution<span class="accent">.</span></h1><p class="page-head__desc">Reusable approaches ultron has recorded from confirmed workspace outcomes.</p></div></section>
-<div class="stats-grid evolution-stats">
-  <article class="panel"><span class="label">EXPERIENCES</span><h2>{{ stats.experiences }}</h2></article>
-  <article class="panel"><span class="label">CONFIRMED USES</span><h2>{{ stats.reuses }}</h2></article>
-  <article class="panel"><span class="label">ACTIVE MEMORIES</span><h2>{{ stats.memories }}</h2></article>
-</div>
-<section class="panel evolution-section evolution-library"><div class="panel__head"><div class="panel__title">{{ icon('evolution', 15) }}<span>Experience Library</span></div></div>
-<div class="evolution-library__list">{% for item in experiences %}<article class="panel memory-card" data-experience-id="{{ item.id }}"><div class="memory-card__head"><span class="tag tag--accent">{{ item.category|upper }}</span><span class="tag">{{ item.successful_uses }} CONFIRMED USE{{ '' if item.successful_uses == 1 else 'S' }}</span></div><h2>{{ item.title }}</h2><p><strong>Request:</strong> {{ item.original_request }}</p><p>{{ item.successful_methods }}</p><details><summary>Execution details</summary><p><strong>Task:</strong> {{ item.task_description }}</p><p><strong>Steps:</strong> {{ item.execution_steps }}</p><p><strong>Tools:</strong> {{ item.tools_used }}</p><p><strong>Issues and solutions:</strong> {{ item.mistakes_solutions or 'None recorded' }}</p><p><strong>Parameters:</strong> {{ item.parameters }}</p></details><div class="memory-card__foot"><span>Confidence {{ '%.0f'|format(item.confidence * 100) }}% · {{ item.updated_at }}</span><div class="memory-card__actions"><button class="btn btn--small" type="button" data-edit data-title="{{ item.title }}" data-method="{{ item.successful_methods }}">Edit</button><button class="btn btn--small" type="button" data-archive>{{ 'Restore' if item.archived else 'Archive' }}</button><button class="icon-btn icon-btn--danger" type="button" data-delete aria-label="Delete experience">{{ icon('trash', 15) }}</button></div></div></article>{% else %}<p class="evolution-library__empty">No confirmed reusable experiences yet. Experiences are recorded only after an operation succeeds.</p>{% endfor %}</div>
+<section class="page-head">
+  <div>
+    <span class="label label--muted">WORKSPACE / LEARNING</span>
+    <h1 class="page-head__title">Evolution<span class="accent">.</span></h1>
+    <p class="page-head__desc">ULTRON reviews local evidence, proposes improvements, applies approved safe changes, and verifies the result.</p>
+  </div>
+  <div class="page-head__actions">
+    <span class="count-badge" id="evolution-pending-badge">{{ stats.proposed }} PENDING</span>
+    <button class="btn btn--primary" type="button" id="evolution-analyze">{{ icon('spark', 14) }} Analyze now</button>
+  </div>
 </section>
-<section class="panel evolution-section learning-history"><div class="panel__head"><div class="panel__title">{{ icon('history', 15) }}<span>Learning history</span></div></div><div class="learning-history__list">{% for row in history %}<article class="learning-history__entry"><div class="learning-history__meta"><strong>{{ row.record_type|replace('_',' ')|title }} · {{ row.title }}</strong><time>{{ row.created_at }}</time></div><p>{{ row.details }}</p></article>{% else %}<p class="learning-history__empty">No learning history yet.</p>{% endfor %}</div></section>
+
+<div class="context-note evolution-note">
+  <span class="context-note__icon">{{ icon('evolution', 17) }}</span>
+  <p><strong>Evidence first.</strong> Analysis runs in the background at most every 30 minutes, only when new local evidence exists, and never inside a chat response. Safe changes run only after your approval, are checked against the database, and can be rolled back. ULTRON never runs code or shell commands from a proposal.</p>
+</div>
+
+<div class="evolution-tabs" role="tablist" aria-label="Evolution sections">
+  <button class="evolution-tab is-active" type="button" role="tab" id="evo-tab-overview" aria-selected="true" aria-controls="evo-overview" data-evo-tab="overview">Overview</button>
+  <button class="evolution-tab" type="button" role="tab" id="evo-tab-pending" aria-selected="false" aria-controls="evo-pending" data-evo-tab="pending">Pending <span class="evolution-tab__count">{{ stats.proposed }}</span></button>
+  <button class="evolution-tab" type="button" role="tab" id="evo-tab-history" aria-selected="false" aria-controls="evo-history" data-evo-tab="history">History <span class="evolution-tab__count">{{ history|length }}</span></button>
+  <button class="evolution-tab" type="button" role="tab" id="evo-tab-experiences" aria-selected="false" aria-controls="evo-experiences" data-evo-tab="experiences">Experiences <span class="evolution-tab__count">{{ stats.experiences }}</span></button>
+</div>
+
+<section class="evolution-pane is-active" id="evo-overview" role="tabpanel" aria-labelledby="evo-tab-overview" data-evo-pane="overview">
+  <div class="stats-grid evolution-stats">
+    <article class="panel"><span class="label">PENDING PROPOSALS</span><h2>{{ stats.proposed }}</h2></article>
+    <article class="panel"><span class="label">VERIFIED IMPROVEMENTS</span><h2>{{ stats.verified }}</h2></article>
+    <article class="panel"><span class="label">SAVED EXPERIENCES</span><h2>{{ stats.experiences }}</h2></article>
+    <article class="panel"><span class="label">EVIDENCE SIGNALS</span><h2>{{ stats.signals }}</h2></article>
+  </div>
+
+  <div class="evolution-overview-grid">
+    <section class="panel evolution-section">
+      <div class="panel__head">
+        <div class="panel__title">{{ icon('clock', 15) }}<span>Analysis runs</span></div>
+      </div>
+      <div class="evolution-runs">
+        {% for run in runs %}
+        <article class="evolution-run">
+          <div class="evolution-run__head">
+            <strong>{{ run.trigger|capitalize }} analysis</strong>
+            <span class="evo-status evo-status--{{ run.status }}">{{ run.status|capitalize }}</span>
+          </div>
+          <p>{{ run.summary or run.error or 'No changes.' }}</p>
+          <span class="evolution-meta">{{ run.started_at }} · {{ run.signals_considered }} signal{{ '' if run.signals_considered == 1 else 's' }} · {{ run.proposals_created }} proposal{{ '' if run.proposals_created == 1 else 's' }}</span>
+        </article>
+        {% else %}
+        <p class="evolution-empty">No analysis has run yet. Use Analyze now, or wait for the background check when new evidence exists.</p>
+        {% endfor %}
+      </div>
+    </section>
+
+    <section class="panel evolution-section">
+      <div class="panel__head">
+        <div class="panel__title">{{ icon('history', 15) }}<span>Recent activity</span></div>
+      </div>
+      <div class="evolution-logs">
+        {% for log in logs %}
+        <article class="evolution-log evolution-log--{{ log.level }}">
+          <p>{{ log.message }}{% if log.proposal_title %} · {{ log.proposal_title }}{% endif %}</p>
+          {% if log.details %}<span>{{ log.details }}</span>{% endif %}
+          <time>{{ log.created_at }}</time>
+        </article>
+        {% else %}
+        <p class="evolution-empty">No activity yet.</p>
+        {% endfor %}
+      </div>
+    </section>
+  </div>
+
+  <section class="panel evolution-section">
+    <div class="panel__head">
+      <div class="panel__title">{{ icon('filter', 15) }}<span>What ULTRON can improve</span></div>
+    </div>
+    <div class="evolution-capabilities">
+      <div><b>Memory organization</b><span>Find duplicate active notes and propose pausing the extra copies.</span></div>
+      <div><b>Retrieval strategies</b><span>Review signals from failed tool use, repeated corrections, and saved workflow matches.</span></div>
+      <div><b>Workflows</b><span>Archive duplicate experiences and add failure cautions to confirmed workflows.</span></div>
+      <div><b>Supported configurations</b><span>Suggest supported settings such as web search or automatic learning when evidence shows they are needed.</span></div>
+      <div><b>Code changes</b><span>Only written as a manual plan. ULTRON never applies code or shell changes by itself.</span></div>
+    </div>
+  </section>
+</section>
+
+<section class="evolution-pane" id="evo-pending" role="tabpanel" aria-labelledby="evo-tab-pending" data-evo-pane="pending" hidden>
+  <div class="evolution-proposals" id="evolution-pending-list">
+    {% for proposal in pending %}
+    <article class="panel evolution-card" data-proposal-id="{{ proposal.id }}">
+      <div class="evolution-card__head">
+        <div class="evolution-tags">
+          <span class="tag tag--accent">{{ proposal.category|replace('_', ' ')|upper }}</span>
+          <span class="tag">RISK: {{ proposal.risk|upper }}</span>
+          <span class="tag">{{ 'MODEL' if proposal.source == 'model' else 'RULES' }}</span>
+        </div>
+        <time>{{ proposal.created_at|humanize }}</time>
+      </div>
+      <h2>{{ proposal.title }}</h2>
+      <p>{{ proposal.problem }}</p>
+      <div class="memory-card__foot evolution-card__foot">
+        <span>{{ proposal.evidence|length }} evidence item{{ '' if proposal.evidence|length == 1 else 's' }} · {{ proposal.status_label }}</span>
+        <div class="memory-card__actions">
+          <button class="btn btn--small" type="button" data-evo-open="{{ proposal.id }}">Review details</button>
+          <button class="btn btn--small btn--primary" type="button" data-evo-approve="{{ proposal.id }}">Approve</button>
+          <button class="btn btn--small" type="button" data-evo-reject="{{ proposal.id }}">Reject</button>
+        </div>
+      </div>
+    </article>
+    {% else %}
+    <div class="panel evolution-empty-card">
+      <h2>No pending proposals</h2>
+      <p>When new evidence shows a useful, safe improvement, it appears here for review. Nothing runs without your approval.</p>
+    </div>
+    {% endfor %}
+  </div>
+</section>
+
+<section class="evolution-pane" id="evo-history" role="tabpanel" aria-labelledby="evo-tab-history" data-evo-pane="history" hidden>
+  <div class="evolution-proposals">
+    {% for proposal in history %}
+    <article class="panel evolution-card" data-proposal-id="{{ proposal.id }}">
+      <div class="evolution-card__head">
+        <div class="evolution-tags">
+          <span class="tag evo-status--{{ proposal.status }}">{{ proposal.status_label|upper }}</span>
+          <span class="tag tag--accent">{{ proposal.category|replace('_', ' ')|upper }}</span>
+          {% if proposal.verified %}<span class="tag">VERIFIED</span>{% endif %}
+        </div>
+        <time>{{ proposal.updated_at|humanize }}</time>
+      </div>
+      <h2>{{ proposal.title }}</h2>
+      <p>{{ proposal.result or proposal.problem }}</p>
+      {% if proposal.outcome and proposal.outcome.summary %}
+      <p class="evolution-outcome"><strong>Outcome:</strong> {{ proposal.outcome.summary }}</p>
+      {% endif %}
+      <div class="memory-card__foot evolution-card__foot">
+        <span>{{ proposal.completed_at or proposal.approved_at or proposal.updated_at }}</span>
+        <div class="memory-card__actions">
+          <button class="btn btn--small" type="button" data-evo-open="{{ proposal.id }}">Details</button>
+          {% if proposal.status == 'completed' %}
+          <button class="btn btn--small" type="button" data-evo-rollback="{{ proposal.id }}">Roll back</button>
+          {% endif %}
+        </div>
+      </div>
+    </article>
+    {% else %}
+    <div class="panel evolution-empty-card">
+      <h2>No history yet</h2>
+      <p>Approved, rejected, completed, failed, and rolled-back evolutions all appear here with their logs and verification.</p>
+    </div>
+    {% endfor %}
+  </div>
+</section>
+
+<section class="evolution-pane" id="evo-experiences" role="tabpanel" aria-labelledby="evo-tab-experiences" data-evo-pane="experiences" hidden>
+  <section class="panel evolution-section evolution-library">
+    <div class="panel__head">
+      <div class="panel__title">{{ icon('evolution', 15) }}<span>Experience Library</span></div>
+    </div>
+    <div class="evolution-library__list">
+      {% for item in experiences %}
+      <article class="panel memory-card" data-experience-id="{{ item.id }}">
+        <div class="memory-card__head">
+          <span class="tag tag--accent">{{ item.category|upper }}</span>
+          <span class="tag">{{ item.successful_uses }} CONFIRMED USE{{ '' if item.successful_uses == 1 else 'S' }}</span>
+        </div>
+        <h2>{{ item.title }}</h2>
+        <p><strong>Request:</strong> {{ item.original_request }}</p>
+        <p>{{ item.successful_methods }}</p>
+        <details><summary>Execution details</summary>
+          <p><strong>Task:</strong> {{ item.task_description }}</p>
+          <p><strong>Steps:</strong> {{ item.execution_steps }}</p>
+          <p><strong>Tools:</strong> {{ item.tools_used }}</p>
+          <p><strong>Issues and solutions:</strong> {{ item.mistakes_solutions or 'None recorded' }}</p>
+          <p><strong>Parameters:</strong> {{ item.parameters }}</p>
+        </details>
+        <div class="memory-card__foot">
+          <span>Confidence {{ '%.0f'|format(item.confidence * 100) }}% · {{ item.updated_at }}</span>
+          <div class="memory-card__actions">
+            <button class="btn btn--small" type="button" data-edit data-title="{{ item.title }}" data-method="{{ item.successful_methods }}">Edit</button>
+            <button class="btn btn--small" type="button" data-archive>{{ 'Restore' if item.archived else 'Archive' }}</button>
+            <button class="icon-btn icon-btn--danger" type="button" data-delete aria-label="Delete experience">{{ icon('trash', 15) }}</button>
+          </div>
+        </div>
+      </article>
+      {% else %}
+      <p class="evolution-library__empty">No confirmed reusable experiences yet. Experiences are recorded only after an operation succeeds.</p>
+      {% endfor %}
+    </div>
+  </section>
+  <section class="panel evolution-section learning-history">
+    <div class="panel__head">
+      <div class="panel__title">{{ icon('history', 15) }}<span>Learning history</span></div>
+    </div>
+    <div class="learning-history__list">
+      {% for row in learning_history %}
+      <article class="learning-history__entry">
+        <div class="learning-history__meta">
+          <strong>{{ row.record_type|replace('_',' ')|title }} · {{ row.title }}</strong>
+          <time>{{ row.created_at }}</time>
+        </div>
+        <p>{{ row.details }}</p>
+      </article>
+      {% else %}
+      <p class="learning-history__empty">No learning history yet.</p>
+      {% endfor %}
+    </div>
+  </section>
+</section>
+
+<dialog class="modal evolution-dialog" id="evolution-dialog" aria-labelledby="evolution-dialog-title">
+  <div class="modal__head">
+    <div>
+      <span class="label label--muted" id="evolution-dialog-meta">EVOLUTION DETAILS</span>
+      <h2 id="evolution-dialog-title">Proposal</h2>
+    </div>
+    <button class="icon-btn" type="button" data-dialog-close aria-label="Close">{{ icon('close', 17) }}</button>
+  </div>
+  <div class="modal__body" id="evolution-dialog-body"></div>
+  <div class="modal__foot" id="evolution-dialog-foot">
+    <span class="modal__spacer"></span>
+    <button class="btn" type="button" data-dialog-close>Close</button>
+  </div>
+</dialog>
 {% endblock %}
-{% block scripts %}<script src="{{ url_for('static', filename='js/evolution.js') }}" defer></script>{% endblock %}
+{% block scripts %}
+<script src="{{ url_for('static', filename='js/evolution.js', v=2) }}" defer></script>
+{% endblock %}

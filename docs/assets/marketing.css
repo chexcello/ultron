@@ -771,24 +771,27 @@ button { font: inherit; color: inherit; }
 .text-link:hover { border-color: var(--bright); }
 
 .arch-table {
-  border: 1px solid var(--line-strong);
-  border-radius: 10px;
+  border: 1px dashed var(--line-strong);
+  border-radius: 14px;
   background: var(--bg);
   overflow: hidden;
+  box-shadow: 6px 6px 0 rgba(34, 211, 238, 0.06);
 }
 .arch-row {
   display: grid;
-  grid-template-columns: 120px 1fr 1.2fr;
-  gap: 14px;
+  grid-template-columns: minmax(170px, max-content) minmax(170px, max-content) minmax(0, 1fr);
+  gap: 22px;
   align-items: center;
-  padding: 15px 20px;
-  border-bottom: 1px solid var(--line);
+  padding: 17px 22px;
+  border-bottom: 1px dashed var(--line);
   font-size: 12px;
+  transition: background 0.18s;
 }
+.arch-row:hover { background: rgba(34, 211, 238, 0.045); }
 .arch-row:last-child { border-bottom: 0; }
-.arch-row span { color: var(--muted); }
-.arch-row code { color: var(--bright); font-size: 11.5px; }
-.arch-row small { color: var(--dim); font-size: 11.5px; }
+.arch-row span { color: var(--muted); white-space: nowrap; }
+.arch-row code { color: var(--bright); font-size: 11.5px; white-space: nowrap; }
+.arch-row small { color: var(--dim); font-size: 11.5px; line-height: 1.65; }
 
 /* Closing / Install */
 .closing {
@@ -898,6 +901,77 @@ footer {
 
 @keyframes blink { 50% { opacity: 0; } }
 
+/* Sandbox touches */
+body {
+  background-image: radial-gradient(rgba(34, 211, 238, 0.05) 1px, transparent 1px);
+  background-size: 24px 24px;
+}
+.eyebrow {
+  padding: 5px 11px;
+  border: 1px dashed var(--line-strong);
+  border-radius: 999px;
+  background: rgba(34, 211, 238, 0.04);
+}
+.button {
+  border-radius: 12px;
+  box-shadow: 3px 3px 0 rgba(34, 211, 238, 0.12);
+}
+.button:hover { box-shadow: 5px 5px 0 rgba(34, 211, 238, 0.16); }
+.top__launch { box-shadow: 3px 3px 0 rgba(34, 211, 238, 0.1); }
+.desk-window {
+  border-radius: 14px;
+  border-color: var(--line-strong);
+  box-shadow: 8px 8px 0 rgba(34, 211, 238, 0.07), 0 30px 90px rgba(0, 0, 0, 0.72);
+}
+.card {
+  border-radius: 14px;
+  border-style: dashed;
+  box-shadow: 4px 4px 0 rgba(34, 211, 238, 0.05);
+}
+.card:nth-child(odd) { transform: rotate(-0.35deg); }
+.card:nth-child(even) { transform: rotate(0.35deg); }
+.card:hover {
+  transform: rotate(0) translateY(-4px);
+  border-color: var(--line-strong);
+  box-shadow: 8px 8px 0 rgba(34, 211, 238, 0.1), 0 18px 44px rgba(0, 0, 0, 0.45);
+}
+.card__art {
+  background:
+    radial-gradient(rgba(34, 211, 238, 0.08) 1px, transparent 1px),
+    radial-gradient(ellipse at 50% 100%, rgba(34, 211, 238, 0.09), transparent 70%),
+    linear-gradient(145deg, #0b1418, #070c0e);
+  background-size: 14px 14px, auto, auto;
+}
+.workspace-map__grid {
+  gap: 10px;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  overflow: visible;
+}
+.map-item {
+  border: 1px dashed var(--line-strong);
+  border-radius: 12px;
+  background: var(--panel);
+  box-shadow: 3px 3px 0 rgba(34, 211, 238, 0.05);
+  transition: background 0.2s, transform 0.2s, border-color 0.2s;
+}
+.map-item:hover {
+  background: var(--panel-2);
+  border-color: var(--accent);
+  transform: translateY(-2px) rotate(-0.4deg);
+}
+.install-box {
+  border-style: dashed;
+  border-radius: 14px;
+  box-shadow: 5px 5px 0 rgba(34, 211, 238, 0.07);
+}
+.manifesto__tags span { border-style: dashed; border-radius: 999px; }
+@media (prefers-reduced-motion: reduce) {
+  .card:nth-child(odd), .card:nth-child(even) { transform: none; }
+  .map-item:hover { transform: none; }
+}
+
 /* Responsive */
 @media (max-width: 1024px) {
   .hero { grid-template-columns: 1fr; }
@@ -922,7 +996,8 @@ footer {
   .workspace-map__grid { grid-template-columns: 1fr; }
   .map-item:last-child { grid-column: auto; }
   .map-item { min-height: auto; }
-  .arch-row { grid-template-columns: 1fr; gap: 4px; }
+  .arch-row { grid-template-columns: 1fr; gap: 6px; padding: 15px 18px; }
+  .arch-row span, .arch-row code { white-space: normal; }
   .desk-cards { grid-template-columns: 1fr; }
   footer { flex-direction: column; align-items: flex-start; }
 }

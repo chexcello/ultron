@@ -1,4 +1,4 @@
-"""Experience Library, learning history, and local memory review APIs."""
+"""Evolution control center: proposals, review, history, and experience library."""
 
 import json
 
@@ -6,22 +6,140 @@ from flask import Blueprint, jsonify, render_template, request
 
 from ..db import get_db
 from ..helpers import now_str
+from ..services import evolution
 from ..services.learning import CATEGORIES, retrieve_experiences
 
 bp = Blueprint("evolution", __name__)
 
 
-@bp.get("/evolution")
-def index():
-    db = get_db()
+def _proposal_rows(db, where, params=(), limit=100):
+    rows = db.execute(
+        f"SELECT * FROM evolution_proposals {where} ORDER BY updated_at DESC, id DESC LIMIT ?",
+        (*params, limit),
+    ).fetchall()
+    return [evolution.serialize_proposal(dict(row)) for row in rows]
+
+
+def _dashboard(db):
     stats = {
+        "proposed": db.execute("SELECT COUNT(*) FROM evolution_proposals WHERE status='proposed'").fetchone()[0],
+        "completed": db.execute("SELECT COUNT(*) FROM evolution_proposals WHERE status='completed'").fetchone()[0],
+        "verified": db.execute("SELECT COUNT(*) FROM evolution_proposals WHERE status='completed' AND verified=1").fetchone()[0],
+        "rejected": db.execute("SELECT COUNT(*) FROM evolution_proposals WHERE status='rejected'").fetchone()[0],
+        "failed": db.execute("SELECT COUNT(*) FROM evolution_proposals WHERE status='failed'").fetchone()[0],
+        "rolled_back": db.execute("SELECT COUNT(*) FROM evolution_proposals WHERE status='rolled_back'").fetchone()[0],
         "experiences": db.execute("SELECT COUNT(*) FROM experiences WHERE archived=0").fetchone()[0],
         "reuses": db.execute("SELECT COALESCE(SUM(successful_uses),0) FROM experiences WHERE archived=0").fetchone()[0],
         "memories": db.execute("SELECT COUNT(*) FROM memories WHERE active=1").fetchone()[0],
+        "signals": db.execute("SELECT COUNT(*) FROM evolution_signals").fetchone()[0],
     }
-    experiences = db.execute("SELECT * FROM experiences ORDER BY last_used_at DESC, id DESC LIMIT 100").fetchall()
-    history = db.execute("SELECT * FROM learning_history ORDER BY id DESC LIMIT 20").fetchall()
-    return render_template("evolution.html", page="evolution", page_title="Evolution", stats=stats, experiences=experiences, history=history, categories=CATEGORIES)
+    pending = _proposal_rows(db, "WHERE status='proposed'", limit=100)
+    history = _proposal_rows(db, "WHERE status!='proposed'", limit=100)
+    logs = [
+        dict(row) for row in db.execute(
+            "SELECT l.*, p.title AS proposal_title FROM evolution_logs l"
+            " LEFT JOIN evolution_proposals p ON p.id=l.proposal_id"
+            " ORDER BY l.id DESC LIMIT 30"
+        ).fetchall()
+    ]
+    runs = [
+        dict(row) for row in db.execute(
+            "SELECT * FROM evolution_runs ORDER BY id DESC LIMIT 10"
+        ).fetchall()
+    ]
+    experiences = [
+        dict(row) for row in db.execute(
+            "SELECT * FROM experiences ORDER BY archived ASC, last_used_at DESC, id DESC LIMIT 100"
+        ).fetchall()
+    ]
+    learning_history = [
+        dict(row) for row in db.execute(
+            "SELECT * FROM learning_history ORDER BY id DESC LIMIT 20"
+        ).fetchall()
+    ]
+    return {
+        "stats": stats,
+        "pending": pending,
+        "history": history,
+        "logs": logs,
+        "runs": runs,
+        "experiences": experiences,
+        "learning_history": learning_history,
+        "last_run": runs[0] if runs else None,
+    }
+
+
+@bp.get("/evolution")
+def index():
+    db = get_db()
+    data = _dashboard(db)
+    return render_template(
+        "evolution.html",
+        page="evolution",
+        page_title="Evolution",
+        stats=data["stats"],
+        pending=data["pending"],
+        history=data["history"],
+        logs=data["logs"],
+        runs=data["runs"],
+        last_run=data["last_run"],
+        experiences=data["experiences"],
+        learning_history=data["learning_history"],
+        categories=CATEGORIES,
+    )
+
+
+@bp.post("/api/evolution/analyze")
+def api_analyze():
+    try:
+        result = evolution.analyze(get_db(), trigger="manual", use_model=True)
+    except evolution.ProposalError as error:
+        return jsonify(ok=False, error=str(error)), 500
+    if result.get("status") == "busy":
+        return jsonify(ok=False, error=result.get("summary", "An analysis run is already active.")), 409
+    result["ok"] = True
+    return jsonify(result)
+
+
+@bp.get("/api/evolution/proposals/<int:proposal_id>")
+def api_proposal(proposal_id):
+    proposal = evolution.get_proposal(get_db(), proposal_id)
+    if proposal is None:
+        return jsonify(error="Proposal not found."), 404
+    return jsonify(proposal=proposal)
+
+
+@bp.post("/api/evolution/proposals/<int:proposal_id>/approve")
+def api_approve(proposal_id):
+    try:
+        proposal = evolution.approve_proposal(get_db(), proposal_id)
+    except evolution.ProposalError as error:
+        return jsonify(error=str(error)), 400
+    return jsonify(ok=True, proposal=proposal)
+
+
+@bp.post("/api/evolution/proposals/<int:proposal_id>/reject")
+def api_reject(proposal_id):
+    try:
+        proposal = evolution.reject_proposal(get_db(), proposal_id)
+    except evolution.ProposalError as error:
+        return jsonify(error=str(error)), 400
+    return jsonify(ok=True, proposal=proposal)
+
+
+@bp.post("/api/evolution/proposals/<int:proposal_id>/rollback")
+def api_rollback(proposal_id):
+    try:
+        proposal = evolution.rollback_proposal(get_db(), proposal_id)
+    except evolution.ProposalError as error:
+        return jsonify(error=str(error)), 400
+    return jsonify(ok=True, proposal=proposal)
+
+
+@bp.get("/api/evolution/runs")
+def api_runs():
+    rows = get_db().execute("SELECT * FROM evolution_runs ORDER BY id DESC LIMIT 20").fetchall()
+    return jsonify(runs=[dict(row) for row in rows])
 
 
 @bp.get("/api/experiences")

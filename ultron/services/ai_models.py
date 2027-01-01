@@ -123,7 +123,7 @@ def selector_options(installed_names, current):
     for name in installed_names:
         key = ollama.canonical_model(name)
         if ollama.valid_model_name(name) and key not in known:
-            choices.append({"id": name, "label": name, "note": "Installed · other model",
+            choices.append({"id": name, "label": name, "note": "Installed",
                             "installed": True, "lineup": False})
             known.add(key)
     if current and ollama.valid_model_name(current) and ollama.canonical_model(current) not in known:

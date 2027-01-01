@@ -108,4 +108,8 @@ def create_app(test_config=None):
     with app.app_context():
         init_db()
 
+    # Periodic evolution analysis runs in its own thread and never in the chat path.
+    from .services import evolution
+    evolution.start_worker(app)
+
     return app
