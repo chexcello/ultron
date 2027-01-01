@@ -312,7 +312,7 @@ def index():
         models=models,
         model_status=model_status,
         ollama_available=ollama_available,
-        models_ready=all(model_status.values()),
+        models_ready=model_status["vision"] and model_status["reasoning"],
         market_types=market.MARKET_TYPES,
         max_charts=MAX_CHARTS,
     )
