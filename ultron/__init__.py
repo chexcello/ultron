@@ -37,6 +37,10 @@ def create_app(test_config=None):
         "GENERATED_IMAGES_DIR",
         os.environ.get("ULTRON_IMAGES_DIR") or os.path.join(app.instance_path, "images"),
     )
+    app.config.setdefault(
+        "MARKET_ANALYSIS_DIR",
+        os.path.join(app.instance_path, "market-analysis"),
+    )
     # sd-cli installed by scripts/install-engines.sh, in its own subfolder
     # (instance/engines/stable-diffusion.cpp).
     app.config.setdefault(
@@ -60,6 +64,7 @@ def create_app(test_config=None):
     from .blueprints.home import bp as home_bp
     from .blueprints.imagegen import bp as imagegen_bp
     from .blueprints.memory import bp as memory_bp
+    from .blueprints.market_analysis import bp as market_analysis_bp
     from .blueprints.notes import bp as notes_bp
     from .blueprints.marketing import bp as marketing_bp
     from .blueprints.notifications import bp as notifications_bp
@@ -82,6 +87,7 @@ def create_app(test_config=None):
         tasks_projects_bp,
         evolution_bp,
         memory_bp,
+        market_analysis_bp,
         notes_bp,
         settings_bp,
     ):

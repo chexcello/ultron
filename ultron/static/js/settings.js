@@ -257,7 +257,7 @@
     button.addEventListener("click", async () => {
       const state = document.getElementById("model-pull-state");
       const role = button.dataset.pullModel;
-      const model = taskSelects[role]?.value || "openbmb/minicpm5-2b";
+      const model = button.dataset.model || taskSelects[role]?.value || "openbmb/minicpm5-2b";
       button.disabled = true;
       state.textContent = `Connecting to Ollama to install ${model}…`;
       try {

@@ -179,13 +179,26 @@
       </div>
       <div class="field" style="margin-top:12px;">
         <label>Install models through Ollama</label>
-        <span class="field__hint">The chat, OCR, and vision models download only when you choose to install them. The OCR and vision buttons install the model picked above. The vision model is used only by the Vision tab.</span>
+        <span class="field__hint">General OCR and vision selections below are used by their existing tools. Market Analysis always uses its three required models listed here; changing the general selectors does not change them.</span>
         <div class="engine-check" style="flex-wrap:wrap;gap:8px;">
           <button class="btn btn--small" type="button" data-pull-model="chat">Install openbmb/minicpm5-2b</button>
           <button class="btn btn--small" type="button" data-pull-model="ocr">Install OCR model ({{ ocr_model }})</button>
           <button class="btn btn--small" type="button" data-pull-model="vision">Install vision model ({{ vision_model }})</button>
         </div>
         <span class="engine-check__state" id="model-pull-state" aria-live="polite"></span>
+      </div>
+      <div class="field" style="margin-top:12px;">
+        <label>Market Analysis required models</label>
+        <span class="field__hint">All three are required locally for Market Analysis. No additional models are downloaded automatically.</span>
+        <div class="engine-check" style="flex-wrap:wrap;gap:8px;">
+          {% for role, label in [("reasoning", "Reasoning"), ("ocr", "OCR"), ("vision", "Vision")] %}
+          {% if market_model_status[role] %}
+          <span class="engine-check__state">{{ label }} installed · {{ market_models[role] }}</span>
+          {% else %}
+          <button class="btn btn--small" type="button" data-pull-model="market-{{ role }}" data-model="{{ market_models[role] }}">Install Market Analysis {{ label }} ({{ market_models[role] }})</button>
+          {% endif %}
+          {% endfor %}
+        </div>
       </div>
     </section>
 

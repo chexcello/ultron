@@ -1,0 +1,104 @@
+{% extends "base.html" %}
+{% from "components/icons.html" import icon %}
+
+{% block head %}
+<link rel="stylesheet" href="{{ url_for('static', filename='css/market-analysis.css', v=1) }}">
+{% endblock %}
+
+{% block content %}
+<div class="page-head market-page-head">
+  <div>
+    <span class="label label--muted">WORKSPACE / MARKET ANALYSIS</span>
+    <h1 class="page-head__title">Market Analysis<span class="accent">.</span></h1>
+    <p class="page-head__desc">Upload a chart for a brief, cautious read with both market scenarios.</p>
+  </div>
+</div>
+
+<div class="market-workstation" id="market-analysis-app"
+     data-max-charts="{{ max_charts }}"
+     data-ollama-available="{{ 'true' if ollama_available else 'false' }}"
+     data-models-ready="{{ 'true' if models_ready else 'false' }}">
+  <section class="panel market-input">
+    <div class="market-panel-head">
+      <div>
+        <span class="label label--muted">CHART INPUT</span>
+        <h2>Add your chart</h2>
+      </div>
+      <span class="market-count" id="market-chart-count">0 / {{ max_charts }}</span>
+    </div>
+    <div class="market-fields">
+      <label class="market-field">
+        <span>Market</span>
+        <select id="market-type">
+          {% for item in market_types %}<option value="{{ item }}">{{ item }}</option>{% endfor %}
+        </select>
+      </label>
+      <label class="market-field">
+        <span>Symbol <small>optional if visible in chart</small></span>
+        <input id="market-symbol" type="text" maxlength="32" placeholder="e.g. EURUSD or BTC/USDT" autocomplete="off">
+      </label>
+    </div>
+
+    <input id="market-files" type="file" accept=".png,.jpg,.jpeg,.webp,image/png,image/jpeg,image/webp" multiple hidden>
+    <label class="market-drop" id="market-drop" for="market-files">
+      <span class="market-drop__icon">{{ icon('upload', 20) }}</span>
+      <strong>Add chart screenshots</strong>
+      <span>PNG, JPG, or WebP · up to {{ max_charts }} charts</span>
+    </label>
+    <div class="market-chart-list" id="market-chart-list" aria-live="polite"></div>
+    <p class="market-input-hint">Optional: add a timeframe or OHLCV CSV under a chart’s options.</p>
+
+    <div class="market-actions">
+      <button class="btn btn--primary" type="button" id="market-analyze" disabled>
+        {{ icon('chart', 14) }} Analyze Chart
+      </button>
+      <button class="btn" type="button" id="market-cancel" hidden>Stop</button>
+      <span class="market-status" id="market-status" role="status" aria-live="polite">Add one or more chart screenshots to begin.</span>
+    </div>
+    <ol class="market-progress" id="market-progress" hidden aria-live="polite"></ol>
+    {% if not ollama_available %}
+    <p class="market-warning">Ollama is not reachable. Start Ollama and check its URL in <a href="{{ url_for('settings.index') }}">Settings</a>.</p>
+    {% elif not models_ready %}
+    <p class="market-warning">Required local models are missing. Install the listed Market Analysis models in <a href="{{ url_for('settings.index') }}">Settings → AI engine</a> before analyzing.</p>
+    {% endif %}
+    <details class="market-model-details">
+      <summary>About analysis and data</summary>
+      <p>Chart-only readings are visual estimates. Attach OHLCV CSV data to calculate indicators. Market Analysis requires these local models:</p>
+      <ul><li>{{ models.ocr }}</li><li>{{ models.vision }}</li><li>{{ models.reasoning }}</li></ul>
+      <p>Informational analysis only—not a trading recommendation.</p>
+    </details>
+  </section>
+
+  <aside class="panel market-history">
+    <div class="market-panel-head">
+      <div><span class="label label--muted">SAVED</span><h2>History</h2></div>
+      <button class="btn btn--small" type="button" id="market-history-refresh" aria-label="Refresh history">{{ icon('history', 13) }}</button>
+    </div>
+    <div class="market-history-list" id="market-history-list" aria-live="polite">
+      <p class="market-muted">Loading saved analyses…</p>
+    </div>
+  </aside>
+</div>
+
+<section class="market-results panel" id="market-results" hidden aria-live="polite">
+  <div class="market-results-head">
+    <div>
+      <span class="label label--muted">ASSESSMENT</span>
+      <h2 id="market-result-title">Market overview</h2>
+      <p id="market-result-meta"></p>
+    </div>
+    <div class="market-result-actions">
+      <label class="market-toggle"><input type="checkbox" id="market-annotations" checked> Markers</label>
+      <span class="market-status-pill" id="market-result-status"></span>
+    </div>
+  </div>
+  <div class="market-error-list" id="market-errors" hidden></div>
+  <div class="market-assessment" id="market-assessment"></div>
+  <div class="market-chart-results" id="market-chart-results"></div>
+  <p class="market-disclaimer">Market Analysis is informational, based on the supplied screenshots and optional OHLCV files. It is not a guaranteed signal or financial recommendation.</p>
+</section>
+{% endblock %}
+
+{% block scripts %}
+<script src="{{ url_for('static', filename='js/market-analysis.js', v=1) }}" defer></script>
+{% endblock %}

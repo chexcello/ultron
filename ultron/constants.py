@@ -9,6 +9,7 @@ DEFAULT_MODEL = "gemma3:1b"
 # Both can be changed in Settings to any installed model.
 DEFAULT_OCR_MODEL = "openbmb/minicpm-ocr1.0"
 DEFAULT_VISION_MODEL = "openbmb/minicpm-v4.6"
+MARKET_REASONING_MODEL = "openbmb/minicpm5-2b"
 
 # Model context window (Ollama num_ctx). One shared setting is used by the web
 # app and the terminal agent so both reuse the same loaded model.

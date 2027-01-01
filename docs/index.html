@@ -4,7 +4,7 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="theme-color" content="#06090b">
-  <meta name="description" content="ULTRON — a local-first AI workspace for chat, research, notes, documents, vision, audio transcription, image generation, and code.">
+  <meta name="description" content="ULTRON — a local-first AI workspace for chat, research, Market Analysis, notes, documents, vision, audio transcription, image generation, and code.">
   <title>ULTRON — Keep the thread</title>
   <link rel="icon" type="image/svg+xml" href="assets/favicon.svg?v=3">
   <link rel="stylesheet" href="assets/marketing.css?v=12">
@@ -23,6 +23,7 @@
     </a>
     <nav class="top__nav" aria-label="Main navigation">
       <a href="#features">Workspace</a>
+      <a href="#market-analysis">Market Analysis</a>
       <a href="#architecture">Architecture</a>
       <a href="#install">Install</a>
     </nav>
@@ -126,7 +127,7 @@
       <div class="manifesto__grid">
         <h2>Pick up<br><em>where you left off.</em></h2>
         <div class="manifesto__copy">
-          <p>Ideas rarely arrive in neat folders. ULTRON keeps chat, notes, documents, calendar, deep research, vision, audio transcription, image generation, and code tools close enough to share context—without sending your workspace to a third-party server.</p>
+          <p>Ideas rarely arrive in neat folders. ULTRON keeps chat, notes, documents, calendar, deep research, Market Analysis, vision, audio transcription, image generation, and code tools close enough to share context—without sending your workspace to a third-party server.</p>
           <div class="manifesto__tags">
             <span>FLASK + SQLITE</span>
             <span>LOCAL INFERENCE</span>
@@ -138,7 +139,7 @@
 
     <section class="features" id="features">
       <div class="section-head">
-        <div class="eyebrow">01 — 11 / CAPABILITIES</div>
+        <div class="eyebrow">01 — 12 / CAPABILITIES</div>
         <h2>Less tab-hopping.<br><span>More getting back to it.</span></h2>
         <p>Every tool lives under one roof at <code>localhost:5000</code>, with models downloaded only when you ask for them.</p>
       </div>
@@ -310,6 +311,23 @@
       </div>
     </section>
 
+    <section class="market-callout" id="market-analysis">
+      <div class="market-callout__copy">
+        <div class="eyebrow">MARKET ANALYSIS / CHART WORKSTATION</div>
+        <h2>Read the chart.<br><em>Weigh both cases.</em></h2>
+        <p>Analyze up to five PNG, JPG, or WebP screenshots across Forex, stocks, crypto, commodities, and indices. Local OCR and vision identify visible information and chart structure; AI-assisted technical analysis weighs trend, momentum, patterns, and competing scenarios.</p>
+        <p>Compare distinct timeframes only when the instrument and intervals can be confidently matched. The reasoning model calls out conflicting evidence; OHLCV CSV data, not a screenshot, is required for actual indicator calculations.</p>
+        <p>Optional OHLCV CSV data enables actual indicator calculations. A screenshot alone is never treated as machine-readable candle data. This is informational analysis, not a trading recommendation.</p>
+        <a class="market-callout__link" href="http://localhost:5000/market-analysis">Open Market Analysis <span>↗</span></a>
+      </div>
+      <div class="market-callout__facts" aria-label="Market Analysis workflow">
+        <div><small>INPUT</small><strong>Up to five chart screenshots</strong><span>Manual symbol and timeframe available</span></div>
+        <div><small>LOCAL PIPELINE</small><strong>OCR → Vision → Reasoning</strong><span>One pass per role and chart</span></div>
+        <div><small>CALCULATIONS</small><strong>OHLCV data only</strong><span>EMA · RSI · MACD · ATR · swings</span></div>
+        <div><small>ASSESSMENT</small><strong>Bullish and bearish cases</strong><span>Uncertainty and invalidation conditions</span></div>
+      </div>
+    </section>
+
     <section class="architecture" id="architecture">
       <div class="arch-intro">
         <div class="eyebrow">LEAN BY DESIGN</div>
@@ -327,6 +345,11 @@
           <span role="cell">OCR &amp; Vision</span>
           <code role="cell">minicpm-ocr1.0 · minicpm-v4.6</code>
           <small role="cell">Ollama · loaded only when used</small>
+        </div>
+        <div class="arch-row" role="row">
+          <span role="cell">Market Analysis</span>
+          <code role="cell">minicpm5-2b · minicpm-ocr1.0 · minicpm-v4.6</code>
+          <small role="cell">Three required Ollama models · optional OHLCV CSV</small>
         </div>
         <div class="arch-row" role="row">
           <span role="cell">Audio</span>

@@ -5,7 +5,7 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="theme-color" content="#07070b">
-  <meta name="description" content="ultron is a local-first AI workspace for chat, deep research, quick notes, editable documents, calendar planning, and personal memory.">
+  <meta name="description" content="ultron is a local-first AI workspace for chat, deep research, Market Analysis, quick notes, editable documents, calendar planning, and personal memory.">
   <title>ultron — your own kind of intelligence</title>
   <link rel="icon" type="image/svg+xml" href="{{ url_for('static', filename='img/favicon.svg', v=3) }}">
   <link rel="stylesheet" href="{{ url_for('static', filename='css/marketing.css', v=6) }}">
@@ -14,7 +14,7 @@
   <header class="top" id="top">
     <a class="wordmark" href="#top" aria-label="ultron home">{{ mark(32, 'wordmark__mark') }} <span>ULTRON</span></a>
     <nav class="top__nav" aria-label="Main navigation">
-      <a href="#features">Features</a><a href="#local">Why local?</a>
+      <a href="#features">Features</a><a href="#market-analysis">Market Analysis</a><a href="#local">Why local?</a>
     </nav>
     <a class="top__launch" href="{{ url_for('home.index') }}">Open workspace <span>↗</span></a>
   </header>
@@ -24,7 +24,7 @@
       <div class="hero__copy">
         <div class="eyebrow"><span class="live-dot"></span> YOUR SPACE. YOUR RULES.</div>
         <h1>A little more<br>you. A little less<br><span>cloud.</span></h1>
-        <p class="hero__lead">Meet ultron. A personal AI workspace for local chat, quick notes, editable documents, and calendar. Keep your workspace on your machine and bring in web search when you need it.</p>
+        <p class="hero__lead">Meet ultron. A personal AI workspace for local chat, Market Analysis, quick notes, editable documents, and calendar. Keep your workspace on your machine and bring in web search when you need it.</p>
         <div class="hero__actions">
           <a class="button button--dark" href="{{ url_for('home.index') }}">Step inside <span>↗</span></a>
           <a class="button button--line" href="https://github.com/chexcello/ultron" target="_blank" rel="noopener noreferrer">View on GitHub <span>↗</span></a>
@@ -57,7 +57,7 @@
 
     <section class="manifesto" id="local">
       <div class="manifesto__label">A TOOL THAT FEELS LIKE YOURS <span>✳</span></div>
-      <div class="manifesto__body"><h2>Think bigger.<br><em>Keep it yours.</em></h2><p>ultron brings local AI chat, quick notes, editable documents, calendar events, and personal memory into one focused workspace.</p></div>
+      <div class="manifesto__body"><h2>Think bigger.<br><em>Keep it yours.</em></h2><p>ultron brings local AI chat, Market Analysis, quick notes, editable documents, calendar events, and personal memory into one focused workspace.</p></div>
       <div class="manifesto__footer"><span>LOCAL MODEL INFERENCE</span><span>YOUR WORKSPACE, ON DEVICE</span><span>OPEN SOURCE <b>↗</b></span></div>
     </section>
 
@@ -73,7 +73,23 @@
       </div>
     </section>
 
-    <section class="local-band"><div class="local-band__glyph">{{ mark(104) }}</div><div><div class="eyebrow">YOUR MACHINE, YOUR CALL</div><h2>Private by nature.<br><em>Light on its feet.</em></h2></div><div class="local-band__copy"><p>Built with Flask, SQLite, and Ollama. Models and workspace data stay on your machine. Recommended chat model: <code>openbmb/minicpm5-2b</code>. Image and scanned PDF OCR: <code>openbmb/minicpm-ocr1.0</code>. Vision: <code>openbmb/minicpm-v4.6</code>. Audio transcription: faster-whisper <code>base</code>. Image generation: stable-diffusion.cpp <code>SDXS 512</code>. Both downloaded separately.</p><a href="https://github.com/chexcello/ultron" target="_blank" rel="noopener noreferrer">See how it works <span>↗</span></a></div></section>
+    <section class="market-callout" id="market-analysis">
+      <div class="market-callout__copy">
+        <div class="eyebrow">07 / MARKET ANALYSIS</div>
+        <h2>Read the chart.<br><em>Weigh both cases.</em></h2>
+        <p>Analyze up to five PNG, JPG, or WebP screenshots across Forex, stocks, crypto, commodities, and indices. Local OCR and vision identify visible information and chart structure; AI-assisted technical analysis weighs trend, momentum, patterns, and competing scenarios.</p>
+        <p>Compare distinct timeframes only when the instrument and intervals can be confidently matched. The reasoning model calls out conflicting evidence; OHLCV CSV data, not a screenshot, is required for actual indicator calculations. This is informational analysis, not a trading recommendation.</p>
+        <a class="market-callout__link" href="{{ url_for('market_analysis.index') }}">Open Market Analysis <span>↗</span></a>
+      </div>
+      <div class="market-callout__facts" aria-label="Market Analysis workflow">
+        <div><small>INPUT</small><strong>Up to five chart screenshots</strong><span>Manual symbol and timeframe available</span></div>
+        <div><small>LOCAL PIPELINE</small><strong>OCR → Vision → Reasoning</strong><span>One pass per role and chart</span></div>
+        <div><small>CALCULATIONS</small><strong>OHLCV data only</strong><span>EMA · RSI · MACD · ATR · swings</span></div>
+        <div><small>ASSESSMENT</small><strong>Bullish and bearish cases</strong><span>Uncertainty and invalidation conditions</span></div>
+      </div>
+    </section>
+
+    <section class="local-band"><div class="local-band__glyph">{{ mark(104) }}</div><div><div class="eyebrow">YOUR MACHINE, YOUR CALL</div><h2>Private by nature.<br><em>Light on its feet.</em></h2></div><div class="local-band__copy"><p>Built with Flask, SQLite, and Ollama. Models and workspace data stay on your machine by default. Market Analysis requires local Ollama models <code>openbmb/minicpm5-2b</code>, <code>openbmb/minicpm-ocr1.0</code>, and <code>openbmb/minicpm-v4.6</code>. Audio transcription: faster-whisper <code>base</code>. Image generation: stable-diffusion.cpp <code>SDXS 512</code>. Models are installed separately.</p><a href="https://github.com/chexcello/ultron" target="_blank" rel="noopener noreferrer">See how it works <span>↗</span></a></div></section>
 
     <section class="closing"><div class="eyebrow">READY WHEN YOU ARE</div><h2>Your next good idea<br>could start <em>right here.</em></h2><a class="button button--dark" href="{{ url_for('home.index') }}">Open ultron <span>↗</span></a><div class="closing-orbit"></div></section>
   </main>

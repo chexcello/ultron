@@ -64,6 +64,19 @@ CREATE TABLE IF NOT EXISTS research_reports (
 CREATE INDEX IF NOT EXISTS idx_research_reports_created
     ON research_reports (created_at DESC, id DESC);
 
+CREATE TABLE IF NOT EXISTS market_analyses (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    symbol TEXT NOT NULL DEFAULT '',
+    market_type TEXT NOT NULL DEFAULT '',
+    timeframe TEXT NOT NULL DEFAULT '',
+    status TEXT NOT NULL CHECK (status IN ('complete', 'partial', 'failed')),
+    result_json TEXT NOT NULL,
+    charts_json TEXT NOT NULL,
+    created_at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_market_analyses_created
+    ON market_analyses (created_at DESC, id DESC);
+
 CREATE TABLE IF NOT EXISTS notes (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     title TEXT NOT NULL DEFAULT '',

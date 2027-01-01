@@ -212,17 +212,17 @@ def pull_model(base_url, model, timeout=1800):
         raise OllamaError(f"Cannot reach Ollama at {normalize_base_url(base_url)}. Make sure it is running.") from error
 
 
-def ocr_image(base_url, model, image_bytes, mime_type="image/png", timeout=300, num_ctx=None, think=False):
+def ocr_image(base_url, model, image_bytes, mime_type="image/png", timeout=300, num_ctx=None, think=False, prompt=None, keep_alive=0):
     """Extract visible text from one image with an installed vision model."""
     if len(image_bytes) > 12 * 1024 * 1024:
         raise OllamaError("Image is too large for OCR (maximum 12 MB).")
     payload = {
         "model": model,
         "stream": False,
-        "keep_alive": 0,
+        "keep_alive": keep_alive,
         "messages": [{
             "role": "user",
-            "content": "Transcribe all visible text in reading order. Preserve line breaks and table rows where possible. Return only the transcription; do not summarize.",
+            "content": prompt or "Transcribe all visible text in reading order. Preserve line breaks and table rows where possible. Return only the transcription; do not summarize.",
             "images": [base64.b64encode(image_bytes).decode("ascii")],
         }],
         "options": {"temperature": 0, "num_ctx": normalize_num_ctx(num_ctx or DEFAULT_NUM_CTX)},
@@ -241,7 +241,7 @@ def ocr_image(base_url, model, image_bytes, mime_type="image/png", timeout=300, 
         raise OllamaError(f"OCR request failed: {error}") from error
 
 
-def describe_image(base_url, model, image_bytes, prompt, mime_type="image/png", timeout=300, num_ctx=None, temperature=0.2, history=None, think=False, include_thinking=False):
+def describe_image(base_url, model, image_bytes, prompt, mime_type="image/png", timeout=300, num_ctx=None, temperature=0.2, history=None, think=False, include_thinking=False, keep_alive=None):
     """Ask a vision model about an image and yield answer chunks.
 
     ``history`` holds earlier turns about the same image as
@@ -265,7 +265,7 @@ def describe_image(base_url, model, image_bytes, prompt, mime_type="image/png", 
         "model": model,
         "messages": messages,
         "stream": True,
-        "keep_alive": VISION_KEEP_ALIVE,
+        "keep_alive": VISION_KEEP_ALIVE if keep_alive is None else keep_alive,
         "options": {"temperature": temperature, "num_ctx": normalize_num_ctx(num_ctx or DEFAULT_NUM_CTX)},
     }
     if think is not None:
@@ -348,7 +348,19 @@ def _open_chat_with_think_fallback(base_url, payload, timeout, model, accept="ap
         raise OllamaError(_friendly_error(detail or f"Ollama HTTP {error.code}.", model)) from error
 
 
-def stream_chat(base_url, model, messages, temperature=0.7, timeout=300, include_thinking=False, think=False, num_ctx=None, metrics_callback=None):
+def stream_chat(
+    base_url,
+    model,
+    messages,
+    temperature=0.7,
+    timeout=300,
+    include_thinking=False,
+    think=False,
+    num_ctx=None,
+    metrics_callback=None,
+    response_format=None,
+    num_predict=None,
+):
     """Yield answer chunks, and optionally separate reasoning chunks."""
     request_started = time.perf_counter()
 
@@ -363,6 +375,16 @@ def stream_chat(base_url, model, messages, temperature=0.7, timeout=300, include
         "keep_alive": DEFAULT_KEEP_ALIVE,
         "options": {"temperature": temperature, "num_ctx": normalize_num_ctx(num_ctx or DEFAULT_NUM_CTX)},
     }
+    if response_format is not None:
+        payload["format"] = response_format
+    if num_predict is not None:
+        if (
+            isinstance(num_predict, bool)
+            or not isinstance(num_predict, int)
+            or num_predict < 1
+        ):
+            raise ValueError("num_predict must be a positive integer.")
+        payload["options"]["num_predict"] = num_predict
     if think is not None:
         payload["think"] = bool(think)
 

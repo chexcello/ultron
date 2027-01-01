@@ -1,12 +1,13 @@
 # ULTRON
 
-ULTRON is a local AI workspace for chat, research, vision, audio transcription, image generation, writing, planning, and notes. It runs models locally via [Ollama](https://ollama.com), [faster-whisper](https://github.com/SYSTRAN/faster-whisper), and [stable-diffusion.cpp](https://github.com/leejet/stable-diffusion.cpp), storing all workspace data in a local SQLite database.
+ULTRON is a local AI workspace for chat, research, market chart analysis, vision, audio transcription, image generation, writing, planning, and notes. It runs models via [Ollama](https://ollama.com), [faster-whisper](https://github.com/SYSTRAN/faster-whisper), and [stable-diffusion.cpp](https://github.com/leejet/stable-diffusion.cpp), storing workspace data in a local SQLite database.
 
 ## Features
 
 - **Chat:** Talk to a local model, search your workspace, and manage saved ULTRON data. Optional DuckDuckGo web search is available for current information.
 - **Deep Research:** Search the web, read sources, and save cited Markdown reports to the research library.
 - **Vision:** Upload, drop, or paste an image (with zoom and full-screen view) and ask questions about it. Includes one-click actions to describe, extract text, explain charts or screenshots, summarize, write alt text, or spot issues. Large images resize automatically, and conversations can be saved to Documents.
+- **Market Analysis:** Analyze up to five PNG, JPG, or WebP financial chart screenshots with local OCR, vision, and reasoning models. Review trends, market structure, visible patterns, competing bullish and bearish scenarios, uncertainty, approximate visual annotations, and saved history. Compare distinct, confidently matched timeframes. Optional OHLCV CSV files enable actual EMA, RSI, MACD, ATR, volume, swing, and price-zone calculations.
 - **Audio:** Play recordings with a waveform, skip, and speed controls, and transcribe speech locally in its original language with timestamped lines. Click any line to jump to that moment, search the transcript, export as TXT, SRT, or VTT, or save to Documents.
 - **Image Gen:** Generate images locally from text prompts with live step-by-step progress, cancel support, prompt/seed reuse, and a local gallery.
 - **Documents:** Write and edit documents, import text/Word/PDF files, and extract text from images and scanned PDFs (up to 20 pages) via OCR.
@@ -31,7 +32,7 @@ ULTRON is a local AI workspace for chat, research, vision, audio transcription, 
    ultron
    ```
 4. Open <http://localhost:5000> in your browser.
-5. *(Optional)* Install the OCR and Vision models in **Settings → AI engine**, a Whisper model in **Settings → Audio transcription**, and an image model in **Settings → Image generation**.
+5. *(Optional)* Install OCR and Vision models in **Settings → AI engine**. For **Market Analysis**, install all three required models listed below. A Whisper model in **Settings → Audio transcription** and an image model in **Settings → Image generation** are optional.
 
 ---
 
@@ -60,7 +61,7 @@ This clones ULTRON into `~/ultron`, installs the local image engine (pass `ULTRO
 
 ## Models & engines
 
-### Ollama models (Chat, OCR, Vision)
+### Ollama models (Chat, OCR, Vision, Market Analysis)
 
 | Purpose | Recommended model | Install command |
 | --- | --- | --- |
@@ -68,7 +69,19 @@ This clones ULTRON into `~/ultron`, installs the local image engine (pass `ULTRO
 | **OCR** (images & scanned PDFs) | `openbmb/minicpm-ocr1.0` | `ollama pull openbmb/minicpm-ocr1.0` |
 | **Vision** (Vision tab) | `openbmb/minicpm-v4.6` | `ollama pull openbmb/minicpm-v4.6` |
 
-You can also pull these from **Settings → AI engine** or pick any other installed Ollama model (if no model is configured yet, ULTRON defaults to `gemma3:1b` until you choose one in Settings). Existing conversations keep their own selected model, and the Vision model is only loaded while answering in the Vision tab.
+You can also pull these from **Settings → AI engine** or pick any other installed Ollama model (if no model is configured yet, ULTRON defaults to `gemma3:1b` until you choose one in Settings). Existing conversations keep their own selected model. The configurable Vision model serves the Vision tab; Market Analysis uses its separate fixed models below.
+
+### Market Analysis models
+
+Market Analysis requires all three of these exact Ollama models; its model choices are separate from the configurable general OCR and Vision selectors:
+
+| Role | Required model | Install command |
+| --- | --- | --- |
+| **Reasoning** | `openbmb/minicpm5-2b` | `ollama pull openbmb/minicpm5-2b` |
+| **OCR** | `openbmb/minicpm-ocr1.0` | `ollama pull openbmb/minicpm-ocr1.0` |
+| **Chart vision** | `openbmb/minicpm-v4.6` | `ollama pull openbmb/minicpm-v4.6` |
+
+Install them from **Settings → AI engine → Market Analysis required models** or with the commands above. They are not downloaded automatically, and analysis is unavailable until all three are installed.
 
 ### Local image engine (`stable-diffusion.cpp`)
 
@@ -123,6 +136,7 @@ If GPU inference fails (missing drivers/libraries or insufficient VRAM), image g
 
 - **Web app:** Run `ultron` (or `./run.sh` from a clone) and open <http://localhost:5000>.
   - **Documents & OCR:** Click **IMPORT** in **Documents** (or use the paperclip button in **Chat**) to import text files, Word documents, PDFs, or PNG/JPG/WebP images. Scanned PDFs (up to 20 pages) and images are transcribed via OCR.
+  - **Market Analysis:** Open **Market Analysis**, add PNG/JPG/WebP charts (up to five; 11 MB combined image payload), choose the market, and optionally enter a symbol or each chart's timeframe. Attach a per-chart OHLCV CSV (3 MB combined limit) when you have actual candle data; the engine validates it before calculating indicators. Chart screenshots alone provide visual estimates, not numerical indicator calculations. Different symbols, repeated timeframes, or uncertain timeframe matches prevent a combined multi-timeframe assessment. Analyses and original screenshots are kept in local history until deleted; analysis is informational, not a trading recommendation.
   - **Audio:** Open **Audio**, select a recording (MP3, WAV, M4A, AAC, OGG, OPUS, FLAC, WebM, MP4, etc., up to 512 MB), choose a model, and click **Transcribe**.
   - **Image Gen:** Open **Image Gen**, enter a prompt, and press `Ctrl+Enter` or click **Generate**. Use **Advanced settings** for size (`256`–`768`), steps, guidance, sampler, seed (`-1` for random), and **Low memory mode**.
 - **Terminal coding agent (`ultron-agent`):**
@@ -173,6 +187,8 @@ If GPU inference fails (missing drivers/libraries or insufficient VRAM), image g
 - **Ollama connection failed:** Ensure Ollama is running and check the URL in **Settings → AI engine** (default `http://localhost:11434`).
 - **Model not found:** Install the model in Settings or run `ollama pull MODEL_NAME`.
 - **OCR failed:** Verify the OCR model (`openbmb/minicpm-ocr1.0` by default) is installed and Ollama is reachable.
+- **Market Analysis unavailable:** Open **Settings → AI engine** and install the listed Market Analysis reasoning, OCR, and Vision models. Check that the selected Ollama endpoint can reach them.
+- **Market Analysis cannot calculate indicators:** Supply an OHLCV CSV with timestamp (optional), open, high, low, close, and optional volume columns. Screenshot-only charts do not contain machine-readable candle data.
 - **Audio tab says `faster-whisper` is not installed:** Restart with `./run.sh` or run `.venv/bin/pip install -r requirements.txt`.
 - **Audio model download failed:** Check your connection and click **Install** again to resume.
 - **Audio file could not be read:** Convert the file to MP3 or WAV and retry.

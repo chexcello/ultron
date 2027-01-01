@@ -26,6 +26,7 @@ from ..constants import (
     DEFAULT_OCR_MODEL,
     DEFAULT_SETTINGS,
     DEFAULT_VISION_MODEL,
+    MARKET_REASONING_MODEL,
     FONTS,
     THEMES,
     format_num_ctx,
@@ -102,6 +103,15 @@ def index():
         settings["default_model"] = default_model
     ocr_model = ollama.full_model_name(settings.get("ocr_model") or DEFAULT_OCR_MODEL)
     vision_model = ollama.full_model_name(settings.get("vision_model") or DEFAULT_VISION_MODEL)
+    market_models = {
+        "reasoning": MARKET_REASONING_MODEL,
+        "ocr": DEFAULT_OCR_MODEL,
+        "vision": DEFAULT_VISION_MODEL,
+    }
+    market_model_status = {
+        role: any(ollama.same_model(model["id"], model_id) for model in models)
+        for role, model_id in market_models.items()
+    }
     counts = {
         table: db.execute(f"SELECT COUNT(*) FROM {table}").fetchone()[0]
         for table in TABLES
@@ -120,6 +130,8 @@ def index():
         default_model=default_model,
         ocr_model=ocr_model,
         vision_model=vision_model,
+        market_models=market_models,
+        market_model_status=market_model_status,
         ocr_models=ollama.role_model_options(models, ocr_model, DEFAULT_OCR_MODEL),
         vision_models=ollama.role_model_options(models, vision_model, DEFAULT_VISION_MODEL),
         context_sizes=_context_size_options(settings.get("num_ctx")),
@@ -335,6 +347,7 @@ def ollama_pull():
     permitted = {
         settings.get("default_model", DEFAULT_MODEL),
         "openbmb/minicpm5-2b",
+        MARKET_REASONING_MODEL,
         settings.get("ocr_model") or DEFAULT_OCR_MODEL,
         settings.get("vision_model") or DEFAULT_VISION_MODEL,
         DEFAULT_OCR_MODEL,
