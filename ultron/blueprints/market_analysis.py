@@ -226,7 +226,7 @@ def _reasoning_messages(market_type, symbol, charts, can_compare):
         '"multi_timeframe":{"alignment":"...","higher_timeframe":"...","lower_timeframe":"...","conflicts":["..."]},'
         '"chart_assessments":[{"chart_index":0,"trend":"...","market_structure":"...","momentum":"...",'
         '"price_action":["..."],"patterns":["..."],"supporting_evidence":["..."],"conflicting_evidence":["..."]}],'
-        '"uncertainties":["..."]}. Include every chart with its integer index. Only compare timeframes "
+        '"uncertainties":["..."]}. Include every chart with its integer index. Only compare timeframes "'
         "when compare_timeframes is true. If identifiers conflict or evidence is weak, prefer Neutral "
         "or Wait / No Clear Setup. This is informational analysis, not a trading recommendation."
     )
