@@ -41,6 +41,8 @@ class DescribeImageTests(unittest.TestCase):
         self.assertEqual(len(payload["messages"]), 1)
         self.assertEqual(payload["messages"][0]["content"], "What now?")
         self.assertIn("images", payload["messages"][0])
+        self.assertEqual(payload["keep_alive"], ollama.VISION_KEEP_ALIVE)
+        self.assertEqual(ollama.VISION_KEEP_ALIVE, "5m")
         self.assertIs(payload["think"], False)
 
     def test_ocr_and_describe_fall_back_when_model_rejects_think(self):

@@ -1833,8 +1833,168 @@ def _handle_local_command(agent, prompt):
 # Interactive curses interface
 # ---------------------------------------------------------------------------
 
+_MARKDOWN_INLINE = re.compile(
+    r"(`[^`]+`|\*\*[^*]+\*\*|__[^_]+__|\*[^*]+\*|_[^_]+_|"
+    r"~~[^~]+~~|\+\+[^+]+\+\+|\[[^\]]+\]\(((?:https?://|/)[^)\s]+)\))"
+)
+
+
+def _inline_markdown_spans(text, block_style="normal"):
+    spans = []
+    cursor = 0
+
+    def append(value, style="normal"):
+        styles = frozenset(
+            item for item in (block_style, style) if item != "normal"
+        )
+        if value:
+            spans.append((value, styles))
+
+    for match in _MARKDOWN_INLINE.finditer(text):
+        if match.start() > cursor:
+            append(text[cursor:match.start()])
+        token = match.group()
+        if token.startswith("`"):
+            append(token[1:-1], "code")
+        elif token.startswith(("**", "__")):
+            append(token[2:-2], "bold")
+        elif token.startswith(("~~", "++")):
+            append(token[2:-2], "strike" if token.startswith("~~") else "underline")
+        elif token.startswith(("*", "_")):
+            append(token[1:-1], "italic")
+        else:
+            link = re.match(r"^\[([^\]]+)\]\(([^)]+)\)$", token)
+            if link:
+                append(f"{link.group(1)} <{link.group(2)}>", "link")
+            else:
+                append(token)
+        cursor = match.end()
+    if cursor < len(text):
+        append(text[cursor:])
+    return spans
+
+
+def _wrap_markdown_spans(spans, width):
+    chars = [
+        (character, styles)
+        for value, styles in spans
+        for character in value
+    ]
+    if not chars:
+        return [("", ())]
+
+    rows = []
+    while chars:
+        cut = min(width, len(chars))
+        if cut < len(chars):
+            whitespace = next(
+                (index for index in range(cut - 1, 0, -1) if chars[index][0].isspace()),
+                None,
+            )
+            if whitespace is not None:
+                cut = whitespace
+        row_chars = chars[:cut]
+        while row_chars and row_chars[-1][0].isspace():
+            row_chars.pop()
+        grouped = []
+        for character, styles in row_chars:
+            if grouped and grouped[-1][1] == styles:
+                grouped[-1] = (grouped[-1][0] + character, styles)
+            else:
+                grouped.append((character, styles))
+        rows.append(("".join(value for value, _styles in grouped), tuple(grouped)))
+        chars = chars[cut:]
+        while chars and chars[0][0].isspace():
+            chars.pop(0)
+    return rows
+
+
+def _assistant_markdown_rows(text, wrap_width):
+    """Render common Markdown blocks and inline styles into terminal rows."""
+    lines = str(text).replace("\r\n", "\n").replace("\r", "\n").split("\n")
+    rows = []
+    in_code = False
+    for line in lines:
+        fence = re.match(r"^```\s*([\w.+-]*)\s*$", line)
+        if fence:
+            if not in_code:
+                rows.append(("code_label", fence.group(1) or "Code", ()))
+            in_code = not in_code
+            continue
+        if in_code:
+            spans = _inline_markdown_spans(line, "code_block")
+            rows.extend(
+                ("body", content, chunks)
+                for content, chunks in _wrap_markdown_spans(spans, wrap_width)
+            )
+            continue
+
+        if not line.strip():
+            rows.append(("body", "", ()))
+            continue
+        heading = re.match(r"^ {0,3}(#{1,6})\s+(.+)$", line)
+        if heading:
+            style = "heading"
+            source = heading.group(2)
+        else:
+            quote = re.match(r"^ {0,3}>\s?(.*)$", line)
+            list_item = re.match(r"^(\s*(?:[-*+]|\d+\.)\s+)(.*)$", line)
+            if quote:
+                style = "quote"
+                source = quote.group(1)
+            elif list_item:
+                style = "normal"
+                source = list_item.group(1) + list_item.group(2)
+            elif re.match(r"^\s*(?:-{3,}|_{3,}|\*{3,})\s*$", line):
+                rows.append(("rule", "─" * min(wrap_width, 32), ()))
+                continue
+            elif re.match(r"^:::(?:left|center|right)\s*$", line):
+                continue
+            else:
+                style = "normal"
+                source = line
+
+        spans = _inline_markdown_spans(source, style)
+        rows.extend(
+            ("body", content, chunks)
+            for content, chunks in _wrap_markdown_spans(spans, wrap_width)
+        )
+    return rows
+
+
+def _markdown_curses_attr(curses, styles):
+    attr = curses.A_NORMAL
+    if styles & {"heading", "bold"}:
+        attr |= curses.A_BOLD
+    if "italic" in styles:
+        attr |= getattr(curses, "A_ITALIC", curses.A_DIM)
+    if styles & {"quote", "strike"}:
+        attr |= curses.A_DIM
+    if "code" in styles:
+        attr |= curses.A_UNDERLINE
+    if styles & {"underline", "link"}:
+        attr |= curses.A_UNDERLINE
+    if curses.has_colors():
+        if "heading" in styles or "link" in styles:
+            attr |= curses.color_pair(1)
+        elif "quote" in styles:
+            attr |= curses.color_pair(6)
+    return attr
+
+
+def _scroll_transcript(scroll_top, row_count, visible_rows, direction):
+    max_top = max(0, row_count - visible_rows)
+    current = max_top if scroll_top is None else min(max(0, scroll_top), max_top)
+    page = max(1, visible_rows - 1)
+    next_top = (
+        max(0, current - page)
+        if direction < 0 else min(max_top, current + page)
+    )
+    return None if next_top == max_top else next_top
+
+
 def _transcript_rows(snapshot, wrap_width):
-    """Lay out transcript events as (row_type, kind, text) rows for the TUI."""
+    """Lay out transcript events as (row_type, kind, text, style_spans) rows."""
     rows = []
     tools_since_user = False
     previous_kind = None
@@ -1847,39 +2007,38 @@ def _transcript_rows(snapshot, wrap_width):
             text = str(text).strip("\n")
             if not text:
                 continue
+            if tools_since_user:
+                rows.extend((("gap", "", "", None), ("gap", "", "", None)))
+                tools_since_user = False
+            previous_kind = kind
+            rows.extend(
+                (row_type, kind, content, spans)
+                for row_type, content, spans in _assistant_markdown_rows(text, wrap_width)
+            )
+            continue
         if kind == "user":
-            tools_since_user = False
-        elif kind == "assistant" and tools_since_user:
-            rows.extend((("gap", "", ""), ("gap", "", "")))
             tools_since_user = False
         elif kind == "tool":
             if previous_kind == "assistant":
                 # Two blank lines between the model's text and the
                 # tool activity that follows it.
-                rows.extend((("gap", "", ""), ("gap", "", "")))
+                rows.extend((("gap", "", "", None), ("gap", "", "", None)))
             tools_since_user = True
         previous_kind = kind
         if kind == "user" and rows:
-            rows.extend((("gap", "", ""), ("gap", "", "")))
-        in_code = False
+            rows.extend((("gap", "", "", None), ("gap", "", "", None)))
         for paragraph in str(text).splitlines() or [""]:
-            if kind == "assistant" and paragraph.lstrip().startswith("```"):
-                in_code = not in_code
-                wrapped = [paragraph]
-            elif kind == "assistant" and in_code:
-                wrapped = [paragraph]
-            else:
-                wrapped = textwrap.wrap(
-                    paragraph, wrap_width,
-                    replace_whitespace=False, drop_whitespace=False,
-                ) or [""]
+            wrapped = textwrap.wrap(
+                paragraph, wrap_width,
+                replace_whitespace=False, drop_whitespace=False,
+            ) or [""]
             if kind == "user":
-                rows.append(("padding", kind, ""))
-                rows.extend(("body", kind, part) for part in wrapped)
-                rows.append(("padding", kind, ""))
-                rows.extend((("gap", "", ""), ("gap", "", "")))
+                rows.append(("padding", kind, "", None))
+                rows.extend(("body", kind, part, None) for part in wrapped)
+                rows.append(("padding", kind, "", None))
+                rows.extend((("gap", "", "", None), ("gap", "", "", None)))
             else:
-                rows.extend(("body", kind, part) for part in wrapped)
+                rows.extend(("body", kind, part, None) for part in wrapped)
     return rows
 
 
@@ -1890,6 +2049,8 @@ def _interactive(agent):
     events_lock = threading.Lock()
     worker = None
     approval = {"current": None}
+    render_cache = {"snapshot": None, "width": None, "rows": None}
+    scroll_top = None
 
     def record_event(kind, text):
         if kind == "end":
@@ -1950,15 +2111,26 @@ def _interactive(agent):
     palette_restore = [None]
 
     def run(screen):
-        nonlocal worker
+        nonlocal worker, scroll_top
         worker_started = None
         try:
-            curses.curs_set(1)
+            curses.curs_set(0)
         except curses.error:
             pass
         curses.raw()
         screen.keypad(True)
-        screen.timeout(10)
+        if hasattr(curses, "set_escdelay"):
+            curses.set_escdelay(100)
+        mouse_events = (
+            getattr(curses, "BUTTON4_PRESSED", 0)
+            | getattr(curses, "BUTTON5_PRESSED", 0)
+        )
+        if mouse_events:
+            try:
+                curses.mousemask(mouse_events)
+            except curses.error:
+                pass
+        screen.timeout(100)
         if curses.has_colors():
             curses.start_color()
             try:
@@ -2026,8 +2198,21 @@ def _interactive(agent):
             with events_lock:
                 snapshot = list(transcript)
                 approval_request = approval["current"]
-            rows = _transcript_rows(snapshot, max(8, main_width - content_left - 2))
+            wrap_width = max(8, main_width - content_left - 2)
+            if snapshot != render_cache["snapshot"] or wrap_width != render_cache["width"]:
+                render_cache["snapshot"] = snapshot
+                render_cache["width"] = wrap_width
+                render_cache["rows"] = _transcript_rows(snapshot, wrap_width)
+            rows = render_cache["rows"]
             visible = max(1, status_row - conversation_top - 1)
+            max_scroll_top = max(0, len(rows) - visible)
+            if scroll_top is None:
+                row_start = max_scroll_top
+            else:
+                scroll_top = min(max(0, scroll_top), max_scroll_top)
+                if scroll_top == max_scroll_top:
+                    scroll_top = None
+                row_start = max_scroll_top if scroll_top is None else scroll_top
             start_row = conversation_top
             empty_state = not rows
             if empty_state:
@@ -2052,11 +2237,15 @@ def _interactive(agent):
                                    max(1, main_width - content_left - 1), muted)
                 except curses.error:
                     pass
-            for index, (row_type, kind, content) in enumerate(rows[-visible:]):
+            for index, (row_type, kind, content, spans) in enumerate(
+                rows[row_start:row_start + visible]
+            ):
                 row = start_row + index
                 if row >= status_row:
                     break
                 if kind in {"thinking", "reasoning", "tool", "status"}:
+                    attr = curses.A_DIM
+                elif row_type in {"code_label", "rule"}:
                     attr = curses.A_DIM
                 elif kind == "user":
                     attr = (curses.color_pair(2) | curses.A_BOLD) if curses.has_colors() else curses.A_BOLD
@@ -2070,7 +2259,7 @@ def _interactive(agent):
                     if row_type in {"padding", "body"} and kind == "user":
                         left_edge = max(0, content_left - 1)
                         right_edge = max(left_edge, main_width - 2)
-                        card_attr = curses.color_pair(5) if curses.has_colors() else curses.A_REVERSE
+                        card_attr = curses.color_pair(5) if curses.has_colors() else curses.A_NORMAL
                         edge_attr = curses.color_pair(6) | curses.A_BOLD if curses.has_colors() else curses.A_BOLD
                         screen.addnstr(row, left_edge, " " * (right_edge - left_edge + 1),
                                        right_edge - left_edge + 1, card_attr)
@@ -2078,6 +2267,19 @@ def _interactive(agent):
                         if row_type == "body":
                             screen.addnstr(row, left_edge + 2, content,
                                            max(1, right_edge - left_edge - 1), card_attr | curses.A_BOLD)
+                    elif spans:
+                        x = content_left
+                        max_x = max(1, main_width - content_left - 1)
+                        for segment, styles in spans:
+                            if x - content_left >= max_x:
+                                break
+                            segment_width = min(len(segment), max_x - (x - content_left))
+                            if segment_width:
+                                screen.addnstr(
+                                    row, x, segment, segment_width,
+                                    _markdown_curses_attr(curses, styles),
+                                )
+                                x += segment_width
                     else:
                         screen.addnstr(row, content_left, content, max(1, main_width - content_left - 1), attr)
                 except curses.error:
@@ -2086,7 +2288,7 @@ def _interactive(agent):
                 status = "Approval required · Y to allow · N to deny · Ctrl+C to cancel"
             elif worker and worker.is_alive():
                 elapsed = max(0, int(time.monotonic() - (worker_started or time.monotonic())))
-                animation_frame = int(time.monotonic() * 12)
+                animation_frame = int(time.monotonic() * 8)
                 spinner_frames = ("⠋", "⠙", "⠹", "⠸", "⠼", "⠴", "⠦", "⠧", "⠇", "⠏")
                 spinner = spinner_frames[animation_frame % len(spinner_frames)]
                 bar_width = min(10, max(4, main_width - 42))
@@ -2113,25 +2315,38 @@ def _interactive(agent):
                     box_x = content_left
                     box_width = max(1, min(main_width - content_left - 1, width - content_left - 1))
                     input_left = box_x + 2
-                    available = max(1, box_width - 3)
-                    start = max(0, cursor - available + 1)
-                    visible_input = line[start:start + available]
-                    card_attr = curses.color_pair(5) if curses.has_colors() else curses.A_REVERSE
+                    card_attr = curses.color_pair(5) if curses.has_colors() else curses.A_NORMAL
                     edge_attr = curses.color_pair(6) | curses.A_BOLD if curses.has_colors() else curses.A_BOLD
                     for fill_row in range(composer_top, min(height, composer_top + 3)):
                         screen.addnstr(fill_row, box_x, " " * box_width, box_width, card_attr)
                         screen.addstr(fill_row, box_x, "┃", edge_attr)
                     if not line:
-                        screen.addnstr(input_row, input_left, "Ask anything…", max(1, box_width - 3), card_attr | muted)
+                        screen.addstr(input_row, input_left, "│", edge_attr)
+                        screen.addnstr(
+                            input_row, input_left + 1, "Ask anything…",
+                            max(1, box_width - 4), card_attr | muted,
+                        )
                     else:
-                        screen.addnstr(input_row, input_left, visible_input,
-                                       max(1, box_width - 3), card_attr | curses.A_BOLD)
-                    cursor_x = min(box_x + box_width - 1, input_left + cursor - start)
+                        available = max(1, box_width - 4)
+                        start = max(0, cursor - available + 1)
+                        visible_input = line[start:start + available]
+                        cursor_offset = min(cursor - start, len(visible_input))
+                        rendered_input = (
+                            visible_input[:cursor_offset]
+                            + "│"
+                            + visible_input[cursor_offset:]
+                        )
+                        screen.addnstr(
+                            input_row, input_left, rendered_input,
+                            max(1, box_width - 3), card_attr | curses.A_BOLD,
+                        )
                     screen.addnstr(min(height - 1, composer_top + 3), box_x + 1, "Build · Ultron Agent",
                                    max(1, box_width - 1), muted)
-                footer = f"{Path.cwd()}   ·   F2 thinking   ·   /clear new conversation   ·   Ctrl+C stop/exit"
+                footer = (
+                    f"{Path.cwd()}   ·   PgUp/PgDn scroll   ·   F2 thinking   ·   "
+                    "/clear new conversation   ·   Ctrl+C stop/exit"
+                )
                 screen.addnstr(height - 1, content_left, footer, max(1, main_width - content_left - 1), muted)
-                screen.move(input_row, max(0, min(width - 1, cursor_x)))
             except curses.error:
                 pass
             screen.refresh()
@@ -2162,7 +2377,27 @@ def _interactive(agent):
                         with events_lock:
                             transcript.append(("status", "Permission denied. The action was not run."))
                 continue
-            if key == curses.KEY_F2:
+            scroll_direction = (
+                -1 if key == curses.KEY_PPAGE
+                else 1 if key == curses.KEY_NPAGE
+                else 0
+            )
+            if key == getattr(curses, "KEY_MOUSE", None):
+                try:
+                    mouse_state = curses.getmouse()[4]
+                except curses.error:
+                    mouse_state = 0
+                if mouse_state & getattr(curses, "BUTTON4_PRESSED", 0):
+                    scroll_direction = -1
+                elif mouse_state & getattr(curses, "BUTTON5_PRESSED", 0):
+                    scroll_direction = 1
+            if scroll_direction:
+                row_count = len(render_cache["rows"] or ())
+                visible_rows = max(1, status_row - conversation_top - 1)
+                scroll_top = _scroll_transcript(
+                    scroll_top, row_count, visible_rows, scroll_direction
+                )
+            elif key == curses.KEY_F2:
                 if getattr(agent, "thinking_supported", False):
                     agent.thinking = not agent.thinking
                     with events_lock:

@@ -107,7 +107,7 @@ Whisper models download from Hugging Face into `instance/models/audio/` when you
 | **Medium** | ~1.5 GB | Slow on CPU; needs several GB of free RAM. |
 | **Large (v3)** | ~3.1 GB | Very slow on CPU; best on strong hardware. |
 
-Transcription runs on CPU with `INT8` by default (or on an NVIDIA GPU with `FLOAT16` if CUDA 12 cuBLAS/cuDNN libraries are already installed). One Whisper model is kept loaded for 5 minutes after transcription (configurable via `ULTRON_AUDIO_KEEP_ALIVE`), and ULTRON asks Ollama to release OCR/vision models before loading it.
+Transcription runs on CPU with `INT8` by default (or on an NVIDIA GPU with `FLOAT16` if CUDA 12 cuBLAS/cuDNN libraries are already installed). The Whisper model unloads immediately after each transcription by default; set `ULTRON_AUDIO_KEEP_ALIVE` (seconds) to keep it loaded for reuse. ULTRON asks Ollama to release OCR/vision models before loading it.
 
 ### GPU acceleration
 
@@ -148,7 +148,7 @@ If GPU inference fails (missing drivers/libraries or insufficient VRAM), image g
 | `ULTRON_IMAGES_DIR` | Directory for generated images | `instance/images` |
 | `ULTRON_ENGINE_THREADS` | CPU threads for image generation | Up to `4` |
 | `ULTRON_AUDIO_MODELS_DIR` | Directory for Whisper models | `instance/models/audio` |
-| `ULTRON_AUDIO_KEEP_ALIVE` | Seconds to keep Whisper loaded after transcription (`0` unloads immediately) | `300` |
+| `ULTRON_AUDIO_KEEP_ALIVE` | Seconds to keep Whisper loaded after transcription (`0` unloads immediately) | `0` |
 | `ULTRON_AUDIO_DEVICE` | Override Whisper device (e.g. `cpu`, `cuda`) | Auto |
 | `ULTRON_AUDIO_COMPUTE_TYPE` | Override Whisper compute type (e.g. `int8`, `float16`) | Auto |
 | `ULTRON_MODEL` | Initial model for `ultron-agent` | Settings default |

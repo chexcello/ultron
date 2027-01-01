@@ -71,6 +71,9 @@ class FakeWhisperModel:
 
 class AudioTestCase(unittest.TestCase):
     def setUp(self):
+        keepalive_patch = mock.patch.dict(os.environ, {"ULTRON_AUDIO_KEEP_ALIVE": "300"})
+        keepalive_patch.start()
+        self.addCleanup(keepalive_patch.stop)
         folder = tempfile.TemporaryDirectory()
         self.addCleanup(folder.cleanup)
         self.root = os.path.join(folder.name, "audio-models")
@@ -312,19 +315,27 @@ class TranscriptionTests(AudioTestCase):
         self.assertNotIn("language", model.calls[0])  # auto-detect, no forced language
         self.unload_specialists.assert_called_once()
 
-    def test_reuses_loaded_model_and_switches_without_overlap(self):
+    def test_reuses_loaded_model_when_keepalive_is_configured(self):
         install_model(self.root, "base")
         install_model(self.root, "tiny")
-        self.transcribe()
-        self.transcribe()
-        self.assertEqual(len(FakeWhisperModel.instances), 1)
-        self.assertEqual(self.unload_specialists.call_count, 1)
-        self.transcribe(model="tiny")
+        with mock.patch.dict(os.environ, {"ULTRON_AUDIO_KEEP_ALIVE": "300"}):
+            self.transcribe()
+            self.transcribe()
+            self.assertEqual(len(FakeWhisperModel.instances), 1)
+            self.assertEqual(self.unload_specialists.call_count, 1)
+            self.transcribe(model="tiny")
         self.assertEqual(len(FakeWhisperModel.instances), 2)
         self.assertEqual(audio.runtime.loaded_model_id, "tiny")
         import gc
         gc.collect()
         self.assertEqual(FakeWhisperModel.alive, 1)
+
+    def test_unloads_immediately_by_default(self):
+        install_model(self.root, "base")
+        with mock.patch.dict(os.environ, {}, clear=True):
+            self.transcribe()
+            self.assertEqual(audio._keep_alive_seconds(), 0)
+        self.assertIsNone(audio.runtime.loaded_model_id)
 
     def test_unloads_after_idle_timeout(self):
         install_model(self.root, "base")

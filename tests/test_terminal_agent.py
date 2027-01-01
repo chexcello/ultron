@@ -1042,7 +1042,7 @@ class AgentTests(unittest.TestCase):
             ("tool", "Exploring /home/me"),
         ]
         rows = terminal_agent._transcript_rows(snapshot, 200)
-        tail = [(row_type, content) for row_type, _, content in rows[-5:]]
+        tail = [(row_type, content) for row_type, _, content, _ in rows[-5:]]
         self.assertEqual(tail, [
             ("body", "I'll create a calculator. Let me check the project."),
             ("gap", ""),
@@ -1050,6 +1050,68 @@ class AgentTests(unittest.TestCase):
             ("body", "Reviewing project /home/me"),
             ("body", "Exploring /home/me"),
         ])
+
+    def test_tui_renders_markdown_blocks_and_inline_styles(self):
+        rows = terminal_agent._assistant_markdown_rows(
+            "# Heading\n**bold** and *italic* `code` [site](https://example.com)\n"
+            "- list item\n```python\nprint('hi')\n```",
+            100,
+        )
+        self.assertEqual(rows[0][:2], ("body", "Heading"))
+        self.assertEqual(rows[1][:2], ("body", "bold and italic code site <https://example.com>"))
+        styles = {
+            text: row_styles
+            for _row_type, _content, spans in rows[:2]
+            for text, row_styles in spans
+        }
+        self.assertIn("bold", styles["bold"])
+        self.assertIn("italic", styles["italic"])
+        self.assertIn("code", styles["code"])
+        self.assertIn("link", styles["site <https://example.com>"])
+        self.assertIn("list item", rows[2][1])
+        self.assertEqual(rows[3][:2], ("code_label", "python"))
+        self.assertEqual(rows[4][:2], ("body", "print('hi')"))
+        self.assertTrue(all("code_block" in styles for _text, styles in rows[4][2]))
+
+    def test_tui_markdown_wraps_long_lines_without_losing_style(self):
+        rows = terminal_agent._assistant_markdown_rows("**hello big world**", 10)
+        self.assertEqual([content for _kind, content, _spans in rows], ["hello big", "world"])
+        self.assertTrue(all(
+            "bold" in styles
+            for _kind, _content, spans in rows
+            for _text, styles in spans
+        ))
+
+    def test_tui_code_blocks_use_normal_text_style(self):
+        from types import SimpleNamespace
+
+        fake_curses = SimpleNamespace(
+            A_NORMAL=0,
+            A_BOLD=1,
+            A_DIM=2,
+            A_UNDERLINE=4,
+            A_REVERSE=8,
+            has_colors=lambda: False,
+        )
+        attr = terminal_agent._markdown_curses_attr(fake_curses, {"code_block"})
+        self.assertEqual(attr, fake_curses.A_NORMAL)
+
+    def test_tui_transcript_paging_clamps_and_returns_to_follow_mode(self):
+        self.assertEqual(
+            terminal_agent._scroll_transcript(None, 30, 10, -1), 11
+        )
+        self.assertEqual(
+            terminal_agent._scroll_transcript(1, 30, 10, -1), 0
+        )
+        self.assertEqual(
+            terminal_agent._scroll_transcript(0, 30, 10, 1), 9
+        )
+        self.assertIsNone(
+            terminal_agent._scroll_transcript(20, 30, 10, 1)
+        )
+        self.assertIsNone(
+            terminal_agent._scroll_transcript(None, 5, 10, -1)
+        )
 
     def test_plain_output_puts_two_blank_lines_between_text_and_tools(self):
         output = []

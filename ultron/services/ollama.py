@@ -12,6 +12,7 @@ DEFAULT_BASE_URL = "http://localhost:11434"
 # web UI and the agent does not reload the model and evict its prompt cache.
 from ..constants import DEFAULT_NUM_CTX, normalize_num_ctx
 DEFAULT_KEEP_ALIVE = "30m"
+VISION_KEEP_ALIVE = "5m"
 MODEL_NAME_PATTERN = re.compile(r"[A-Za-z0-9][A-Za-z0-9._:/-]{0,119}\Z")
 
 
@@ -264,7 +265,7 @@ def describe_image(base_url, model, image_bytes, prompt, mime_type="image/png", 
         "model": model,
         "messages": messages,
         "stream": True,
-        "keep_alive": 0,
+        "keep_alive": VISION_KEEP_ALIVE,
         "options": {"temperature": temperature, "num_ctx": normalize_num_ctx(num_ctx or DEFAULT_NUM_CTX)},
     }
     if think is not None:

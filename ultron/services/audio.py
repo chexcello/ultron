@@ -7,8 +7,8 @@ vision models. This module owns three things:
 * the catalog of Whisper sizes Ultron offers,
 * installing / cancelling / uninstalling them on explicit request, with real
   byte progress read from disk, and
-* a single lazily loaded ``WhisperModel`` that is reused for back-to-back
-  transcriptions and unloaded after it sits idle. It runs on an NVIDIA GPU
+* a single lazily loaded ``WhisperModel`` that unloads after each transcription
+  by default, with optional keep-alive for back-to-back use. It runs on an NVIDIA GPU
   (CUDA, FLOAT16) when one is available and allowed in Settings, and on the
   CPU (INT8) otherwise, falling back to the CPU if the GPU cannot be used.
 """
@@ -383,9 +383,9 @@ def uninstall(root, model_id):
 
 def _keep_alive_seconds():
     try:
-        return max(0.0, float(os.environ.get("ULTRON_AUDIO_KEEP_ALIVE", "300")))
+        return max(0.0, float(os.environ.get("ULTRON_AUDIO_KEEP_ALIVE", "0")))
     except ValueError:
-        return 300.0
+        return 0.0
 
 
 class WhisperRuntime:
