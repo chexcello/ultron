@@ -6,7 +6,9 @@
   <div>
     <span class="label label--muted">WORKSPACE / VISION</span>
     <h1 class="page-head__title">Vision<span class="accent">.</span></h1>
-    <p class="page-head__desc">Upload, drop, or paste an image, then ask the local vision model about it. Use a quick action or ask follow-up questions in the conversation. Ollama may keep the model loaded for up to 5 minutes so follow-up questions start faster.</p>
+    <p class="page-head__desc">Upload, drop, or paste an image, then ask your AI model about it. Use a quick action or ask follow-up questions in the conversation. Vision uses the same model as Chat and OCR, so it's already loaded when you switch between them.</p>
+    {% if vision_override %}<p class="engine-check__state">Vision uses a separate model from an earlier setup. You can switch it to the AI model in <a href="{{ url_for('settings.index') }}#ai-model">Settings</a>.</p>{% endif %}
+    {% if image_problem %}<p class="engine-check__state is-error">{{ image_problem }}</p>{% endif %}
   </div>
   <div class="page-head__actions">
     <span class="count-badge">{{ vision_model }}</span>
@@ -84,7 +86,7 @@
     <div class="vision-thread" id="vision-thread" aria-live="polite">
       <div class="vision-answer__empty vision-thread__empty" id="vision-empty">
         <p>Pick an image, then choose a quick action or type a question below. You can keep asking follow-up questions about the same image.</p>
-        <p class="vision-thread__tip">On low-end PCs, close other heavy model tasks while Vision is answering.</p>
+        <p class="vision-thread__tip">Large photos are scaled down before they reach the model, so answers start sooner and use less memory.</p>
       </div>
     </div>
 

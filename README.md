@@ -4,7 +4,8 @@ ULTRON is a local AI workspace for chat, research, vision, audio transcription, 
 
 ## Features
 
-- **Chat:** Talk to a local model, search your workspace, and manage saved ULTRON data. Optional DuckDuckGo web search is available for current information.
+- **One AI model:** A single Qwen3.5 model handles Chat, Vision, and OCR, so all three share one loaded copy. Pick 2B, 4B, or 9B in Settings to match your computer.
+- **Chat:** Talk to the local AI model, search your workspace, and manage saved ULTRON data. Optional DuckDuckGo web search is available for current information.
 - **Deep Research:** Search the web, read sources, and save cited Markdown reports to the research library.
 - **Vision:** Upload, drop, or paste an image (with zoom and full-screen view) and ask questions about it. Includes one-click actions to describe, extract text, explain charts or screenshots, summarize, write alt text, or spot issues. Large images resize automatically, and conversations can be saved to Documents.
 - **Audio:** Play recordings with a waveform, skip, and speed controls, and transcribe speech locally in its original language with timestamped lines. Click any line to jump to that moment, search the transcript, export as TXT, SRT, or VTT, or save to Documents.
@@ -18,9 +19,9 @@ ULTRON is a local AI workspace for chat, research, vision, audio transcription, 
 
 ## Quick start
 
-1. **Install [Ollama](https://ollama.com/download)** and pull a chat model (for example, the recommended `openbmb/minicpm5-2b`):
+1. **Install [Ollama](https://ollama.com/download)** and pull the recommended AI model, Qwen3.5 2B (you can also install it later from **Settings → AI engine**):
    ```bash
-   ollama pull openbmb/minicpm5-2b
+   ollama pull qwen3.5:2b
    ```
 2. **Install ULTRON** (Linux / macOS):
    ```bash
@@ -31,7 +32,7 @@ ULTRON is a local AI workspace for chat, research, vision, audio transcription, 
    ultron
    ```
 4. Open <http://localhost:5000> in your browser.
-5. *(Optional)* Install the OCR and Vision models in **Settings → AI engine**, a Whisper model in **Settings → Audio transcription**, and an image model in **Settings → Image generation**.
+5. *(Optional)* Install a larger AI model in **Settings → AI engine**, a Whisper model in **Settings → Audio transcription**, and an image model in **Settings → Image generation**. Nothing downloads until you click **Install**.
 
 ---
 
@@ -60,15 +61,25 @@ This clones ULTRON into `~/ultron`, installs the local image engine (pass `ULTRO
 
 ## Models & engines
 
-### Ollama models (Chat, OCR, Vision)
+### AI model (Chat, Vision, OCR)
 
-| Purpose | Recommended model | Install command |
-| --- | --- | --- |
-| **Chat** | `openbmb/minicpm5-2b` | `ollama pull openbmb/minicpm5-2b` |
-| **OCR** (images & scanned PDFs) | `openbmb/minicpm-ocr1.0` | `ollama pull openbmb/minicpm-ocr1.0` |
-| **Vision** (Vision tab) | `openbmb/minicpm-v4.6` | `ollama pull openbmb/minicpm-v4.6` |
+ULTRON uses one Ollama model for Chat, the Vision tab, and OCR of images and scanned PDFs. The default is **Qwen3.5 2B**; choose another size in **Settings → AI engine → AI model** and all three features switch together. Because every feature uses the same model and the same settings, Ollama keeps just one copy in memory, and switching between Chat, Vision, and document import doesn't reload it.
 
-You can also pull these from **Settings → AI engine** or pick any other installed Ollama model (if no model is configured yet, ULTRON defaults to `gemma3:1b` until you choose one in Settings). Existing conversations keep their own selected model, and the Vision model is only loaded while answering in the Vision tab.
+| Model | Tier | Download | Memory guide | Install command |
+| --- | --- | --- | --- | --- |
+| **Qwen3.5 2B** (recommended) | Most computers | ~2.7 GB | 8 GB RAM | `ollama pull qwen3.5:2b` |
+| **Qwen3.5 4B** | Stronger hardware | ~3.3 GB | 16 GB RAM | `ollama pull qwen3.5:4b` |
+| **Qwen3.5 9B** | High-end hardware | ~6.6 GB | 32 GB RAM or a GPU with 8 GB+ VRAM | `ollama pull qwen3.5:9b` |
+
+Download sizes are from the [Ollama library](https://ollama.com/library/qwen3.5/tags). Memory figures are a rough guide for the default 8K context, not measurements; larger context sizes need more. All three read text and images.
+
+- **Install and remove** each model from **Settings → AI engine**, with download progress. ULTRON never downloads a model or changes your choice on its own.
+- **Switching models** frees the previous one from memory when you save.
+- **Any Ollama model** that's installed can be picked too. If it can't read images, Vision and OCR say so and ask you to pick a Qwen3.5 model.
+- **Large images** are scaled down to at most 1568 px on the long side before they reach the model, which saves memory and time. Image requests run one at a time so several large images don't compete for memory; chat isn't held up behind them.
+- **Existing conversations** continue with the AI model selected in Settings.
+
+**Upgrading from an earlier version:** your saved chat model stays selected. If you had picked separate OCR or Vision models, they keep working, and **Settings → AI engine** offers to switch them to the AI model so only one model needs to be loaded. The old MiniCPM models aren't needed after that and can be removed with `ollama rm MODEL_NAME`.
 
 ### Local image engine (`stable-diffusion.cpp`)
 
@@ -107,7 +118,7 @@ Whisper models download from Hugging Face into `instance/models/audio/` when you
 | **Medium** | ~1.5 GB | Slow on CPU; needs several GB of free RAM. |
 | **Large (v3)** | ~3.1 GB | Very slow on CPU; best on strong hardware. |
 
-Transcription runs on CPU with `INT8` by default (or on an NVIDIA GPU with `FLOAT16` if CUDA 12 cuBLAS/cuDNN libraries are already installed). The Whisper model unloads immediately after each transcription by default; set `ULTRON_AUDIO_KEEP_ALIVE` (seconds) to keep it loaded for reuse. ULTRON asks Ollama to release OCR/vision models before loading it.
+Transcription runs on CPU with `INT8` by default (or on an NVIDIA GPU with `FLOAT16` if CUDA 12 cuBLAS/cuDNN libraries are already installed). The Whisper model unloads immediately after each transcription by default; set `ULTRON_AUDIO_KEEP_ALIVE` (seconds) to keep it loaded for reuse. The AI model stays loaded; only separate OCR/Vision models from an older setup are released before Whisper loads.
 
 ### GPU acceleration
 
@@ -172,7 +183,8 @@ If GPU inference fails (missing drivers/libraries or insufficient VRAM), image g
 
 - **Ollama connection failed:** Ensure Ollama is running and check the URL in **Settings → AI engine** (default `http://localhost:11434`).
 - **Model not found:** Install the model in Settings or run `ollama pull MODEL_NAME`.
-- **OCR failed:** Verify the OCR model (`openbmb/minicpm-ocr1.0` by default) is installed and Ollama is reachable.
+- **OCR or Vision says the model can't read images:** Pick a Qwen3.5 model as the AI model in **Settings → AI engine**.
+- **Ollama runs out of memory:** Pick a smaller AI model (Qwen3.5 2B), lower the context size, or close other apps.
 - **Audio tab says `faster-whisper` is not installed:** Restart with `./run.sh` or run `.venv/bin/pip install -r requirements.txt`.
 - **Audio model download failed:** Check your connection and click **Install** again to resume.
 - **Audio file could not be read:** Convert the file to MP3 or WAV and retry.

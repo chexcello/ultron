@@ -22,10 +22,7 @@ from ..constants import (
     ACCENTS,
     APP_VERSION,
     CONTEXT_SIZES,
-    DEFAULT_MODEL,
-    DEFAULT_OCR_MODEL,
     DEFAULT_SETTINGS,
-    DEFAULT_VISION_MODEL,
     FONTS,
     THEMES,
     format_num_ctx,
@@ -33,7 +30,7 @@ from ..constants import (
 )
 from ..db import get_db
 from ..helpers import clear_settings_cache, get_settings, now_str
-from ..services import audio, hardware, imagegen, ollama
+from ..services import ai_models, audio, hardware, imagegen, ollama
 
 bp = Blueprint("settings", __name__)
 
@@ -92,16 +89,13 @@ DEFAULT_SETTINGS_NUM_CTX = normalize_num_ctx(DEFAULT_SETTINGS["num_ctx"])
 def index():
     db = get_db()
     settings = get_settings()
-    models = ollama.model_options(settings.get("ollama_url"))
-    installed_ids = {model["id"] for model in models}
-    default_model = settings.get("default_model", DEFAULT_MODEL)
-    if installed_ids and default_model not in installed_ids:
-        default_model = models[0]["id"]
-        _upsert(db, "default_model", default_model)
-        db.commit()
-        settings["default_model"] = default_model
-    ocr_model = ollama.full_model_name(settings.get("ocr_model") or DEFAULT_OCR_MODEL)
-    vision_model = ollama.full_model_name(settings.get("vision_model") or DEFAULT_VISION_MODEL)
+    base_url = settings.get("ollama_url")
+    status = ollama.status(base_url)
+    installed = status["models"]
+    # The saved AI model is shown as saved, even when it isn't installed yet;
+    # it is never swapped for another model behind the user's back.
+    default_model = ai_models.ai_model(settings)
+    overrides = ai_models.overrides(settings)
     counts = {
         table: db.execute(f"SELECT COUNT(*) FROM {table}").fetchone()[0]
         for table in TABLES
@@ -116,12 +110,15 @@ def index():
         "settings.html",
         page="settings",
         page_title="Settings",
-        models=models,
+        ollama_online=status["available"],
         default_model=default_model,
-        ocr_model=ocr_model,
-        vision_model=vision_model,
-        ocr_models=ollama.role_model_options(models, ocr_model, DEFAULT_OCR_MODEL),
-        vision_models=ollama.role_model_options(models, vision_model, DEFAULT_VISION_MODEL),
+        ai_model_options=ai_models.selector_options(installed, default_model),
+        ai_lineup=ai_models.lineup_status(installed, default_model),
+        ai_model_installed=any(ollama.same_model(name, default_model) for name in installed),
+        image_problem=ai_models.image_model_problem(base_url, default_model) if status["available"] else None,
+        task_overrides=[{"task": task, "label": ai_models.TASK_LABELS[task], "model": model,
+                         "installed": any(ollama.same_model(name, model) for name in installed)}
+                        for task, model in overrides.items()],
         context_sizes=_context_size_options(settings.get("num_ctx")),
         num_ctx=normalize_num_ctx(settings.get("num_ctx")),
         counts=counts,
@@ -133,7 +130,7 @@ def index():
         image_status=imagegen.model_statuses(current_app.config["IMAGE_MODELS_DIR"]),
         image_model=settings.get("image_model") if imagegen.valid_model_id(settings.get("image_model")) else imagegen.DEFAULT_IMAGE_MODEL,
         gpu_acceleration=hardware.normalize_mode(settings.get("gpu_acceleration")),
-        thinking_supported=ollama.supports_thinking(settings.get("ollama_url"), default_model),
+        thinking_supported=ollama.supports_thinking(base_url, default_model),
         image_device=imagegen.device_status(use_gpu=hardware.gpu_allowed(settings)),
     )
 
@@ -147,26 +144,21 @@ def save():
     if len(operator_name) > 80:
         operator_name = operator_name[:80]
 
-    # With no installed models the picker is disabled and submits nothing;
-    # keep the saved model instead of replacing it with a built-in name.
-    model = (form.get("default_model") or get_settings().get("default_model") or DEFAULT_MODEL).strip()
+    # The AI model: any valid Ollama name, normally one of the Qwen3.5 tiers.
+    # A missing field keeps the saved choice. Picking a model that isn't
+    # installed is allowed; it is only downloaded from the Install button.
+    saved = get_settings()
+    previous_model = ai_models.ai_model(saved)
+    model = (form.get("default_model") or previous_model).strip()
     if not ollama.valid_model_name(model):
-        model = DEFAULT_MODEL
+        errors.append("AI model must be a valid Ollama model name.")
+        model = previous_model
 
-    # OCR and vision models: any valid Ollama model name. A missing field
-    # keeps the saved choice; an invalid one is rejected.
+    # Separate OCR / vision models exist only for older setups. They can be
+    # cleared (back to the AI model) but not newly set from the form.
     task_models = {}
-    for key, label, fallback in (
-        ("ocr_model", "OCR model", DEFAULT_OCR_MODEL),
-        ("vision_model", "Vision model", DEFAULT_VISION_MODEL),
-    ):
-        value = (form.get(key) or "").strip()
-        if not value:
-            value = get_settings().get(key) or fallback
-        elif not ollama.valid_model_name(value):
-            errors.append(f"{label} must be a valid Ollama model name.")
-            value = get_settings().get(key) or fallback
-        task_models[key] = value
+    for task, key in ai_models.OVERRIDE_KEYS.items():
+        task_models[key] = "" if form.get(f"clear_{key}") == "1" else (saved.get(key) or "")
 
     raw_url = (form.get("ollama_url") or DEFAULT_SETTINGS["ollama_url"]).strip().rstrip("/")
     if raw_url and "://" not in raw_url:
@@ -253,6 +245,7 @@ def save():
     _upsert(db, "default_model", model)
     _upsert(db, "ocr_model", task_models["ocr_model"])
     _upsert(db, "vision_model", task_models["vision_model"])
+    ai_models.migrate_settings(db)
     _upsert(db, "ollama_url", ollama_url)
     _upsert(db, "temperature", temperature)
     _upsert(db, "num_ctx", num_ctx)
@@ -273,6 +266,11 @@ def save():
     db.commit()
     clear_settings_cache()
 
+    # Only the selected AI model should stay in memory: release the one it
+    # replaced so the two are never resident together.
+    if not ollama.same_model(model, previous_model):
+        ollama.unload_model(ollama_url, previous_model, timeout=5)
+
     if wants_json:
         return jsonify(ok=True, message="Settings saved locally.")
 
@@ -284,17 +282,8 @@ def save():
 def reset_everything():
     """Delete all workspace records and restore the default settings."""
     db = get_db()
+    # Defaults include the default AI model (Qwen3.5 2B); nothing downloads.
     reset_settings = dict(DEFAULT_SETTINGS)
-    try:
-        installed_models = ollama.list_models(reset_settings["ollama_url"], timeout=1.5)
-        reset_settings["default_model"] = next(
-            (model for model in installed_models if ollama.valid_model_name(model)),
-            DEFAULT_MODEL,
-        )
-    except ollama.OllamaError:
-        # Keep reset available while Ollama is offline; the next model check can
-        # select an installed model once the engine is reachable.
-        pass
     try:
         for table in reversed(TABLES):
             db.execute(f"DELETE FROM {table}")
@@ -318,11 +307,9 @@ def ollama_status():
         requested_url,
         installed_models=result["models"],
     )
-    settings = get_settings()
-    result["ocr_options"] = ollama.role_model_options(
-        result["options"], settings.get("ocr_model") or DEFAULT_OCR_MODEL, DEFAULT_OCR_MODEL)
-    result["vision_options"] = ollama.role_model_options(
-        result["options"], settings.get("vision_model") or DEFAULT_VISION_MODEL, DEFAULT_VISION_MODEL)
+    current = ai_models.ai_model(get_settings())
+    result["ai_options"] = ai_models.selector_options(result["models"], current)
+    result["lineup"] = ai_models.lineup_status(result["models"], current)
     result["checked_at"] = datetime.now().strftime("%H:%M:%S")
     return jsonify(result)
 
@@ -332,31 +319,28 @@ def ollama_pull():
     data = request.get_json(silent=True) or {}
     model = data.get("model")
     settings = get_settings()
-    permitted = {
-        settings.get("default_model", DEFAULT_MODEL),
-        "openbmb/minicpm5-2b",
-        settings.get("ocr_model") or DEFAULT_OCR_MODEL,
-        settings.get("vision_model") or DEFAULT_VISION_MODEL,
-        DEFAULT_OCR_MODEL,
-        DEFAULT_VISION_MODEL,
-    }
-    # "name" and "name:latest" are the same model to Ollama.
+    # Installs happen only from an explicit click: a Qwen3.5 tier, the saved
+    # AI model, or a saved OCR/vision override. Updating an installed model
+    # is fine too.
+    permitted = {entry["id"] for entry in ai_models.lineup()}
+    permitted.add(ai_models.ai_model(settings))
+    permitted.update(ai_models.overrides(settings).values())
     permitted = {ollama.canonical_model(name) for name in permitted}
     base_url = settings.get("ollama_url", DEFAULT_SETTINGS["ollama_url"])
-    if ollama.canonical_model(model) not in permitted and ollama.valid_model_name(model):
-        # Re-pulling (updating) a model that is already installed is fine.
+    if ollama.valid_model_name(model) and ollama.canonical_model(model) not in permitted:
         try:
             if any(ollama.same_model(model, name) for name in ollama.list_models(base_url, timeout=1.5)):
                 permitted.add(ollama.canonical_model(model))
         except ollama.OllamaError:
             pass
-    if ollama.canonical_model(model) not in permitted or not ollama.valid_model_name(model):
-        return jsonify(error="Only the configured chat, OCR, or vision model can be installed here."), 400
+    if not ollama.valid_model_name(model) or ollama.canonical_model(model) not in permitted:
+        return jsonify(error="Only a Qwen3.5 model or the configured AI model can be installed here."), 400
 
     def generate():
         try:
             for event in ollama.pull_model(base_url, model):
                 yield "data: " + json.dumps(event, ensure_ascii=False) + "\n\n"
+            ollama.clear_capability_cache()
             yield "event: done\ndata: {}\n\n"
         except ollama.OllamaError as error:
             yield "event: error\ndata: " + json.dumps({"error": str(error)}, ensure_ascii=False) + "\n\n"
@@ -365,6 +349,25 @@ def ollama_pull():
     response.headers["Cache-Control"] = "no-cache"
     response.headers["X-Accel-Buffering"] = "no"
     return response
+
+
+@bp.post("/api/ollama/remove")
+def ollama_remove():
+    """Delete a Qwen3.5 tier from Ollama's disk (never the selected AI model)."""
+    data = request.get_json(silent=True) or {}
+    model = (data.get("model") or "").strip()
+    settings = get_settings()
+    if not ai_models.lineup_entry(model):
+        return jsonify(error="Only Qwen3.5 models can be removed here."), 400
+    if ollama.same_model(model, ai_models.ai_model(settings)):
+        return jsonify(error="This is your AI model. Pick another model and save before removing it."), 400
+    base_url = settings.get("ollama_url", DEFAULT_SETTINGS["ollama_url"])
+    try:
+        ollama.unload_model(base_url, model, timeout=5)
+        ollama.delete_model(base_url, model)
+    except ollama.OllamaError as error:
+        return jsonify(error=str(error)), 502
+    return jsonify(ok=True, message=f"{model} removed.")
 
 
 @bp.get("/settings/export")
@@ -439,6 +442,9 @@ def restore():
         backup_settings = payload.get("settings", {})
         for k, v in backup_settings.items():
             _upsert(db, k, v)
+        # Backups from before the unified AI model carry separate OCR and
+        # vision choices; fold them in the same way as at startup.
+        ai_models.migrate_settings(db)
 
         db.commit()
         clear_settings_cache()

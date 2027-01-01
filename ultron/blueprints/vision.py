@@ -1,13 +1,13 @@
-"""Vision tab: ask a local vision model about an uploaded image."""
+"""Vision tab: ask the AI model about an uploaded image."""
 
 import base64
 import json
 
 from flask import Blueprint, Response, jsonify, render_template, request, stream_with_context
 
-from ..constants import DEFAULT_VISION_MODEL
 from ..helpers import get_settings
-from ..services import ollama
+from ..services import ai_models, ollama
+from ..services.image_prep import prepare_image
 
 bp = Blueprint("vision", __name__)
 
@@ -22,13 +22,15 @@ EXT_TO_MIME = {".png": "image/png", ".jpg": "image/jpeg", ".jpeg": "image/jpeg",
 @bp.get("/vision")
 def index():
     settings = get_settings()
-    vision_model = ollama.full_model_name(settings.get("vision_model") or DEFAULT_VISION_MODEL)
+    vision_model = ai_models.task_model(settings, "vision")
     thinking_supported = ollama.supports_thinking(settings.get("ollama_url"), vision_model)
     return render_template(
         "vision.html",
         page="vision",
         page_title="Vision",
         vision_model=vision_model,
+        vision_override=bool(ai_models.override(settings, "vision")),
+        image_problem=ai_models.image_model_problem(settings.get("ollama_url"), vision_model),
         thinking_supported=thinking_supported,
     )
 
@@ -98,8 +100,12 @@ def ask():
         return jsonify(error="Image is too large (maximum 12 MB)."), 400
 
     settings = get_settings()
-    model = settings.get("vision_model") or DEFAULT_VISION_MODEL
+    model = ai_models.task_model(settings, "vision")
     base_url = settings.get("ollama_url", "http://localhost:11434")
+    problem = ai_models.image_model_problem(base_url, model)
+    if problem:
+        return jsonify(error=problem), 400
+    keep_alive = ai_models.keep_alive(settings, "vision")
     num_ctx = settings.get("num_ctx")
     temperature = min(max(float(settings.get("temperature", "0.7")), 0.0), 2.0)
     thinking = (request.form.get("thinking") or "").strip().lower() in ("1", "true", "yes", "on")
@@ -108,29 +114,32 @@ def ask():
         yield "event: meta\ndata: " + json.dumps({"model": model}, ensure_ascii=False) + "\n\n"
         chunks = []
         try:
-            for token in ollama.describe_image(
-                base_url=base_url,
-                model=model,
-                image_bytes=payload,
-                prompt=prompt,
-                mime_type=mime,
-                num_ctx=num_ctx,
-                temperature=temperature,
-                history=history,
-                think=thinking,
-                include_thinking=thinking,
-            ):
-                if isinstance(token, dict) and token.get("type") == "thinking":
-                    yield "event: thinking\ndata: " + json.dumps({"text": token.get("text", "")}, ensure_ascii=False) + "\n\n"
-                elif isinstance(token, str) and token:
-                    chunks.append(token)
-                    yield "event: token\ndata: " + json.dumps({"token": token}, ensure_ascii=False) + "\n\n"
+            image, image_mime = prepare_image(payload, mime)
+            with ollama.image_slot():
+                for token in ollama.describe_image(
+                    base_url=base_url,
+                    model=model,
+                    image_bytes=image,
+                    prompt=prompt,
+                    mime_type=image_mime,
+                    num_ctx=num_ctx,
+                    temperature=temperature,
+                    history=history,
+                    think=thinking,
+                    include_thinking=thinking,
+                    keep_alive=keep_alive,
+                ):
+                    if isinstance(token, dict) and token.get("type") == "thinking":
+                        yield "event: thinking\ndata: " + json.dumps({"text": token.get("text", "")}, ensure_ascii=False) + "\n\n"
+                    elif isinstance(token, str) and token:
+                        chunks.append(token)
+                        yield "event: token\ndata: " + json.dumps({"token": token}, ensure_ascii=False) + "\n\n"
         except ollama.OllamaError as error:
             yield "event: error\ndata: " + json.dumps({"error": str(error)}, ensure_ascii=False) + "\n\n"
             return
         answer = "".join(chunks).strip()
         if not answer:
-            yield "event: error\ndata: " + json.dumps({"error": "The vision model returned no answer."}, ensure_ascii=False) + "\n\n"
+            yield "event: error\ndata: " + json.dumps({"error": "The AI model returned no answer."}, ensure_ascii=False) + "\n\n"
             return
         yield "event: done\ndata: " + json.dumps({"answer": answer, "model": model}, ensure_ascii=False) + "\n\n"
 

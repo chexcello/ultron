@@ -7,7 +7,7 @@ from flask import Blueprint, Response, current_app, jsonify, render_template, re
 
 from ..constants import DEFAULT_SETTINGS
 from ..helpers import get_settings
-from ..services import audio, hardware
+from ..services import ai_models, audio, hardware
 
 bp = Blueprint("audio", __name__)
 
@@ -97,10 +97,9 @@ def transcribe():
         return jsonify(error=str(error)), 400
 
     base_url = settings.get("ollama_url", DEFAULT_SETTINGS["ollama_url"])
-    specialists = (
-        settings.get("ocr_model", DEFAULT_SETTINGS["ocr_model"]),
-        settings.get("vision_model", DEFAULT_SETTINGS["vision_model"]),
-    )
+    # Separate OCR/vision models, if an older setup still has them. The AI
+    # model is the chat model too, so it is never unloaded here.
+    specialists = ai_models.specialist_models(settings)
 
     def generate():
         texts = []

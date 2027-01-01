@@ -25,7 +25,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from ultron import terminal_agent
 
 
-MODEL = "openbmb/minicpm5-2b:latest"
+MODEL = "qwen3.5:2b"
 TASKS = (
     (
         "file_inspection",

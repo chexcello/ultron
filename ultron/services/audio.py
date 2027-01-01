@@ -612,7 +612,7 @@ def save_upload_to_temp(uploaded):
 
 
 def unload_ollama_specialists(base_url, models):
-    """Ask Ollama to release OCR/vision models before Whisper loads (best effort)."""
+    """Ask Ollama to release separate OCR/vision models before Whisper loads (best effort)."""
     from urllib import request as urlrequest
 
     from . import ollama

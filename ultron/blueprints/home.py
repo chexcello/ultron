@@ -4,10 +4,9 @@ from datetime import date, timedelta
 
 from flask import Blueprint, render_template
 
-from ..constants import DEFAULT_MODEL
 from ..db import get_db
 from ..helpers import get_settings, now_str
-from ..services import ollama
+from ..services import ai_models
 
 bp = Blueprint("home", __name__)
 
@@ -16,16 +15,8 @@ bp = Blueprint("home", __name__)
 def index():
     db = get_db()
     settings = get_settings()
-    model = settings.get("default_model", DEFAULT_MODEL)
-    try:
-        installed_models = ollama.list_models(settings.get("ollama_url"), timeout=1.5)
-    except ollama.OllamaError:
-        installed_models = []
-    if installed_models and model not in installed_models:
-        model = installed_models[0]
-        settings["default_model"] = model
-        db.execute("UPDATE settings SET value = ? WHERE key = 'default_model'", (model,))
-        db.commit()
+    # Show the saved AI model; Settings handles installing or switching it.
+    model = ai_models.ai_model(settings)
 
     recent_documents = db.execute(
         "SELECT * FROM documents ORDER BY updated_at DESC, id DESC LIMIT 4"

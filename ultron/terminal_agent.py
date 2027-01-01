@@ -17,7 +17,7 @@ import xml.etree.ElementTree as ET
 from urllib import request as urlrequest
 from urllib.error import HTTPError, URLError
 
-from .constants import APP_VERSION, CONTEXT_SIZES, DEFAULT_NUM_CTX, MAX_NUM_CTX, MIN_NUM_CTX, format_num_ctx, normalize_num_ctx
+from .constants import APP_VERSION, CONTEXT_SIZES, DEFAULT_MODEL, DEFAULT_NUM_CTX, MAX_NUM_CTX, MIN_NUM_CTX, format_num_ctx, normalize_num_ctx
 from .terminal_tools import (
     AgentCancelled,
     MAX_TOOL_ROUNDS,
@@ -2636,7 +2636,7 @@ def main(argv=None):
         return 0
 
     base_url = args.url.rstrip("/")
-    model = args.model or os.environ.get("ULTRON_MODEL") or defaults.get("default_model", "gemma3:1b")
+    model = args.model or os.environ.get("ULTRON_MODEL") or defaults.get("default_model") or DEFAULT_MODEL
     model_was_explicit = bool(args.model or os.environ.get("ULTRON_MODEL"))
     installed = _installed_models(base_url)
     if not model_was_explicit and installed and model not in installed:

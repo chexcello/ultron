@@ -8,7 +8,7 @@ CREATE TABLE IF NOT EXISTS settings (
 CREATE TABLE IF NOT EXISTS conversations (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     title TEXT NOT NULL DEFAULT 'New conversation',
-    model TEXT NOT NULL DEFAULT 'gemma3:1b',
+    model TEXT NOT NULL DEFAULT 'qwen3.5:2b',
     created_at TEXT NOT NULL,
     updated_at TEXT NOT NULL
 );

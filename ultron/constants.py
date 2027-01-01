@@ -3,12 +3,41 @@
 APP_NAME = "ultron"
 APP_VERSION = "0.1.0"
 
-DEFAULT_MODEL = "gemma3:1b"
-
-# Default Ollama models for image/scanned-PDF OCR and the Vision tab.
-# Both can be changed in Settings to any installed model.
-DEFAULT_OCR_MODEL = "openbmb/minicpm-ocr1.0"
-DEFAULT_VISION_MODEL = "openbmb/minicpm-v4.6"
+# One AI model powers chat, vision (the Vision tab) and OCR (image and
+# scanned-PDF import). This is the single place the model lineup is defined;
+# Settings, the README and the website follow it. Sizes are Ollama's download
+# sizes; memory figures are guidance for running the model at the default
+# 8K context, not hard limits.
+AI_MODEL_LINEUP = (
+    {
+        "id": "qwen3.5:2b",
+        "label": "Qwen3.5 2B",
+        "tier": "Recommended",
+        "audience": "Everyday computers",
+        "download": "2.7 GB",
+        "memory": "8 GB RAM",
+        "recommended": True,
+    },
+    {
+        "id": "qwen3.5:4b",
+        "label": "Qwen3.5 4B",
+        "tier": "For stronger hardware",
+        "audience": "Stronger computers",
+        "download": "3.3 GB",
+        "memory": "16 GB RAM",
+        "recommended": False,
+    },
+    {
+        "id": "qwen3.5:9b",
+        "label": "Qwen3.5 9B",
+        "tier": "For high-end hardware",
+        "audience": "High-end computers",
+        "download": "6.6 GB",
+        "memory": "32 GB RAM, or a GPU with 8 GB+ VRAM",
+        "recommended": False,
+    },
+)
+DEFAULT_MODEL = AI_MODEL_LINEUP[0]["id"]
 
 # Model context window (Ollama num_ctx). One shared setting is used by the web
 # app and the terminal agent so both reuse the same loaded model.
@@ -45,9 +74,12 @@ FONTS = ("jetbrains", "sans", "plex")
 
 DEFAULT_SETTINGS = {
     "operator_name": "Operator",
+    # The AI model: chat, vision and OCR all use it.
     "default_model": DEFAULT_MODEL,
-    "ocr_model": DEFAULT_OCR_MODEL,
-    "vision_model": DEFAULT_VISION_MODEL,
+    # Optional separate models for OCR and vision, kept only for installs that
+    # chose one before the unified model. Empty means "use the AI model".
+    "ocr_model": "",
+    "vision_model": "",
     # Local faster-whisper model for the Audio tab (not an Ollama model).
     "audio_model": "base",
     # Local stable-diffusion.cpp model for the Image tab (not an Ollama model).

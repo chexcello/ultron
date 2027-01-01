@@ -115,6 +115,10 @@ def init_db():
             (key, value),
         )
     db.execute("DELETE FROM settings WHERE key IN ('voice_enabled', 'voice_auto_speak')")
+    # Fold separate OCR/vision models from older setups into the unified AI
+    # model without changing anything the user picked (see ai_models).
+    from .services.ai_models import migrate_settings
+    migrate_settings(db)
     _setup_workspace_fts(db)
     db.commit()
 

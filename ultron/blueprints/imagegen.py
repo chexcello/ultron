@@ -7,7 +7,7 @@ from flask import (Blueprint, Response, abort, current_app, jsonify, render_temp
 
 from ..constants import DEFAULT_SETTINGS
 from ..helpers import get_settings
-from ..services import hardware, imagegen
+from ..services import ai_models, hardware, imagegen
 from ..services.audio import unload_ollama_specialists
 
 bp = Blueprint("imagegen", __name__)
@@ -103,10 +103,8 @@ def generate():
         return jsonify(error=str(error)), 400
 
     base_url = settings.get("ollama_url", DEFAULT_SETTINGS["ollama_url"])
-    specialists = (
-        settings.get("ocr_model", DEFAULT_SETTINGS["ocr_model"]),
-        settings.get("vision_model", DEFAULT_SETTINGS["vision_model"]),
-    )
+    # Separate OCR/vision models only; the AI model is the chat model too.
+    specialists = ai_models.specialist_models(settings)
     target = output_dir()
 
     def stream():

@@ -1,12 +1,12 @@
 /* Vision tab — show an image and hold a conversation about it with the
-   local vision model. */
+   local AI model (Qwen3.5 by default). */
 
 (() => {
   const app = document.getElementById("vision-app");
   if (!app) return;
 
   const $ = (id) => document.getElementById(id);
-  const model = app.dataset.model || "vision model";
+  const model = app.dataset.model || "AI model";
   const input = $("vision-image");
   const drop = $("vision-drop");
   const viewer = $("vision-viewer");
@@ -270,7 +270,7 @@
         <div class="msg__thinking-label">Thinking</div>
         <div class="msg__thinking-content"></div>
       </div>
-      <div class="vision-msg__body msg__body"><span class="vision-typing"><i></i><i></i><i></i></span> <span class="vision-msg__wait">Loading the vision model…</span></div>
+      <div class="vision-msg__body msg__body"><span class="vision-typing"><i></i><i></i><i></i></span> <span class="vision-msg__wait">Loading the AI model…</span></div>
       <div class="vision-msg__actions" hidden>
         <button class="btn btn--small" type="button" data-copy>Copy</button>
         <button class="btn btn--small" type="button" data-regenerate>Regenerate</button>
@@ -322,7 +322,7 @@
     state.controller = new AbortController();
     updateButtons();
     scrollThread();
-    setStatus("Waiting for the vision model…", "");
+    setStatus("Waiting for the AI model…", "");
 
     const started = performance.now();
     const msgEl = assistantTurn.el;
@@ -336,7 +336,7 @@
       const secs = Math.round((performance.now() - started) / 1000);
       timeEl.textContent = `${secs}s`;
       if (!firstToken && waitEl) {
-        waitEl.textContent = secs < 4 ? "Loading the vision model…" : `Looking at the image… ${secs}s`;
+        waitEl.textContent = secs < 4 ? "Loading the AI model…" : `Looking at the image… ${secs}s`;
       }
     }, 500);
 
@@ -389,7 +389,7 @@
             answer += event.data.token || "";
             if (!pending) { pending = true; requestAnimationFrame(paint); }
           } else if (event && event.name === "error") {
-            throw new Error(event.data.error || "The vision model could not answer.");
+            throw new Error(event.data.error || "The AI model could not answer.");
           } else if (event && event.name === "done") {
             answer = event.data.answer || answer;
             completed = true;
@@ -416,9 +416,9 @@
       } else {
         assistantTurn.failed = true;
         msgEl.classList.add("is-error");
-        bodyEl.textContent = stopped ? "Stopped before the model answered." : (error.message || "The vision model could not answer.");
+        bodyEl.textContent = stopped ? "Stopped before the model answered." : (error.message || "The AI model could not answer.");
       }
-      setStatus(stopped ? "Stopped." : "The vision model could not answer.", "error");
+      setStatus(stopped ? "Stopped." : "The AI model could not answer.", "error");
     } finally {
       window.clearInterval(state.timer);
       state.controller = null;

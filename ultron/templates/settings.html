@@ -121,34 +121,60 @@
           <p>Ollama runs the model locally.</p>
         </div>
       </div>
-      <div class="field">
-        <label for="default_model">Default model</label>
-        <select id="default_model" name="default_model"{% if not models %} disabled{% endif %}>
-          {% if not models %}<option value="" selected disabled>No models installed</option>{% endif %}
-          {% for model in models %}
-          <option value="{{ model.id }}"{% if settings.default_model == model.id %} selected{% endif %}>{{ model.label }} — {{ model.note }}{% if not model.installed %} · unavailable{% endif %}</option>
-          {% endfor %}
-        </select>
-        <span class="field__hint">Choose any model installed in Ollama. Used for new conversations; existing threads keep their own model.</span>
-      </div>
-      <div class="field">
-        <label for="ocr_model">OCR model</label>
-        <select id="ocr_model" name="ocr_model" data-task-model="ocr">
-          {% for model in ocr_models %}
+      <div class="field" id="ai-model">
+        <label for="default_model">AI model</label>
+        <select id="default_model" name="default_model">
+          {% for model in ai_model_options %}
           <option value="{{ model.id }}"{% if model.selected %} selected{% endif %}>{{ model.label }} — {{ model.note }}</option>
           {% endfor %}
         </select>
-        <span class="field__hint">Reads text from images and scanned PDF pages in Documents. Default: openbmb/minicpm-ocr1.0:latest. You can switch to another vision-capable model installed in Ollama.</span>
+        <span class="field__hint">One model runs Chat, Vision and OCR (image and scanned-PDF import), so all three switch together and share one loaded copy. Qwen3.5 2B is recommended for most computers. Saving a new model releases the old one from memory.</span>
+        {% if ollama_online and not ai_model_installed %}
+        <span class="engine-check__state is-error" id="ai-model-missing">{{ default_model }} isn't installed yet. Install it below; nothing downloads until you click Install.</span>
+        {% endif %}
+        {% if image_problem %}
+        <span class="engine-check__state is-error">{{ image_problem }}</span>
+        {% endif %}
       </div>
       <div class="field">
-        <label for="vision_model">Vision model</label>
-        <select id="vision_model" name="vision_model" data-task-model="vision">
-          {% for model in vision_models %}
-          <option value="{{ model.id }}"{% if model.selected %} selected{% endif %}>{{ model.label }} — {{ model.note }}</option>
+        <label>Qwen3.5 models</label>
+        <span class="field__hint">Download a model only when you click Install. Memory figures are a guide for the default 8K context; larger context sizes need more.</span>
+        <div class="audio-models" id="ai-models">
+          {% for row in ai_lineup %}
+          <div class="audio-model" data-ai-model="{{ row.id }}" data-state="{{ 'installed' if row.installed else 'not_installed' }}">
+            <div class="audio-model__info">
+              <span class="audio-model__name">{{ row.label }} <span class="audio-model__meta">· {{ row.tier }}</span></span>
+              <span class="audio-model__meta">{{ row.audience }} · {{ row.download }} download · {{ row.memory }}</span>
+            </div>
+            <span class="audio-model__state" data-role="state">{{ ('In use' if row.selected else 'Installed') if row.installed else 'Not installed' }}</span>
+            <div class="audio-model__actions">
+              <button class="btn btn--small" type="button" data-ai-action="install"{% if row.installed %} hidden{% endif %}>Install</button>
+              <button class="btn btn--small btn--danger" type="button" data-ai-action="remove"{% if not row.installed or row.selected %} hidden{% endif %}>Remove</button>
+            </div>
+            <div class="audio-model__progress" data-role="progress" hidden>
+              <div class="vision-progress__bar" data-role="bar"><span></span></div>
+              <span class="vision-progress__label" data-role="label"></span>
+            </div>
+          </div>
           {% endfor %}
-        </select>
-        <span class="field__hint">Answers questions about images in the Vision tab. Default: openbmb/minicpm-v4.6:latest. You can switch to another vision-capable model installed in Ollama.</span>
+        </div>
+        <span class="engine-check__state" id="model-pull-state" aria-live="polite"></span>
       </div>
+      {% if task_overrides %}
+      <div class="field" id="task-overrides">
+        <label>Separate models from an earlier setup</label>
+        <span class="field__hint">Before the unified AI model, these tasks had their own model. They still use it so nothing changed without you. Switching them to the AI model saves memory, because only one model then needs to be loaded.</span>
+        {% for row in task_overrides %}
+        <label class="switch-row" for="clear_{{ row.task }}_model">
+          <span class="switch-row__copy">
+            <span class="switch-row__title">{{ row.label }}: {{ row.model }}{% if not row.installed %} (not installed){% endif %}</span>
+            <span class="switch-row__desc">Turn on and save to use the AI model for {{ row.label }} instead.</span>
+          </span>
+          <input class="switch-input" type="checkbox" id="clear_{{ row.task }}_model" name="clear_{{ row.task }}_model" value="1">
+        </label>
+        {% endfor %}
+      </div>
+      {% endif %}
       <div class="field">
         <label for="ollama_url">Ollama URL</label>
         <input type="url" id="ollama_url" name="ollama_url" value="{{ settings.ollama_url }}" placeholder="http://localhost:11434" required autocomplete="off">
@@ -177,16 +203,6 @@
         <span class="field__hint">Install Ollama using its official installer for your operating system, then return here and test the connection. The browser can’t launch an OS installer itself.</span>
         <a class="btn btn--small" href="https://ollama.com/download" target="_blank" rel="noopener">Get Ollama for macOS or Linux</a>
       </div>
-      <div class="field" style="margin-top:12px;">
-        <label>Install models through Ollama</label>
-        <span class="field__hint">The chat, OCR, and vision models download only when you choose to install them. The OCR and vision buttons install the model picked above. The vision model is used only by the Vision tab.</span>
-        <div class="engine-check" style="flex-wrap:wrap;gap:8px;">
-          <button class="btn btn--small" type="button" data-pull-model="chat">Install openbmb/minicpm5-2b</button>
-          <button class="btn btn--small" type="button" data-pull-model="ocr">Install OCR model ({{ ocr_model }})</button>
-          <button class="btn btn--small" type="button" data-pull-model="vision">Install vision model ({{ vision_model }})</button>
-        </div>
-        <span class="engine-check__state" id="model-pull-state" aria-live="polite"></span>
-      </div>
     </section>
 
     <section class="panel settings-section settings-section--wide" id="gpu-settings">
@@ -203,11 +219,11 @@
           <option value="auto"{% if gpu_acceleration == 'auto' %} selected{% endif %}>Automatic — use the GPU when available</option>
           <option value="off"{% if gpu_acceleration == 'off' %} selected{% endif %}>Off — CPU only</option>
         </select>
-        <span class="field__hint">If the GPU can't be used (drivers, libraries or not enough video memory), ULTRON falls back to the CPU on its own. Chat, OCR and vision run in Ollama, which uses your GPU automatically.</span>
+        <span class="field__hint">If the GPU can't be used (drivers, libraries or not enough video memory), ULTRON falls back to the CPU on its own. The AI model (Chat, Vision and OCR) runs in Ollama, which uses your GPU automatically.</span>
       </div>
       <dl class="gpu-status">
         <div><dt>Image generation</dt><dd id="gpu-image-state">{{ image_device.detail }}</dd></div>
-        <div><dt>Chat, OCR &amp; vision</dt><dd>Ollama picks the GPU by itself.</dd></div>
+        <div><dt>AI model (Chat, Vision &amp; OCR)</dt><dd>Ollama picks the GPU by itself.</dd></div>
       </dl>
     </section>
 
@@ -216,7 +232,7 @@
         <span class="settings-section__icon">{{ icon('mic', 16) }}</span>
         <div>
           <h2>Audio transcription</h2>
-          <p>Local speech-to-text with faster-whisper. Separate from the Ollama chat, OCR, and vision models.</p>
+          <p>Local speech-to-text with faster-whisper. Separate from the Ollama AI model.</p>
         </div>
       </div>
       <div class="field">
@@ -262,7 +278,7 @@
         <span class="settings-section__icon">{{ icon('image', 16) }}</span>
         <div>
           <h2>Image generation</h2>
-          <p>Local text-to-image with stable-diffusion.cpp on your GPU or CPU. Separate from audio transcription and the Ollama models.</p>
+          <p>Local text-to-image with stable-diffusion.cpp on your GPU or CPU. Separate from audio transcription and the Ollama AI model.</p>
         </div>
       </div>
       <div class="field">

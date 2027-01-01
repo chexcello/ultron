@@ -14,10 +14,11 @@ from flask import (
     stream_with_context,
 )
 
-from ..constants import DEFAULT_OCR_MODEL, DOCUMENT_FORMATS, MAX_CHAT_ATTACHMENT_LENGTH, normalize_num_ctx
+from ..constants import DOCUMENT_FORMATS, MAX_CHAT_ATTACHMENT_LENGTH, normalize_num_ctx
 from ..db import get_db
 from ..helpers import get_settings, now_str
-from ..services import ollama
+from ..services import ai_models, ollama
+from ..services.image_prep import prepare_image
 from ..services.document_files import DOCX_MIME, make_docx, read_document
 
 bp = Blueprint("documents", __name__)
@@ -342,7 +343,7 @@ def api_assist_document(document_id):
 
     target_text = selected_text or document["content"]
     settings = get_settings()
-    model = settings.get("default_model", "gemma3:1b")
+    model = ai_models.ai_model(settings)
     temperature = min(max(float(settings.get("temperature", "0.7")), 0.0), 2.0)
     base_url = settings.get("ollama_url", "http://localhost:11434")
     num_ctx = normalize_num_ctx(settings.get("num_ctx"))
@@ -461,6 +462,23 @@ def api_export_all():
     return response
 
 
+def _ocr(settings, image, mime):
+    """Read the text in one image with the model picked for OCR (the AI model)."""
+    base_url = settings.get("ollama_url")
+    model = ai_models.task_model(settings, "ocr")
+    problem = ai_models.image_model_problem(base_url, model)
+    if problem:
+        raise ollama.OllamaError(problem)
+    image, mime = prepare_image(image, mime)
+    # One image at a time; chat keeps running on the same loaded model.
+    with ollama.image_slot():
+        return ollama.ocr_image(
+            base_url, model, image, mime,
+            num_ctx=settings.get("num_ctx"),
+            keep_alive=ai_models.keep_alive(settings, "ocr"),
+        )
+
+
 @bp.post("/api/documents/import")
 def api_import():
     db = get_db()
@@ -473,10 +491,8 @@ def api_import():
         try:
             payload = uploaded.read()
             if file_type in (".png", ".jpg", ".jpeg", ".webp"):
-                settings = get_settings()
-                model = settings.get("ocr_model") or DEFAULT_OCR_MODEL
                 mime = {".png": "image/png", ".jpg": "image/jpeg", ".jpeg": "image/jpeg", ".webp": "image/webp"}[file_type]
-                content = ollama.ocr_image(settings.get("ollama_url"), model, payload, mime, num_ctx=settings.get("num_ctx"))
+                content = _ocr(get_settings(), payload, mime)
             elif file_type == ".pdf":
                 content = read_document(filename, payload)
                 if not content.strip():
@@ -485,7 +501,6 @@ def api_import():
                     except ImportError as error:
                         raise ValueError("This scanned PDF needs the OCR dependency. Restart Ultron after updating its requirements.") from error
                     settings = get_settings()
-                    model = settings.get("ocr_model") or DEFAULT_OCR_MODEL
                     pdf = fitz.open(stream=payload, filetype="pdf")
                     if len(pdf) > 20:
                         raise ValueError("Scanned PDF OCR is limited to 20 pages per import.")
@@ -493,13 +508,14 @@ def api_import():
                     for page_number, page in enumerate(pdf, 1):
                         pixmap = page.get_pixmap(matrix=fitz.Matrix(1.5, 1.5), alpha=False)
                         image = pixmap.tobytes("png")
-                        transcription = ollama.ocr_image(settings.get("ollama_url"), model, image, num_ctx=settings.get("num_ctx"))
+                        del pixmap
+                        transcription = _ocr(settings, image, "image/png")
                         pages.append(f"## Page {page_number}\n\n{transcription}")
                     content = "\n\n".join(pages)
             else:
                 content = read_document(filename, payload)
         except ollama.OllamaError as error:
-            return jsonify(error=f"OCR failed: {error}. Install {get_settings().get('ocr_model') or DEFAULT_OCR_MODEL} from Settings first."), 503
+            return jsonify(error=f"OCR failed: {error}"), 503
         except ValueError as error:
             return jsonify(error=str(error)), 400
         fmt = "markdown" if file_type in (".md", ".markdown") else "text"

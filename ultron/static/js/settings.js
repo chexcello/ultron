@@ -54,6 +54,16 @@
         if (engineModel) engineModel.textContent = defaultModel;
       }
 
+      if (defaultModel) {
+        savedModel = defaultModel;
+        refreshAiRows();
+      }
+      // Cleared OCR/vision overrides now use the AI model.
+      if (["clear_ocr_model", "clear_vision_model"].some((key) => formData.get(key) === "1")) {
+        window.location.reload();
+        return;
+      }
+
       Ultron.toast(data.message || "Settings saved locally.", "success");
     } catch (error) {
       Ultron.toast(error.message || "Could not save settings.", "error");
@@ -84,8 +94,7 @@
         state.classList.add("is-error");
         state.textContent = "Offline — start it with: ollama serve";
         state.title = status.error || "";
-        updateModelOptions(status.options || []);
-        updateTaskModelOptions(status);
+        updateModelOptions(status);
         return;
       }
 
@@ -100,8 +109,7 @@
         modelsHost.appendChild(chip);
       });
 
-      updateModelOptions(status.options || []);
-      updateTaskModelOptions(status);
+      updateModelOptions(status);
 
       modelsHost.hidden = false;
     } catch (error) {
@@ -113,86 +121,156 @@
     }
   });
 
-  const updateModelOptions = (models) => {
-    const selected = modelSelect.value;
-    const options = [...models];
-    modelSelect.replaceChildren();
-    modelSelect.disabled = options.length === 0;
-    if (!options.length) {
-      const empty = document.createElement("option");
-      empty.value = "";
-      empty.textContent = "No models installed";
-      empty.disabled = true;
-      empty.selected = true;
-      modelSelect.appendChild(empty);
-    }
-    options.forEach((model) => {
-      const option = document.createElement("option");
-      option.value = model.id;
-      option.textContent = `${model.label} — ${model.note}${model.installed ? "" : " · unavailable"}`;
-      option.selected = model.id === selected;
-      modelSelect.appendChild(option);
-    });
-
-    if (!options.some((model) => model.id === selected) && options.length) {
-      modelSelect.value = options[0].id;
-    }
-
-    if (window.UltronSelects && typeof window.UltronSelects.refresh === "function") {
-      window.UltronSelects.refresh(modelSelect);
-    }
-  };
-
-  // OCR and vision model pickers: installed models plus the saved and
-  // recommended choices, which can be installed from the buttons below.
-  const taskSelects = {
-    ocr: document.getElementById("ocr_model"),
-    vision: document.getElementById("vision_model"),
-  };
-  const taskLabels = { ocr: "OCR model", vision: "vision model" };
-
-  const taskOptionText = (model) => `${model.label} — ${model.note}`;
   // Ollama treats "name" and "name:latest" as the same model.
   const baseModel = (name) => String(name || "").replace(/:latest$/, "");
   const sameModel = (a, b) => Boolean(a) && baseModel(a) === baseModel(b);
 
-  const syncPullButton = (role) => {
-    const select = taskSelects[role];
-    const button = document.querySelector(`[data-pull-model="${role}"]`);
-    if (!select || !button || !select.value) return;
-    button.textContent = `Install ${taskLabels[role]} (${select.value})`;
-  };
-
-  const updateTaskModelOptions = (status) => {
-    [["ocr", status.ocr_options], ["vision", status.vision_options]].forEach(([role, models]) => {
-      const select = taskSelects[role];
-      if (!select || !Array.isArray(models) || !models.length) return;
-      const selected = select.value;
-      select.replaceChildren();
+  // The AI model picker: the Qwen3.5 tiers (installed or not), then any
+  // other installed models, then the saved choice.
+  const updateModelOptions = (status) => {
+    const models = status.ai_options;
+    if (Array.isArray(models) && models.length) {
+      const selected = modelSelect.value;
+      modelSelect.replaceChildren();
       models.forEach((model) => {
         const option = document.createElement("option");
         option.value = model.id;
-        option.textContent = taskOptionText(model);
+        option.textContent = `${model.label} — ${model.note}`;
         option.selected = sameModel(model.id, selected);
-        select.appendChild(option);
+        modelSelect.appendChild(option);
       });
       if (selected && !models.some((model) => sameModel(model.id, selected))) {
-        // Keep an unsaved pick visible even if the refreshed list lacks it.
         const option = document.createElement("option");
         option.value = selected;
         option.textContent = `${selected} — not installed`;
         option.selected = true;
-        select.appendChild(option);
+        modelSelect.appendChild(option);
       }
       if (window.UltronSelects && typeof window.UltronSelects.refresh === "function") {
-        window.UltronSelects.refresh(select);
+        window.UltronSelects.refresh(modelSelect);
       }
-      syncPullButton(role);
-    });
+    }
+    (status.lineup || []).forEach(renderAiRow);
   };
 
-  Object.entries(taskSelects).forEach(([role, select]) => {
-    select?.addEventListener("change", () => syncPullButton(role));
+  const aiHost = document.getElementById("ai-models");
+  const pullState = document.getElementById("model-pull-state");
+  let savedModel = modelSelect.value;
+  const installing = new Set();
+
+  const renderAiRow = (row) => {
+    const el = aiHost?.querySelector(`[data-ai-model="${row.id}"]`);
+    if (!el || installing.has(row.id)) return;
+    const selected = sameModel(row.id, savedModel);
+    el.dataset.state = row.installed ? "installed" : "not_installed";
+    el.querySelector('[data-role="state"]').textContent = row.installed ? (selected ? "In use" : "Installed") : "Not installed";
+    el.querySelector('[data-ai-action="install"]').hidden = row.installed;
+    el.querySelector('[data-ai-action="remove"]').hidden = !row.installed || selected;
+  };
+
+  const refreshAiRows = async () => {
+    try {
+      const status = await Ultron.api(`/api/ollama/status?url=${encodeURIComponent(urlInput.value.trim())}`);
+      updateModelOptions(status);
+      const missing = document.getElementById("ai-model-missing");
+      if (missing && (status.lineup || []).some((row) => row.installed && sameModel(row.id, savedModel))) missing.hidden = true;
+    } catch (error) {
+      /* The connection check reports errors; nothing to add here. */
+    }
+  };
+
+  const installAiModel = async (row, model) => {
+    const bar = row.querySelector('[data-role="bar"]');
+    const fill = bar.querySelector("span");
+    const label = row.querySelector('[data-role="label"]');
+    const progress = row.querySelector('[data-role="progress"]');
+    const stateEl = row.querySelector('[data-role="state"]');
+    const button = row.querySelector('[data-ai-action="install"]');
+    installing.add(model);
+    button.disabled = true;
+    row.dataset.state = "downloading";
+    stateEl.textContent = "Downloading…";
+    progress.hidden = false;
+    bar.classList.add("is-indeterminate");
+    fill.style.width = "";
+    label.textContent = "Connecting to Ollama…";
+    pullState.textContent = "";
+    try {
+      const response = await fetch("/api/ollama/pull", {
+        method: "POST",
+        headers: { "Content-Type": "application/json", Accept: "text/event-stream" },
+        body: JSON.stringify({ model }),
+      });
+      if (!response.ok) {
+        const error = await response.json().catch(() => ({}));
+        throw new Error(error.error || `Install request failed (${response.status}).`);
+      }
+      const reader = response.body.getReader();
+      const decoder = new TextDecoder();
+      let buffer = "";
+      let complete = false;
+      while (!complete) {
+        const { value, done } = await reader.read();
+        buffer += decoder.decode(value || new Uint8Array(), { stream: !done });
+        const blocks = buffer.split("\n\n");
+        buffer = blocks.pop() || "";
+        for (const block of blocks) {
+          const event = block.match(/^event:\s*(\S+)/m)?.[1];
+          const line = block.match(/^data:\s*(.*)$/m)?.[1];
+          if (event === "done") complete = true;
+          else if (event === "error") throw new Error(JSON.parse(line || "{}").error || "Model install failed.");
+          else if (line) {
+            const update = JSON.parse(line);
+            if (update.total && update.completed != null) {
+              // Ollama's own byte counts for the current layer.
+              const pct = Math.min(100, Math.floor((update.completed * 100) / update.total));
+              bar.classList.remove("is-indeterminate");
+              fill.style.width = `${pct}%`;
+              label.textContent = `${pct}% · ${(update.completed / 1e9).toFixed(2)} of ${(update.total / 1e9).toFixed(2)} GB`;
+            } else if (update.status) {
+              bar.classList.add("is-indeterminate");
+              label.textContent = update.status;
+            }
+          }
+        }
+        if (done) break;
+      }
+      if (!complete) throw new Error("The download stopped before it finished.");
+      pullState.className = "engine-check__state is-ok";
+      pullState.textContent = `${model} installed.${sameModel(model, modelSelect.value) ? "" : " Pick it as the AI model and save to use it."}`;
+    } catch (error) {
+      pullState.className = "engine-check__state is-error";
+      pullState.textContent = error.message || "Could not install model.";
+    } finally {
+      installing.delete(model);
+      button.disabled = false;
+      progress.hidden = true;
+      await refreshAiRows();
+    }
+  };
+
+  aiHost?.addEventListener("click", async (event) => {
+    const button = event.target.closest("[data-ai-action]");
+    if (!button) return;
+    const row = button.closest("[data-ai-model]");
+    const model = row.dataset.aiModel;
+    if (button.dataset.aiAction === "install") {
+      installAiModel(row, model);
+      return;
+    }
+    if (!window.confirm(`Remove ${model} from Ollama? You can install it again later.`)) return;
+    button.disabled = true;
+    try {
+      const result = await Ultron.api("/api/ollama/remove", { method: "POST", body: { model } });
+      pullState.className = "engine-check__state is-ok";
+      pullState.textContent = result.message || `${model} removed.`;
+    } catch (error) {
+      pullState.className = "engine-check__state is-error";
+      pullState.textContent = error.message || "Could not remove the model.";
+    } finally {
+      button.disabled = false;
+      await refreshAiRows();
+    }
   });
 
   // Live appearance preview
@@ -251,58 +329,6 @@
       resetButton.disabled = false;
       Ultron.toast(error.message || "Could not reset the workspace.", "error");
     }
-  });
-
-  document.querySelectorAll("[data-pull-model]").forEach((button) => {
-    button.addEventListener("click", async () => {
-      const state = document.getElementById("model-pull-state");
-      const role = button.dataset.pullModel;
-      const model = taskSelects[role]?.value || "openbmb/minicpm5-2b";
-      button.disabled = true;
-      state.textContent = `Connecting to Ollama to install ${model}…`;
-      try {
-        const response = await fetch("/api/ollama/pull", {
-          method: "POST",
-          headers: { "Content-Type": "application/json", Accept: "text/event-stream" },
-          body: JSON.stringify({ model }),
-        });
-        if (!response.ok) {
-          const error = await response.json().catch(() => ({}));
-          throw new Error(error.error || `Install request failed (${response.status}).`);
-        }
-        const reader = response.body.getReader();
-        const decoder = new TextDecoder();
-        let buffer = "";
-        let complete = false;
-        while (!complete) {
-          const { value, done } = await reader.read();
-          buffer += decoder.decode(value || new Uint8Array(), { stream: !done });
-          const blocks = buffer.split("\n\n");
-          buffer = blocks.pop() || "";
-          for (const block of blocks) {
-            const event = block.match(/^event:\s*(\S+)/m)?.[1];
-            const line = block.match(/^data:\s*(.*)$/m)?.[1];
-            if (event === "done") { complete = true; state.textContent = `${model} installed.`; }
-            else if (event === "error") throw new Error(JSON.parse(line || "{}").error || "Model install failed.");
-            else if (line) {
-              const progress = JSON.parse(line);
-              if (progress.total && progress.completed != null) {
-                state.textContent = `${model}: ${Math.floor(progress.completed * 100 / progress.total)}% — ${progress.status || "downloading"}`;
-              } else if (progress.status) state.textContent = `${model}: ${progress.status}`;
-            }
-          }
-          if (done) break;
-        }
-        if (complete) {
-          const check = document.getElementById("test-connection");
-          check?.click();
-        }
-      } catch (error) {
-        state.textContent = error.message || "Could not install model.";
-      } finally {
-        button.disabled = false;
-      }
-    });
   });
 
   // Audio transcription models (faster-whisper) — install, cancel, uninstall.

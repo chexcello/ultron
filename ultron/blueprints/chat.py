@@ -24,7 +24,7 @@ from flask import (
 from ..constants import DEFAULT_MODEL, MAX_CHAT_ATTACHMENT_LENGTH, normalize_num_ctx
 from ..db import get_db
 from ..helpers import clear_settings_cache, get_settings, now_str
-from ..services import ollama, web_search, workspace_tools
+from ..services import ai_models, ollama, web_search, workspace_tools
 from ..services.learning import retrieve_experiences, retrieve_failures, record_success
 from ..services.memory import memory_context
 from ..services.memory_extraction import extract_explicit_memories
@@ -344,7 +344,7 @@ def _proactive_web_search_query(
         r"cryptography|"
         r"gene editing|crispr|machine learning|neural networks?|"
         r"programming languages?|software frameworks?|trump phone|trump mobile|"
-        r"iphone|galaxy phone|pixel phone|ollama|minicpm|"
+        r"iphone|galaxy phone|pixel phone|ollama|minicpm|qwen|"
         r"python|linux|android|docker|react|sqlite|kubernetes)\b",
         normalized,
     )
@@ -692,21 +692,10 @@ def _render_page(conversation_id=None):
         ).fetchall()
 
     settings = get_settings()
-    if conversation is None:
-        try:
-            installed_models = ollama.list_models(settings.get("ollama_url"), timeout=1.5)
-        except ollama.OllamaError:
-            installed_models = []
-        if installed_models and settings.get("default_model") not in installed_models:
-            settings["default_model"] = installed_models[0]
-            db.execute(
-                "UPDATE settings SET value = ? WHERE key = 'default_model'",
-                (installed_models[0],),
-            )
-            db.commit()
-    current_model = (
-        conversation["model"] if conversation else settings.get("default_model", DEFAULT_MODEL)
-    )
+    # Replies always use the AI model picked in Settings (see api_send), so the
+    # page shows that model. The saved choice is never swapped for another
+    # installed model behind the user's back.
+    current_model = ai_models.ai_model(settings)
     thinking_supported = ollama.supports_thinking(settings.get("ollama_url"), current_model)
     return render_template(
         "chat.html",
@@ -729,13 +718,7 @@ def index():
 @bp.get("/research")
 def research():
     settings = get_settings()
-    model = settings.get("default_model", DEFAULT_MODEL)
-    try:
-        installed_models = ollama.list_models(settings.get("ollama_url"), timeout=1.5)
-        if installed_models and model not in installed_models:
-            model = installed_models[0]
-    except ollama.OllamaError:
-        pass
+    model = ai_models.ai_model(settings)
     return render_template(
         "research.html",
         page="research",
@@ -784,7 +767,7 @@ def api_run_research():
     if not query or len(query) > MAX_MESSAGE_LENGTH:
         return jsonify(error=f"Enter a research question under {MAX_MESSAGE_LENGTH:,} characters."), 400
     settings = get_settings()
-    model = (data.get("model") or settings.get("default_model", DEFAULT_MODEL)).strip()
+    model = (data.get("model") or ai_models.ai_model(settings)).strip()
     if not ollama.valid_model_name(model):
         return jsonify(error="Selected model is invalid."), 400
     base_url = settings.get("ollama_url", "http://localhost:11434")
@@ -910,7 +893,7 @@ def conversation(conversation_id):
 
 
 def _create_conversation(first_message="", title="", model=None, document_id=None):
-    model = (model or get_settings().get("default_model", DEFAULT_MODEL)).strip()
+    model = (model or ai_models.ai_model(get_settings())).strip()
     if not ollama.valid_model_name(model):
         model = DEFAULT_MODEL
     if title:
@@ -2106,7 +2089,13 @@ def api_stream_reply(conversation_id=None):
         ).fetchone()
     base_url = settings.get("ollama_url", "http://localhost:11434")
     num_ctx = normalize_num_ctx(settings.get("num_ctx"))
-    model = conversation["model"] or settings.get("default_model", DEFAULT_MODEL)
+    # Every conversation follows the AI model, so switching it in Settings
+    # switches chat too and only one model stays loaded. The conversation
+    # records the model that wrote its latest reply.
+    model = ai_models.ai_model(settings)
+    if conversation["model"] != model:
+        db.execute("UPDATE conversations SET model = ? WHERE id = ?", (model, conversation_id))
+        db.commit()
     temperature = _temperature(settings)
     database_path = current_app.config["DATABASE"]
     backend_preparation_timings = {
