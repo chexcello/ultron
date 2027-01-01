@@ -45,14 +45,18 @@ def init_db():
             "folder_id": "INTEGER REFERENCES document_folders(id) ON DELETE SET NULL",
             "format": "TEXT NOT NULL DEFAULT 'markdown'",
             "file_type": "TEXT NOT NULL DEFAULT ''",
+            "archived": "INTEGER NOT NULL DEFAULT 0",
         },
         "messages": {"document_id": "INTEGER REFERENCES documents(id) ON DELETE SET NULL"},
         "tasks": {
             "category": "TEXT NOT NULL DEFAULT 'general'",
             "due_time": "TEXT",
             "project_id": "INTEGER REFERENCES projects(id) ON DELETE SET NULL",
+            "archived": "INTEGER NOT NULL DEFAULT 0",
         },
         "memories": {"approved": "INTEGER NOT NULL DEFAULT 1"},
+        "events": {"archived": "INTEGER NOT NULL DEFAULT 0"},
+        "research_reports": {"archived": "INTEGER NOT NULL DEFAULT 0"},
     }
     for table, columns in migrations.items():
         existing = {

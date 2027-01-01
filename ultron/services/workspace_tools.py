@@ -92,6 +92,13 @@ def _time(value, label, fallback=None):
         raise ToolError(f"{label} must use HH:MM.") from error
 
 
+def _limit(args, key, default, maximum):
+    value = args.get(key, default)
+    if isinstance(value, bool) or not isinstance(value, int):
+        raise ToolError(f"{key.replace('_', ' ').title()} must be an integer.")
+    return min(max(value, 1), maximum)
+
+
 def _row_dict(row):
     return dict(row) if row is not None else None
 
@@ -170,7 +177,10 @@ def _search_workspace(db, arguments, workspace_root):
 
 
 def _read_document(db, arguments):
-    args = _arguments(arguments, {"id", "title"})
+    args = _arguments(arguments, {"id", "title", "include_archived"})
+    include_archived = args.get("include_archived", False)
+    if not isinstance(include_archived, bool):
+        raise ToolError("include_archived must be true or false.")
     if ("id" in args) == ("title" in args):
         raise ToolError("Provide exactly one of id or title.")
     if "id" in args:
@@ -179,30 +189,47 @@ def _read_document(db, arguments):
         row = db.execute("SELECT * FROM documents WHERE id = ?", (args["id"],)).fetchone()
     else:
         title = _text(args["title"], "Title", 200, required=True)
-        row = db.execute(
-            "SELECT * FROM documents WHERE title = ? COLLATE NOCASE ORDER BY id DESC LIMIT 1",
+        rows = db.execute(
+            "SELECT * FROM documents WHERE title = ? COLLATE NOCASE ORDER BY id DESC LIMIT 2",
             (title,),
-        ).fetchone()
-    if row is None:
+        ).fetchall()
+        if len(rows) > 1:
+            raise ToolError("Several documents have that title. Search for the exact document before opening it.")
+        row = rows[0] if rows else None
+    if row is None or (row["archived"] and not include_archived):
         raise ToolError("Document not found.")
     return {"document": _row_dict(row)}
 
 
 def _list_documents(db, arguments):
-    args = _arguments(arguments, {"query", "limit"})
+    args = _arguments(arguments, {"query", "limit", "include_archived"})
     query = _text(args.get("query", ""), "Search query", 200)
-    try: limit = min(max(int(args.get("limit", 20)), 1), 50)
-    except (TypeError, ValueError): limit = 20
-    rows = db.execute("SELECT id,title,format,updated_at,substr(content,1,500) AS excerpt FROM documents WHERE title LIKE ? OR content LIKE ? ORDER BY updated_at DESC LIMIT ?", (f"%{query}%", f"%{query}%", limit)).fetchall()
+    limit = _limit(args, "limit", 20, 50)
+    include_archived = args.get("include_archived", False)
+    if not isinstance(include_archived, bool):
+        raise ToolError("include_archived must be true or false.")
+    rows = db.execute(
+        "SELECT id,title,format,updated_at,substr(content,1,500) AS excerpt FROM documents "
+        "WHERE (? OR archived=0) AND (title LIKE ? OR content LIKE ?) "
+        "ORDER BY updated_at DESC LIMIT ?",
+        (int(include_archived), f"%{query}%", f"%{query}%", limit),
+    ).fetchall()
     return {"documents": [_row_dict(row) for row in rows]}
 
 
 def _read_reports(db, arguments):
-    args = _arguments(arguments, {"query", "limit"})
+    args = _arguments(arguments, {"query", "limit", "include_archived"})
     query = _text(args.get("query", ""), "Search query", 200)
-    try: limit = min(max(int(args.get("limit", 10)), 1), 30)
-    except (TypeError, ValueError): limit = 10
-    rows = db.execute("SELECT id,title,prompt,content,created_at FROM research_reports WHERE title LIKE ? OR prompt LIKE ? OR content LIKE ? ORDER BY created_at DESC,id DESC LIMIT ?", (f"%{query}%",)*3 + (limit,)).fetchall()
+    limit = _limit(args, "limit", 10, 30)
+    include_archived = args.get("include_archived", False)
+    if not isinstance(include_archived, bool):
+        raise ToolError("include_archived must be true or false.")
+    rows = db.execute(
+        "SELECT id,title,prompt,content,created_at,archived FROM research_reports "
+        "WHERE (? OR archived=0) AND (title LIKE ? OR prompt LIKE ? OR content LIKE ?) "
+        "ORDER BY created_at DESC,id DESC LIMIT ?",
+        (int(include_archived), *(f"%{query}%",) * 3, limit),
+    ).fetchall()
     return {"reports": [_row_dict(row) for row in rows]}
 
 
@@ -212,8 +239,7 @@ def _search_library(db, arguments):
     types = args.get("types")
     if types is not None and (not isinstance(types, list) or any(item not in {"tasks", "projects", "documents", "notes", "folders", "conversations", "calendar", "memories", "research"} for item in types)):
         raise ToolError("Search types must be supported app sections.")
-    try: limit = min(max(int(args.get("limit", 20)), 1), 60)
-    except (TypeError, ValueError): limit = 20
+    limit = _limit(args, "limit", 20, 60)
     return search_app_workspace(db, query, types, limit)
 
 
@@ -277,17 +303,37 @@ def _edit_document(db, arguments):
 
 
 def _read_calendar_events(db, arguments):
-    args = _arguments(arguments, {"date_from", "date_to"})
+    args = _arguments(arguments, {"date_from", "date_to", "query", "id", "include_archived"})
+    include_archived = args.get("include_archived", False)
+    if not isinstance(include_archived, bool):
+        raise ToolError("include_archived must be true or false.")
     date_from = _date(args.get("date_from"), "Start date", optional=True)
     date_to = _date(args.get("date_to"), "End date", optional=True)
+    if date_from and date_to and date_to < date_from:
+        raise ToolError("End date must not be before start date.")
     conditions = []
     params = []
-    conditions.append("start_at >= ?")
-    params.append(f"{date_from or now_str()[:10]} 00:00:00")
+    if not include_archived:
+        conditions.append("archived=0")
+    if date_from:
+        conditions.append("start_at >= ?")
+        params.append(f"{date_from} 00:00:00")
+    elif "id" not in args and not args.get("query"):
+        conditions.append("start_at >= ?")
+        params.append(f"{now_str()[:10]} 00:00:00")
     if date_to:
         day_after = datetime.strptime(date_to, "%Y-%m-%d").date() + timedelta(days=1)
         conditions.append("start_at < ?")
         params.append(f"{day_after.isoformat()} 00:00:00")
+    if "id" in args:
+        if isinstance(args["id"], bool) or not isinstance(args["id"], int):
+            raise ToolError("Event id must be an integer.")
+        conditions.append("id=?")
+        params.append(args["id"])
+    query = _text(args.get("query", ""), "Search query", 200)
+    if query:
+        conditions.append("(lower(title) LIKE ? OR lower(description) LIKE ?)")
+        params.extend((f"%{query.casefold()}%", f"%{query.casefold()}%"))
     where = f"WHERE {' AND '.join(conditions)}" if conditions else ""
     rows = db.execute(
         f"SELECT * FROM events {where} ORDER BY start_at ASC LIMIT 100", params
@@ -310,6 +356,8 @@ def _create_calendar_event(db, arguments):
     # Match the calendar form/API default so a date-only event can be saved.
     start = _time(args.get("start_time"), "Start time", fallback="09:00")
     end = _time(args.get("end_time"), "End time")
+    if end and end <= start:
+        raise ToolError("End time must be later than start time.")
     description = _text(args.get("description", ""), "Event description", 2000)
     cursor = db.execute(
         """INSERT INTO events (title, description, start_at, end_at, created_at)
@@ -346,6 +394,8 @@ def _update_calendar_event(db, arguments):
     end_time = _time(end_value, "End time")
     if end_value not in (None, "") and end_time is None:
         raise ToolError("End time must use HH:MM.")
+    if end_time and end_time <= start_time:
+        raise ToolError("End time must be later than start time.")
     title = _text(args.get("title", row["title"]), "Event title", 200, required=True)
     description = _text(args.get("description", row["description"]), "Event description", 2000)
     db.execute(
@@ -373,6 +423,31 @@ def _read_memory(db, arguments):
     return {"memories": relevant_memories(db, query, limit=5, max_characters=2800)}
 
 
+def _read_memories(db, arguments):
+    args = _arguments(arguments, {"query", "include_inactive", "limit"})
+    query = _text(args.get("query", ""), "Query", 500)
+    include_inactive = args.get("include_inactive", False)
+    if not isinstance(include_inactive, bool):
+        raise ToolError("include_inactive must be true or false.")
+    try:
+        limit = min(max(int(args.get("limit", 20)), 1), 50)
+    except (TypeError, ValueError):
+        raise ToolError("Memory result limit must be an integer.")
+    clauses, values = [], []
+    if not include_inactive:
+        clauses.append("active=1 AND approved=1")
+    if query:
+        clauses.append("(lower(content) LIKE ? OR lower(category) LIKE ?)")
+        values.extend((f"%{query.casefold()}%", f"%{query.casefold()}%"))
+    where = " WHERE " + " AND ".join(clauses) if clauses else ""
+    rows = db.execute(
+        "SELECT id,content,category,active,approved,created_at,updated_at FROM memories"
+        + where + " ORDER BY updated_at DESC,id DESC LIMIT ?",
+        (*values, limit),
+    ).fetchall()
+    return {"memories": [_row_dict(row) for row in rows]}
+
+
 def _save_memory(db, arguments):
     args = _arguments(arguments, {"content", "category"}, {"content"})
     content = _text(args["content"], "Memory", 2000, required=True)
@@ -389,6 +464,82 @@ def _save_memory(db, arguments):
     if result.get("reason") == "already_saved":
         result["note"] = "This note is already stored in long-term memory."
     return result
+
+
+def _update_memory(db, arguments):
+    args = _arguments(arguments, {"id", "content", "category", "active", "approved"}, {"id"})
+    memory_id = args["id"]
+    if isinstance(memory_id, bool) or not isinstance(memory_id, int):
+        raise ToolError("Memory id must be an integer.")
+    row = db.execute("SELECT * FROM memories WHERE id=?", (memory_id,)).fetchone()
+    if row is None:
+        raise ToolError("Memory not found.")
+    updates = {}
+    if "content" in args:
+        content = _text(args["content"], "Memory", 2000, required=True)
+        if re.search(r"\b(?:password|passcode|secret|api[ _-]?key|token|credential|private[ _-]?key)\b", content, re.I):
+            raise ToolError("Memory was not updated because it appears to contain a secret or credential.")
+        updates["content"] = content
+    if "category" in args:
+        category = args["category"]
+        if category == "personal":
+            category = "fact"
+        if category not in MEMORY_CATEGORIES:
+            raise ToolError("Choose a valid memory category.")
+        updates["category"] = category
+    for key in ("active", "approved"):
+        if key in args:
+            if not isinstance(args[key], bool):
+                raise ToolError(f"{key} must be true or false.")
+            updates[key] = int(args[key])
+    if not updates:
+        raise ToolError("Provide a memory field to update.")
+    if updates.get("approved") == 1:
+        updates["active"] = 1
+    updates["updated_at"] = now_str()
+    db.execute(
+        "UPDATE memories SET " + ",".join(f"{key}=?" for key in updates) + " WHERE id=?",
+        (*updates.values(), memory_id),
+    )
+    return {"updated": True, "memory": _row_dict(db.execute(
+        "SELECT * FROM memories WHERE id=?", (memory_id,)
+    ).fetchone())}
+
+
+def _set_memory_active(db, arguments, active):
+    args = _arguments(arguments, {"id"}, {"id"})
+    memory_id = args["id"]
+    if isinstance(memory_id, bool) or not isinstance(memory_id, int):
+        raise ToolError("Memory id must be an integer.")
+    row = db.execute("SELECT * FROM memories WHERE id=?", (memory_id,)).fetchone()
+    if row is None:
+        raise ToolError("Memory not found.")
+    if active and not row["approved"]:
+        raise ToolError("This memory must be approved before it can be restored.")
+    db.execute("UPDATE memories SET active=?,updated_at=? WHERE id=?", (int(active), now_str(), memory_id))
+    return {"restored" if active else "archived": True, "memory": _row_dict(
+        db.execute("SELECT * FROM memories WHERE id=?", (memory_id,)).fetchone()
+    )}
+
+
+def _archive_memory(db, arguments):
+    return _set_memory_active(db, arguments, False)
+
+
+def _restore_memory(db, arguments):
+    return _set_memory_active(db, arguments, True)
+
+
+def _delete_memory(db, arguments):
+    args = _arguments(arguments, {"id"}, {"id"})
+    memory_id = args["id"]
+    if isinstance(memory_id, bool) or not isinstance(memory_id, int):
+        raise ToolError("Memory id must be an integer.")
+    row = db.execute("SELECT * FROM memories WHERE id=?", (memory_id,)).fetchone()
+    if row is None:
+        raise ToolError("Memory not found.")
+    db.execute("DELETE FROM memories WHERE id=?", (memory_id,))
+    return {"deleted": True, "id": memory_id, "content": row["content"]}
 
 
 def _note_labels(value):
@@ -543,10 +694,27 @@ def _restore_note(db, arguments):
     note_id = args["id"]
     if isinstance(note_id, bool) or not isinstance(note_id, int):
         raise ToolError("Note id must be an integer.")
-    cursor = db.execute("UPDATE notes SET trashed_at=NULL,archived=0,updated_at=? WHERE id=? AND trashed_at IS NOT NULL", (now_str(), note_id))
-    if not cursor.rowcount:
-        raise ToolError("Trashed note not found.")
+    row = db.execute("SELECT * FROM notes WHERE id=?", (note_id,)).fetchone()
+    if row is None:
+        raise ToolError("Note not found.")
+    if row["trashed_at"] is not None:
+        db.execute(
+            "UPDATE notes SET trashed_at=NULL,archived=0,updated_at=? WHERE id=?",
+            (now_str(), note_id),
+        )
+    elif row["archived"]:
+        db.execute(
+            "UPDATE notes SET archived=0,updated_at=? WHERE id=?",
+            (now_str(), note_id),
+        )
+    else:
+        raise ToolError("Note is not archived or in trash.")
     return {"restored": True, "note": _note_dict(db.execute("SELECT * FROM notes WHERE id=?", (note_id,)).fetchone())}
+
+
+def _archive_note(db, arguments):
+    args = _arguments(arguments, {"id"}, {"id"})
+    return _update_note(db, {"id": args["id"], "archived": True})
 
 
 def _experience_dict(row):
@@ -702,18 +870,39 @@ def _create_task(db, arguments):
     if priority not in ("low", "normal", "high"):
         raise ToolError("Choose low, normal, or high priority.")
     project_id = args.get("project_id")
-    if project_id is not None and not db.execute("SELECT 1 FROM projects WHERE id=?", (project_id,)).fetchone():
-        raise ToolError("Project not found.")
+    if project_id is not None:
+        if isinstance(project_id, bool) or not isinstance(project_id, int):
+            raise ToolError("Project id must be an integer.")
+        if not db.execute("SELECT 1 FROM projects WHERE id=?", (project_id,)).fetchone():
+            raise ToolError("Project not found.")
     cursor = db.execute("INSERT INTO tasks(title,notes,priority,category,due_date,due_time,project_id,created_at) VALUES(?,?,?,?,?,?,?,?)", (title, _text(args.get("notes", ""), "Notes", 4000), priority, _text(args.get("category", "general"), "Category", 40), due_date, due_time, project_id, now_str()))
     return {"task": _row_dict(db.execute("SELECT * FROM tasks WHERE id=?", (cursor.lastrowid,)).fetchone())}
 
 
 def _read_tasks(db, arguments):
-    args = _arguments(arguments, {"status"})
+    args = _arguments(arguments, {"status", "query", "limit", "include_archived"})
     status = args.get("status")
     if status not in (None, "pending", "completed"):
         raise ToolError("Status must be pending or completed.")
-    rows = db.execute("SELECT * FROM tasks" + (" WHERE status=?" if status else "") + " ORDER BY due_date,due_time,id DESC LIMIT 100", (status,) if status else ()).fetchall()
+    query = _text(args.get("query", ""), "Search query", 240)
+    limit = _limit(args, "limit", 100, 100)
+    include_archived = args.get("include_archived", False)
+    if not isinstance(include_archived, bool):
+        raise ToolError("include_archived must be true or false.")
+    clauses, params = [], []
+    if not include_archived:
+        clauses.append("archived=0")
+    if status:
+        clauses.append("status=?")
+        params.append(status)
+    if query:
+        clauses.append("(lower(title) LIKE ? OR lower(notes) LIKE ?)")
+        params.extend((f"%{query.casefold()}%", f"%{query.casefold()}%"))
+    where = " WHERE " + " AND ".join(clauses) if clauses else ""
+    rows = db.execute(
+        "SELECT * FROM tasks" + where + " ORDER BY due_date,due_time,id DESC LIMIT ?",
+        (*params, limit),
+    ).fetchall()
     return {"tasks": [dict(row) for row in rows]}
 
 
@@ -744,8 +933,11 @@ def _update_task(db, arguments):
         updates["due_time"] = _time(args["due_time"], "Due time")
     if "project_id" in args:
         project_id = args["project_id"]
-        if project_id is not None and not db.execute("SELECT 1 FROM projects WHERE id=?", (project_id,)).fetchone():
-            raise ToolError("Project not found.")
+        if project_id is not None:
+            if isinstance(project_id, bool) or not isinstance(project_id, int):
+                raise ToolError("Project id must be an integer.")
+            if not db.execute("SELECT 1 FROM projects WHERE id=?", (project_id,)).fetchone():
+                raise ToolError("Project not found.")
         updates["project_id"] = project_id
     if not updates:
         raise ToolError("Provide at least one task field to update.")
@@ -856,6 +1048,18 @@ def _web_search(db, arguments):
     query = _text(args["query"], "Query", 200, required=True)
     if len(query) < 2:
         raise ToolError("Web search query must contain at least two characters.")
+    setting = db.execute(
+        "SELECT value FROM settings WHERE key='web_search_enabled'"
+    ).fetchone()
+    if setting is not None and setting["value"] != "1":
+        return {
+            "source": "web_search",
+            "query": query,
+            "results": [],
+            "error": "Web search is disabled in Settings.",
+            "disabled": True,
+            "offline": False,
+        }
     max_results = 5
     if "max_results" in args:
         try:
@@ -1200,17 +1404,327 @@ def _run_project_git(db, name, arguments, workspace_root):
     output = result.stdout or result.stderr or ("Done." if result.returncode == 0 else "Git command failed.")
     return {"exit_code": result.returncode, "output": output[:30_000]}
 
+
+def _set_record_archived(db, arguments, table, key, archived, updated=False):
+    args = _arguments(arguments, {"id"}, {"id"})
+    record_id = args["id"]
+    if isinstance(record_id, bool) or not isinstance(record_id, int):
+        raise ToolError("Record id must be an integer.")
+    row = db.execute(f"SELECT * FROM {table} WHERE id=?", (record_id,)).fetchone()
+    if row is None:
+        raise ToolError(f"{key.replace('_', ' ').title()} not found.")
+    if archived and bool(row["archived"]):
+        return {key: _row_dict(row), "archived": archived}
+    if archived and key == "note" and row["trashed_at"] is not None:
+        raise ToolError("Restore the note from trash before archiving it.")
+    if not archived and not bool(row["archived"]):
+        raise ToolError(f"{key.replace('_', ' ').title()} is not archived.")
+    if updated:
+        db.execute(
+            f"UPDATE {table} SET archived=?,updated_at=? WHERE id=?",
+            (int(archived), now_str(), record_id),
+        )
+    else:
+        db.execute(f"UPDATE {table} SET archived=? WHERE id=?", (int(archived), record_id))
+    return {
+        key: _row_dict(db.execute(
+            f"SELECT * FROM {table} WHERE id=?", (record_id,)
+        ).fetchone()),
+        "archived": archived,
+    }
+
+
+def _archive_task(db, arguments):
+    return _set_record_archived(db, arguments, "tasks", "task", True)
+
+
+def _restore_task(db, arguments):
+    return _set_record_archived(db, arguments, "tasks", "task", False)
+
+
+def _archive_document(db, arguments):
+    return _set_record_archived(db, arguments, "documents", "document", True, updated=True)
+
+
+def _restore_document(db, arguments):
+    return _set_record_archived(db, arguments, "documents", "document", False, updated=True)
+
+
+def _archive_report(db, arguments):
+    return _set_record_archived(db, arguments, "research_reports", "report", True)
+
+
+def _restore_report(db, arguments):
+    return _set_record_archived(db, arguments, "research_reports", "report", False)
+
+
+def _archive_calendar_event(db, arguments):
+    return _set_record_archived(db, arguments, "events", "event", True)
+
+
+def _restore_calendar_event(db, arguments):
+    return _set_record_archived(db, arguments, "events", "event", False)
+
+
+def _archive_project(db, arguments):
+    args = _arguments(arguments, {"id"}, {"id"})
+    return _update_project(db, {"id": args["id"], "status": "archived"})
+
+
+def _restore_project(db, arguments):
+    args = _arguments(arguments, {"id"}, {"id"})
+    return _update_project(db, {"id": args["id"], "status": "active"})
+
+
+def _archive_experience(db, arguments):
+    args = _arguments(arguments, {"id"}, {"id"})
+    return _update_experience(db, {"id": args["id"], "archived": True})
+
+
+def _restore_experience(db, arguments):
+    args = _arguments(arguments, {"id"}, {"id"})
+    return _update_experience(db, {"id": args["id"], "archived": False})
+
+
+_ACTION_ENTITIES = {
+    "read_note": ("note", "notes", "title", "trashed_at IS NULL"),
+    "update_note": ("note", "notes", "title", "trashed_at IS NULL"),
+    "archive_note": ("note", "notes", "title", "trashed_at IS NULL"),
+    "delete_note": ("note", "notes", "title", "trashed_at IS NULL"),
+    "restore_note": ("note", "notes", "title", "trashed_at IS NOT NULL OR archived=1"),
+    "read_document": ("document", "documents", "title", "archived=0"),
+    "edit_document": ("document", "documents", "title", None),
+    "delete_document": ("document", "documents", "title", None),
+    "archive_document": ("document", "documents", "title", None),
+    "restore_document": ("document", "documents", "title", "archived=1"),
+    "update_task": ("task", "tasks", "title", None),
+    "delete_task": ("task", "tasks", "title", None),
+    "archive_task": ("task", "tasks", "title", None),
+    "restore_task": ("task", "tasks", "title", "archived=1"),
+    "update_project": ("project", "projects", "name", None),
+    "delete_project": ("project", "projects", "name", None),
+    "archive_project": ("project", "projects", "name", "status='active'"),
+    "restore_project": ("project", "projects", "name", "status='archived'"),
+    "update_calendar_event": ("event", "events", "title", None),
+    "delete_calendar_event": ("event", "events", "title", None),
+    "archive_calendar_event": ("event", "events", "title", None),
+    "restore_calendar_event": ("event", "events", "title", "archived=1"),
+    "update_report": ("research", "research_reports", "title", None),
+    "delete_report": ("research", "research_reports", "title", None),
+    "archive_report": ("research", "research_reports", "title", None),
+    "restore_report": ("research", "research_reports", "title", "archived=1"),
+    "update_experience": ("experience", "experiences", "title", None),
+    "delete_experience": ("experience", "experiences", "title", None),
+    "archive_experience": ("experience", "experiences", "title", None),
+    "restore_experience": ("experience", "experiences", "title", "archived=1"),
+    "update_memory": ("memory", "memories", "content", None),
+    "archive_memory": ("memory", "memories", "content", None),
+    "restore_memory": ("memory", "memories", "content", None),
+    "delete_memory": ("memory", "memories", "content", None),
+}
+
+_CONTEXT_RESULT_TOOLS = {
+    "read_calendar_events", "read_memory", "read_memories", "read_tasks",
+    "read_projects", "read_notes", "read_note", "list_documents",
+    "read_document", "read_reports", "search_library", "search_workspace",
+    "read_experiences", "create_note", "update_note", "create_task",
+    "update_task", "create_project", "update_project", "create_calendar_event",
+    "update_calendar_event", "create_document", "edit_document",
+    "create_report", "update_report", "create_experience", "update_experience",
+    "save_memory", "update_memory", "archive_memory", "restore_memory",
+    "archive_task", "restore_task", "archive_project", "restore_project",
+    "archive_note", "archive_document", "restore_document",
+    "archive_calendar_event", "restore_calendar_event", "archive_report",
+    "restore_report", "archive_experience", "restore_experience",
+}
+
+
+def _workspace_result_items(tool_name, result):
+    if tool_name not in _CONTEXT_RESULT_TOOLS or not isinstance(result, dict):
+        return []
+    item_types = {
+        "events": "event", "memories": "memory", "tasks": "task",
+        "projects": "project", "notes": "note", "documents": "document",
+        "reports": "research", "experiences": "experience",
+    }
+    items = []
+    if tool_name == "search_library":
+        candidates = result.get("results", [])
+        for item in candidates if isinstance(candidates, list) else []:
+            if isinstance(item, dict) and item.get("type") and item.get("id") is not None:
+                items.append({
+                    "type": item["type"], "id": item["id"],
+                    "title": item.get("title") or item.get("label") or "",
+                })
+        return items[:100]
+    for key, item_type in item_types.items():
+        values = result.get(key)
+        if isinstance(values, dict):
+            values = [values]
+        if isinstance(values, list):
+            for item in values:
+                if not isinstance(item, dict) or item.get("id") is None:
+                    continue
+                items.append({
+                    "type": item_type,
+                    "id": item["id"],
+                    "title": item.get("title") or item.get("name") or item.get("content") or "",
+                })
+    for key, item_type in (
+        ("event", "event"), ("memory", "memory"), ("task", "task"),
+        ("project", "project"), ("note", "note"), ("document", "document"),
+        ("report", "research"), ("experience", "experience"),
+    ):
+        item = result.get(key)
+        if isinstance(item, dict) and item.get("id") is not None:
+            items.append({
+                "type": item_type, "id": item["id"],
+                "title": item.get("title") or item.get("name") or item.get("content") or "",
+            })
+    return items[:100]
+
+
+def remember_workspace_context(db, conversation_id, items):
+    """Persist the latest database-backed result set for follow-up references."""
+    safe_items = [
+        {"type": item["type"], "id": int(item["id"]), "title": str(item.get("title") or "")[:240]}
+        for item in items
+        if isinstance(item, dict)
+        and isinstance(item.get("type"), str)
+        and isinstance(item.get("id"), int)
+        and not isinstance(item.get("id"), bool)
+    ][:20]
+    db.execute(
+        """INSERT INTO conversation_workspace_context(conversation_id,items_json,updated_at)
+           VALUES(?,?,?) ON CONFLICT(conversation_id) DO UPDATE SET
+           items_json=excluded.items_json,updated_at=excluded.updated_at""",
+        (conversation_id, json.dumps(safe_items, ensure_ascii=False), now_str()),
+    )
+    db.commit()
+
+
+def remember_tool_result(db, conversation_id, tool_name, result):
+    if tool_name not in _CONTEXT_RESULT_TOOLS:
+        return None
+    if isinstance(result, dict) and result.get("error"):
+        return None
+    items = _workspace_result_items(tool_name, result)
+    remember_workspace_context(db, conversation_id, items)
+    return items
+
+
+def load_workspace_context(db, conversation_id):
+    row = db.execute(
+        "SELECT items_json FROM conversation_workspace_context WHERE conversation_id=?",
+        (conversation_id,),
+    ).fetchone()
+    if row is None:
+        return []
+    try:
+        value = json.loads(row["items_json"])
+    except (TypeError, json.JSONDecodeError):
+        return []
+    return value if isinstance(value, list) else []
+
+
+def _resolve_action_reference(db, name, arguments, context_items, user_text):
+    target = _ACTION_ENTITIES.get(name)
+    if not target:
+        return arguments
+    item_type, table, label_column, condition = target
+    args = dict(arguments) if isinstance(arguments, dict) else arguments
+    if name == "read_document" and isinstance(args, dict) and args.get("include_archived") is True:
+        condition = None
+    has_id = isinstance(args, dict) and "id" in args
+
+    selector_key = next(
+        (key for key in ("target", "target_title", "record_title", "query") if key in args),
+        None,
+    ) if isinstance(args, dict) else None
+    if (
+        not has_id and isinstance(args, dict)
+        and name in {"delete_project", "archive_project", "restore_project"}
+        and "name" in args
+    ):
+        selector_key = "name"
+    if name in {"read_note", "restore_note"} and not has_id and isinstance(args, dict) and "title" in args:
+        selector_key = "title"
+    if name == "read_document" and not has_id and isinstance(args, dict) and "title" in args:
+        selector_key = "title"
+    if (
+        name.startswith(("delete_", "archive_", "restore_"))
+        and not has_id
+        and isinstance(args, dict)
+        and "title" in args
+    ):
+        selector_key = "title"
+
+    if not has_id and selector_key:
+        selector = _text(args[selector_key], "Record reference", 500, required=True)
+        sql = f"SELECT id,{label_column} AS label FROM {table} WHERE lower({label_column})=lower(?)"
+        params = [selector]
+        if condition:
+            sql += f" AND ({condition})"
+        rows = db.execute(sql + " ORDER BY id DESC LIMIT 10", params).fetchall()
+        if not rows:
+            sql = f"SELECT id,{label_column} AS label FROM {table} WHERE lower({label_column}) LIKE lower(?)"
+            params = [f"%{selector}%"]
+            if condition:
+                sql += f" AND ({condition})"
+            rows = db.execute(sql + " ORDER BY id DESC LIMIT 10", params).fetchall()
+        if len(rows) != 1:
+            if len(rows) > 1:
+                matches = "; ".join(f"{row['label']} (id {row['id']})" for row in rows[:5])
+                raise ToolError(f"Several records match that reference: {matches}. Which one do you mean?")
+            raise ToolError(f"No {item_type} matches that reference.")
+        args["id"] = rows[0]["id"]
+        del args[selector_key]
+
+    if not has_id and "id" not in args:
+        if not isinstance(context_items, list):
+            context_items = []
+        ordinal = re.search(
+            r"\b(first|1st|second|2nd|third|3rd|fourth|4th|fifth|5th|last)\b",
+            (user_text or "").casefold(),
+        )
+        selected = None
+        typed = [item for item in context_items if item.get("type") == item_type]
+        if ordinal:
+            positions = {
+                "first": 0, "1st": 0, "second": 1, "2nd": 1, "third": 2,
+                "3rd": 2, "fourth": 3, "4th": 3, "fifth": 4, "5th": 4,
+            }
+            position = len(typed) - 1 if ordinal.group(1) == "last" else positions[ordinal.group(1)]
+            if 0 <= position < len(typed):
+                selected = typed[position]
+            else:
+                raise ToolError(f"No {item_type} matches that position in the recent results.")
+        elif re.search(r"\b(?:it|that|this|one|them|those)\b", (user_text or "").casefold()):
+            if len(typed) == 1:
+                selected = typed[0]
+            elif len(typed) > 1:
+                raise ToolError(f"Several {item_type} records are in the recent results. Which one do you mean?")
+        if selected is not None:
+            if selected.get("type") != item_type:
+                raise ToolError(f"The referenced item is a {selected.get('type')}, not a {item_type}.")
+            args["id"] = selected.get("id")
+    return args
+
+
 _TOOL_HANDLERS = {
     "list_documents": _list_documents,
     "create_task": _create_task,
     "read_tasks": _read_tasks,
     "update_task": _update_task,
     "delete_task": _delete_task,
+    "archive_task": _archive_task,
+    "restore_task": _restore_task,
     "read_projects": _read_projects,
     "create_project": _create_project,
     "update_project": _update_project,
     "delete_project": _delete_project,
-    "delete_document": _delete_document,
+    "archive_project": _archive_project,
+    "restore_project": _restore_project,
     "read_settings": _read_settings,
     "update_settings": _update_settings,
     "read_reports": _read_reports,
@@ -1218,6 +1732,8 @@ _TOOL_HANDLERS = {
     "create_report": _create_report,
     "update_report": _update_report,
     "delete_report": _delete_report,
+    "archive_report": _archive_report,
+    "restore_report": _restore_report,
     "web_search": _web_search,
     "fetch_webpage": _fetch_webpage,
     "read_local_file": _read_local_file,
@@ -1241,23 +1757,35 @@ _TOOL_HANDLERS = {
     "create_document": _create_document,
     "edit_document": _edit_document,
     "delete_document": _delete_document,
+    "archive_document": _archive_document,
+    "restore_document": _restore_document,
     "read_calendar_events": _read_calendar_events,
     "create_calendar_event": _create_calendar_event,
     "update_calendar_event": _update_calendar_event,
     "delete_calendar_event": _delete_calendar_event,
+    "archive_calendar_event": _archive_calendar_event,
+    "restore_calendar_event": _restore_calendar_event,
     "read_memory": _read_memory,
+    "read_memories": _read_memories,
     "save_memory": _save_memory,
+    "update_memory": _update_memory,
+    "archive_memory": _archive_memory,
+    "restore_memory": _restore_memory,
+    "delete_memory": _delete_memory,
     "read_notes": _read_notes,
     "read_note": _read_note,
     "create_note": _create_note,
     "update_note": _update_note,
     "delete_note": _delete_note,
+    "archive_note": _archive_note,
     "restore_note": _restore_note,
     "read_experiences": _read_experiences,
     "read_learning_history": _read_learning_history,
     "create_experience": _create_experience,
     "update_experience": _update_experience,
     "delete_experience": _delete_experience,
+    "archive_experience": _archive_experience,
+    "restore_experience": _restore_experience,
 }
 
 
@@ -1291,6 +1819,14 @@ def _normalize_tool_name(raw_name):
         "remove_event": "delete_calendar_event",
         "read_calendar": "read_calendar_events",
         "read_events": "read_calendar_events",
+        "archive_event": "archive_calendar_event",
+        "restore_event": "restore_calendar_event",
+        "list_memories": "read_memories",
+        "search_memories": "read_memories",
+        "edit_memory": "update_memory",
+        "forget_memory": "delete_memory",
+        "deactivate_memory": "archive_memory",
+        "activate_memory": "restore_memory",
     }
     if normalized in aliases:
         normalized = aliases[normalized]
@@ -1479,34 +2015,7 @@ def parse_tool_call(text, fallback_query=None):
     )
     if not isinstance(raw_name, str):
         return None
-    normalized = re.sub(r"[\s-]+", "_", raw_name.strip().lower())
-    name = {
-        "search_web": "web_search",
-        "search_notes": "read_notes",
-        "find_notes": "read_notes",
-        "list_notes": "read_notes",
-        "get_note": "read_note",
-        "add_note": "create_note",
-        "edit_note": "update_note",
-        "trash_note": "delete_note",
-        "remove_note": "delete_note",
-        "untrash_note": "restore_note",
-        "list_experiences": "read_experiences",
-        "search_experiences": "read_experiences",
-        "read_evolution": "read_experiences",
-        "evolution_history": "read_learning_history",
-        "list_events": "read_calendar_events",
-        "get_events": "read_calendar_events",
-        "list_calendar_events": "read_calendar_events",
-        "get_calendar_events": "read_calendar_events",
-        "create_event": "create_calendar_event",
-        "add_event": "create_calendar_event",
-        "add_calendar_event": "create_calendar_event",
-        "update_event": "update_calendar_event",
-        "delete_event": "delete_calendar_event",
-        "edit_event": "update_calendar_event",
-        "edit_calendar_event": "update_calendar_event",
-    }.get(normalized, normalized)
+    name = _normalize_tool_name(raw_name)
     argument_key = next((key for key in ("arguments", "parameters", "args", "input") if key in payload), None)
     if argument_key is not None:
         arguments = payload[argument_key]
@@ -1522,7 +2031,10 @@ def parse_tool_call(text, fallback_query=None):
     return name, arguments
 
 
-def execute_tool(database_path, name, arguments, workspace_root=None):
+def execute_tool(
+    database_path, name, arguments, workspace_root=None,
+    context_items=None, user_text="",
+):
     """Execute one allow-listed tool on a private SQLite connection."""
     handler = _TOOL_HANDLERS.get(name)
     if handler is None:
@@ -1531,6 +2043,9 @@ def execute_tool(database_path, name, arguments, workspace_root=None):
     connection.row_factory = sqlite3.Row
     connection.execute("PRAGMA foreign_keys = ON")
     try:
+        arguments = _resolve_action_reference(
+            connection, name, arguments, context_items, user_text
+        )
         project_tools = {
             "search_workspace", "read_local_file", "create_local_file", "list_directory", "find_files",
             "search_files", "read_file", "write_file", "edit_file", "run_command", "git_status",

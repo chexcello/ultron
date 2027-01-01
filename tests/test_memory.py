@@ -133,6 +133,50 @@ class MemoryCaptureTests(unittest.TestCase):
         self.assertEqual(second["reason"], "already_saved")
         self.assertIn("note", second)
 
+    def test_memory_tools_support_update_archive_restore_and_delete(self):
+        saved = execute_tool(
+            self.database,
+            "save_memory",
+            {"content": "The user likes tea.", "category": "preference"},
+        )["memory"]
+        updated = execute_tool(
+            self.database,
+            "update_memory",
+            {"id": saved["id"], "content": "The user prefers green tea."},
+        )["memory"]
+        self.assertEqual(updated["content"], "The user prefers green tea.")
+
+        archived = execute_tool(
+            self.database, "archive_memory", {"id": saved["id"]}
+        )["memory"]
+        self.assertEqual(archived["active"], 0)
+        self.assertEqual(
+            execute_tool(self.database, "read_memories", {})["memories"], []
+        )
+
+        restored = execute_tool(
+            self.database, "restore_memory", {"id": saved["id"]}
+        )["memory"]
+        self.assertEqual(restored["active"], 1)
+        self.assertEqual(
+            execute_tool(self.database, "read_memory", {"query": "green tea"})[
+                "memories"
+            ][0]["id"],
+            saved["id"],
+        )
+        deleted = execute_tool(
+            self.database, "delete_memory", {"id": saved["id"]}
+        )
+        self.assertTrue(deleted["deleted"])
+        self.assertEqual(
+            execute_tool(
+                self.database,
+                "read_memories",
+                {"query": "green tea", "include_inactive": True},
+            )["memories"],
+            [],
+        )
+
 
 class MemoryChatIntegrationTests(unittest.TestCase):
     def setUp(self):

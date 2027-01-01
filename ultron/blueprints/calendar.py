@@ -99,7 +99,7 @@ def index():
     events = db.execute(
         """
         SELECT * FROM events
-        WHERE start_at >= ? AND start_at < ?
+        WHERE archived=0 AND start_at >= ? AND start_at < ?
         ORDER BY start_at ASC, id ASC
         """,
         (f"{range_start.isoformat()} 00:00:00", f"{range_end.isoformat()} 00:00:00"),
@@ -145,15 +145,21 @@ def index():
 
 @bp.get("/api/events")
 def api_list():
+    include_archived = request.args.get("include_archived") == "1"
     rows = get_db().execute(
-        "SELECT * FROM events ORDER BY start_at ASC, id ASC"
+        "SELECT * FROM events WHERE (? OR archived=0) ORDER BY start_at ASC, id ASC",
+        (int(include_archived),),
     ).fetchall()
     return jsonify(events=[_serialize(row) for row in rows])
 
 
 @bp.get("/api/events/<int:event_id>")
 def api_get(event_id):
-    row = get_db().execute("SELECT * FROM events WHERE id = ?", (event_id,)).fetchone()
+    include_archived = request.args.get("include_archived") == "1"
+    row = get_db().execute(
+        "SELECT * FROM events WHERE id = ? AND (? OR archived=0)",
+        (event_id, int(include_archived)),
+    ).fetchone()
     if row is None:
         return jsonify(error="Event not found."), 404
     return jsonify(event=_serialize(row))

@@ -12,7 +12,9 @@ bp = Blueprint("tasks_projects", __name__)
 
 @bp.get("/tasks")
 def tasks_page():
-    rows = get_db().execute("SELECT * FROM tasks ORDER BY status, due_date, id DESC").fetchall()
+    rows = get_db().execute(
+        "SELECT * FROM tasks WHERE archived=0 ORDER BY status, due_date, id DESC"
+    ).fetchall()
     return render_template("workspace_list.html", page="tasks", page_title="Tasks", items=rows)
 
 
@@ -26,9 +28,12 @@ def projects_page():
 def list_tasks():
     db = get_db()
     query, params = "SELECT * FROM tasks", []
+    if request.args.get("include_archived") != "1":
+        query += " WHERE archived=0"
     status = request.args.get("status")
     if status in ("pending", "completed"):
-        query += " WHERE status=?"; params.append(status)
+        query += " AND status=?" if " WHERE " in query else " WHERE status=?"
+        params.append(status)
     query += " ORDER BY CASE status WHEN 'pending' THEN 0 ELSE 1 END, due_date, due_time, id DESC"
     return jsonify(tasks=[dict(row) for row in db.execute(query, params).fetchall()])
 

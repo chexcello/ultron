@@ -91,21 +91,23 @@ def editor():
 def _render_documents_page(editor_mode):
     db = get_db()
     folders = db.execute(
-        "SELECT f.*, COUNT(d.id) AS document_count FROM document_folders f "
+        "SELECT f.*, COUNT(CASE WHEN d.archived=0 THEN d.id END) AS document_count FROM document_folders f "
         "LEFT JOIN documents d ON d.folder_id = f.id GROUP BY f.id ORDER BY f.name COLLATE NOCASE"
     ).fetchall()
     selected_folder = request.args.get("folder", type=int)
+    include_archived = request.args.get("include_archived") == "1"
     documents = db.execute(
-        "SELECT * FROM documents WHERE (? IS NULL OR folder_id = ?) "
+        "SELECT * FROM documents WHERE (? OR archived=0) AND (? IS NULL OR folder_id = ?) "
         "ORDER BY updated_at DESC, id DESC",
-        (selected_folder, selected_folder),
+        (int(include_archived), selected_folder, selected_folder),
     ).fetchall()
 
     selected_id = request.args.get("doc", type=int)
     new_document = request.args.get("new") == "1"
     if selected_id is not None:
         exists = db.execute(
-            "SELECT 1 FROM documents WHERE id = ?", (selected_id,)
+            "SELECT 1 FROM documents WHERE id = ? AND (? OR archived=0)",
+            (selected_id, int(include_archived)),
         ).fetchone()
         if not exists:
             selected_id = None
@@ -130,6 +132,8 @@ def api_list():
     folder = request.args.get("folder")
     conditions = []
     params = []
+    if request.args.get("include_archived") != "1":
+        conditions.append("archived=0")
     if query:
         conditions.append("(title LIKE ? OR content LIKE ?)")
         params.extend((f"%{query}%", f"%{query}%"))
@@ -216,8 +220,10 @@ def api_delete_folder(folder_id):
 
 @bp.get("/api/documents/<int:document_id>")
 def api_get(document_id):
+    include_archived = request.args.get("include_archived") == "1"
     row = get_db().execute(
-        "SELECT * FROM documents WHERE id = ?", (document_id,)
+        "SELECT * FROM documents WHERE id = ? AND (? OR archived=0)",
+        (document_id, int(include_archived)),
     ).fetchone()
     if row is None:
         return jsonify(error="Document not found."), 404

@@ -25,6 +25,12 @@ CREATE TABLE IF NOT EXISTS messages (
 CREATE INDEX IF NOT EXISTS idx_messages_conversation
     ON messages (conversation_id, id);
 
+CREATE TABLE IF NOT EXISTS conversation_workspace_context (
+    conversation_id INTEGER PRIMARY KEY REFERENCES conversations(id) ON DELETE CASCADE,
+    items_json TEXT NOT NULL DEFAULT '[]',
+    updated_at TEXT NOT NULL
+);
+
 CREATE TABLE IF NOT EXISTS document_folders (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     name TEXT NOT NULL UNIQUE,
@@ -38,6 +44,7 @@ CREATE TABLE IF NOT EXISTS documents (
     folder_id INTEGER REFERENCES document_folders(id) ON DELETE SET NULL,
     format TEXT NOT NULL DEFAULT 'markdown' CHECK (format IN ('markdown', 'text')),
     file_type TEXT NOT NULL DEFAULT '',
+    archived INTEGER NOT NULL DEFAULT 0 CHECK (archived IN (0, 1)),
     created_at TEXT NOT NULL,
     updated_at TEXT NOT NULL
 );
@@ -50,6 +57,7 @@ CREATE TABLE IF NOT EXISTS research_reports (
     title TEXT NOT NULL,
     prompt TEXT NOT NULL,
     content TEXT NOT NULL,
+    archived INTEGER NOT NULL DEFAULT 0 CHECK (archived IN (0, 1)),
     created_at TEXT NOT NULL
 );
 
@@ -100,6 +108,7 @@ CREATE TABLE IF NOT EXISTS events (
     description TEXT NOT NULL DEFAULT '',
     start_at TEXT NOT NULL,
     end_at TEXT,
+    archived INTEGER NOT NULL DEFAULT 0 CHECK (archived IN (0, 1)),
     created_at TEXT NOT NULL
 );
 
@@ -116,6 +125,7 @@ CREATE TABLE IF NOT EXISTS tasks (
     due_date TEXT,
     due_time TEXT,
     project_id INTEGER REFERENCES projects(id) ON DELETE SET NULL,
+    archived INTEGER NOT NULL DEFAULT 0 CHECK (archived IN (0, 1)),
     created_at TEXT NOT NULL,
     completed_at TEXT
 );

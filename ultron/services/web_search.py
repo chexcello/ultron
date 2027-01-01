@@ -66,44 +66,66 @@ def search(query, max_results=5, timeout=5):
         }
 
     try:
-        matches = DDGS(timeout=max(1, int(timeout))).text(
-            cleaned_query,
-            max_results=max(1, min(int(max_results), 10)),
-            backend="auto",
-        )
-    except Exception as error:
-        message = str(error).strip()
-        offline = any(
-            term in message.lower()
-            for term in ("connect", "network", "dns", "resolve", "timeout", "internet")
-        )
-        return {
-            "ok": False,
-            "query": cleaned_query,
-            "results": [],
-            "error": "Internet connection is unavailable." if offline else (message or "Search provider failed."),
-            "offline": offline,
-        }
+        result_limit = max(1, min(int(max_results), 10))
+        primary_timeout = max(1, int(timeout))
+    except (TypeError, ValueError):
+        result_limit, primary_timeout = 5, 5
 
-    results = []
-    for item in matches or []:
-        if not isinstance(item, dict):
+    errors = []
+    for backend, backend_timeout in (
+        ("google,brave,bing", primary_timeout),
+        ("auto", min(primary_timeout, 2)),
+        ("google,brave,bing", min(primary_timeout, 2)),
+    ):
+        try:
+            matches = DDGS(timeout=backend_timeout).text(
+                cleaned_query,
+                max_results=result_limit,
+                backend=backend,
+            )
+        except Exception as error:
+            errors.append(str(error).strip())
             continue
-        title = (item.get("title") or "").strip()
-        url = _search_result_url(item.get("href") or item.get("url") or item.get("link"))
-        if url:
-            results.append({
-                "title": title or urlparse.urlparse(url).netloc or url,
-                "url": url,
-                "snippet": (item.get("body") or item.get("snippet") or "").strip(),
-            })
 
+        results = []
+        for item in matches or []:
+            if not isinstance(item, dict):
+                continue
+            title = (item.get("title") or "").strip()
+            url = _search_result_url(
+                item.get("href") or item.get("url") or item.get("link")
+            )
+            if url:
+                results.append({
+                    "title": title or urlparse.urlparse(url).netloc or url,
+                    "url": url,
+                    "snippet": (item.get("body") or item.get("snippet") or "").strip(),
+                })
+        if results:
+            return {
+                "ok": True,
+                "query": cleaned_query,
+                "results": results[:result_limit],
+                "error": None,
+                "offline": False,
+            }
+
+    offline = any(
+        term in message.casefold()
+        for message in errors
+        for term in ("connect", "network", "dns", "resolve", "timeout", "internet")
+    )
+    error = (
+        "Internet connection is unavailable."
+        if offline
+        else (errors[-1] if errors else "No search results were returned.")
+    )
     return {
-        "ok": bool(results),
+        "ok": False,
         "query": cleaned_query,
-        "results": results,
-        "error": None if results else "No search results were returned.",
-        "offline": False,
+        "results": [],
+        "error": error,
+        "offline": offline,
     }
 
 

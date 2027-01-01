@@ -118,8 +118,8 @@ def _resolve(db, source, item_id, title, content):
         href = f"/chat/{item_id}"
         title, updated = row["title"], row["updated_at"]
     elif source == "task":
-        row = db.execute("SELECT due_date,due_time,status,priority,created_at FROM tasks WHERE id=?", (item_id,)).fetchone()
-        if not row: return None
+        row = db.execute("SELECT due_date,due_time,status,priority,created_at,archived FROM tasks WHERE id=?", (item_id,)).fetchone()
+        if not row or row["archived"]: return None
         href, updated = "/tasks", row["created_at"]
         metadata = {"due_date": row["due_date"], "due_time": row["due_time"], "status": row["status"], "priority": row["priority"]}
     elif source == "project":
@@ -128,8 +128,8 @@ def _resolve(db, source, item_id, title, content):
         href, updated = f"/projects?project={item_id}", row["updated_at"]
         metadata = {"status": row["status"], "deadline": row["deadline"]}
     elif source == "document":
-        row = db.execute("SELECT updated_at FROM documents WHERE id=?", (item_id,)).fetchone()
-        if not row: return None
+        row = db.execute("SELECT updated_at,archived FROM documents WHERE id=?", (item_id,)).fetchone()
+        if not row or row["archived"]: return None
         href, updated = f"/documents?doc={item_id}", row["updated_at"]
     elif source == "note":
         row = db.execute("SELECT updated_at,archived,trashed_at,color,labels FROM notes WHERE id=?", (item_id,)).fetchone()
@@ -142,8 +142,8 @@ def _resolve(db, source, item_id, title, content):
         if not row: return None
         href, updated = f"/documents?folder={item_id}", row["created_at"]
     elif source == "event":
-        row = db.execute("SELECT start_at AS updated_at,end_at FROM events WHERE id=?", (item_id,)).fetchone()
-        if not row: return None
+        row = db.execute("SELECT start_at AS updated_at,end_at,archived FROM events WHERE id=?", (item_id,)).fetchone()
+        if not row or row["archived"]: return None
         href, updated = f"/calendar?view=day&date={row['updated_at'][:10]}&event={item_id}", row["updated_at"]
         metadata = {"start_at": row["updated_at"], "end_at": row["end_at"]}
     elif source == "memory":
@@ -152,8 +152,8 @@ def _resolve(db, source, item_id, title, content):
         href, updated = f"/memory#memory-{item_id}", row["updated_at"]
         metadata = {"active": bool(row["active"]), "approved": bool(row["approved"])}
     elif source == "research":
-        row = db.execute("SELECT created_at FROM research_reports WHERE id=?", (item_id,)).fetchone()
-        if not row: return None
+        row = db.execute("SELECT created_at,archived FROM research_reports WHERE id=?", (item_id,)).fetchone()
+        if not row or row["archived"]: return None
         href, updated = f"/research?report={item_id}", row["created_at"]
     else:
         return None
@@ -212,14 +212,14 @@ def _is_workspace_listing_request(query):
 def _direct_workspace_rows(db, kinds, limit):
     """Fetch actual rows for explicit workspace listing/recent requests."""
     queries = {
-        "tasks": ("task", "SELECT id,title,notes AS content,created_at AS updated_at FROM tasks ORDER BY created_at DESC,id DESC LIMIT ?"),
+        "tasks": ("task", "SELECT id,title,notes AS content,created_at AS updated_at FROM tasks WHERE archived=0 ORDER BY created_at DESC,id DESC LIMIT ?"),
         "projects": ("project", "SELECT id,name AS title,description || ' ' || notes AS content,updated_at FROM projects ORDER BY updated_at DESC,id DESC LIMIT ?"),
-        "documents": ("document", "SELECT id,title,substr(content,1,1200) AS content,updated_at FROM documents ORDER BY updated_at DESC,id DESC LIMIT ?"),
+        "documents": ("document", "SELECT id,title,substr(content,1,1200) AS content,updated_at FROM documents WHERE archived=0 ORDER BY updated_at DESC,id DESC LIMIT ?"),
         "notes": ("note", "SELECT id,title,substr(content || ' ' || labels,1,1200) AS content,updated_at FROM notes WHERE trashed_at IS NULL ORDER BY updated_at DESC,id DESC LIMIT ?"),
         "folders": ("folder", "SELECT id,name AS title,name AS content,created_at AS updated_at FROM document_folders ORDER BY created_at DESC,id DESC LIMIT ?"),
         "conversations": ("conversation", "SELECT c.id,c.title,substr(COALESCE((SELECT m.content FROM messages m WHERE m.conversation_id=c.id ORDER BY m.id DESC LIMIT 1),''),1,1200) AS content,c.updated_at FROM conversations c ORDER BY c.updated_at DESC,c.id DESC LIMIT ?"),
-        "calendar": ("event", "SELECT id,title,substr(description,1,1200) AS content,start_at AS updated_at FROM events ORDER BY start_at DESC,id DESC LIMIT ?"),
-        "research": ("research", "SELECT id,title,substr(prompt || ' ' || content,1,1200) AS content,created_at AS updated_at FROM research_reports ORDER BY created_at DESC,id DESC LIMIT ?"),
+        "calendar": ("event", "SELECT id,title,substr(description,1,1200) AS content,start_at AS updated_at FROM events WHERE archived=0 ORDER BY start_at DESC,id DESC LIMIT ?"),
+        "research": ("research", "SELECT id,title,substr(prompt || ' ' || content,1,1200) AS content,created_at AS updated_at FROM research_reports WHERE archived=0 ORDER BY created_at DESC,id DESC LIMIT ?"),
     }
     rows = []
     for kind in kinds:
@@ -232,15 +232,24 @@ def _direct_workspace_rows(db, kinds, limit):
     return rows[:limit]
 
 
-def workspace_listing_reply(db, query, limit=8):
-    """Build a factual response for explicit workspace listing/recent requests."""
+def workspace_listing_items(db, query, limit=8):
+    """Return actual rows for explicit workspace listing/recent requests."""
     lower_query = (query or "").casefold()
     kinds = _explicit_workspace_types(lower_query)
     list_request = _is_workspace_listing_request(lower_query)
     if not kinds or not list_request or set(kinds) & {"memories", "settings", "evolution"}:
         return None
+    return _direct_workspace_rows(db, kinds, limit)
 
-    items = _direct_workspace_rows(db, kinds, limit)
+
+def workspace_listing_reply(db, query, limit=8):
+    """Build a factual response for explicit workspace listing/recent requests."""
+    lower_query = (query or "").casefold()
+    kinds = _explicit_workspace_types(lower_query)
+    items = workspace_listing_items(db, query, limit)
+    if items is None:
+        return None
+
     labels = [SEARCH_TYPES[k][1] for k in kinds]
     if not items:
         if len(labels) == 1:
@@ -320,10 +329,10 @@ def retrieve_context(db, query, max_items=6, max_characters=5000, include_memori
         recent_order = "CASE WHEN source='note' THEN 0 ELSE 1 END, 5 DESC" if note_requested else "5 DESC"
         recent_rows = db.execute(
             "SELECT * FROM ("
-            "SELECT 'document' AS source,id,title,substr(content,1,1200) AS content,updated_at FROM documents WHERE updated_at>=? "
+            "SELECT 'document' AS source,id,title,substr(content,1,1200) AS content,updated_at FROM documents WHERE archived=0 AND updated_at>=? "
             "UNION ALL SELECT 'conversation',c.id,c.title,substr(COALESCE((SELECT m.content FROM messages m WHERE m.conversation_id=c.id ORDER BY m.id DESC LIMIT 1),''),1,1200) AS content,c.updated_at FROM conversations c WHERE c.updated_at>=? "
             "UNION ALL SELECT 'note',id,title,substr(content || ' ' || labels,1,1200) AS content,updated_at FROM notes WHERE updated_at>=? AND trashed_at IS NULL "
-            "UNION ALL SELECT 'event',id,title,substr(description,1,1200) AS content,created_at FROM events WHERE created_at>=?"
+            "UNION ALL SELECT 'event',id,title,substr(description,1,1200) AS content,created_at FROM events WHERE archived=0 AND created_at>=?"
             ") AS recent "
             f"ORDER BY {recent_order} LIMIT 16", (cutoff, cutoff, cutoff, cutoff)
         ).fetchall()
@@ -344,7 +353,7 @@ def retrieve_context(db, query, max_items=6, max_characters=5000, include_memori
         end = start + timedelta(days=span)
         date_from, date_to = start.isoformat(), end.isoformat()
         rows = db.execute(
-            "SELECT 'event' AS source,id,title,description AS content,start_at AS updated_at FROM events WHERE start_at>=? AND start_at<? "
+            "SELECT 'event' AS source,id,title,description AS content,start_at AS updated_at FROM events WHERE archived=0 AND start_at>=? AND start_at<? "
             "ORDER BY updated_at LIMIT 30", (date_from, date_to)
         ).fetchall()
         for row in rows:
@@ -354,7 +363,7 @@ def retrieve_context(db, query, max_items=6, max_characters=5000, include_memori
                 selected.append(item)
                 seen.add(key)
                 total += len(item["snippet"])
-        task_rows = db.execute("SELECT id,title,notes,created_at FROM tasks WHERE status='pending' AND due_date>=? AND due_date<? ORDER BY due_date,due_time LIMIT 30", (date_from, date_to)).fetchall()
+        task_rows = db.execute("SELECT id,title,notes,created_at FROM tasks WHERE archived=0 AND status='pending' AND due_date>=? AND due_date<? ORDER BY due_date,due_time LIMIT 30", (date_from, date_to)).fetchall()
         for row in task_rows:
             item = _resolve(db, "task", row["id"], row["title"], row["notes"])
             key = ("task", item["id"])

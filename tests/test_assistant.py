@@ -25,7 +25,14 @@ from ultron.services.workspace_tools import (
 class PromptCompositionTests(unittest.TestCase):
     def test_tool_prompt_categories_select_only_relevant_groups(self):
         self.assertEqual(chat_blueprint._tool_prompt_categories("Hello there"), set())
-        self.assertIsNone(chat_blueprint._tool_prompt_categories("Can you check this for me?"))
+        self.assertEqual(chat_blueprint._tool_prompt_categories("Can you check this for me?"), set())
+        self.assertEqual(
+            chat_blueprint._tool_prompt_categories(
+                "Delete the second one",
+                [{"type": "task", "id": 4, "title": "Call Sam"}],
+            ),
+            {"task_tools"},
+        )
         self.assertEqual(
             chat_blueprint._tool_prompt_categories("Create a task for Friday"),
             {"task_tools"},
@@ -45,6 +52,37 @@ class PromptCompositionTests(unittest.TestCase):
         self.assertEqual(
             chat_blueprint._tool_prompt_categories("Search the web for recent Linux news"),
             {"web_search"},
+        )
+        self.assertEqual(
+            chat_blueprint._tool_prompt_categories(
+                "Who is the researcher behind the unfamiliar Qorval theorem?"
+            ),
+            {"web_search"},
+        )
+        self.assertEqual(
+            chat_blueprint._tool_prompt_categories("Show me my latest notes"),
+            {"notes_tools"},
+        )
+        self.assertEqual(
+            chat_blueprint._tool_prompt_categories("Hello there"),
+            set(),
+        )
+        self.assertEqual(
+            chat_blueprint._proactive_web_search_query(
+                "Why did the US attack Cuba in 2026?", date(2027, 1, 1)
+            ),
+            "Why did the US attack Cuba in 2026?",
+        )
+        self.assertIsNone(
+            chat_blueprint._proactive_web_search_query(
+                "When did the Bay of Pigs invasion happen?", date(2027, 1, 1)
+            )
+        )
+        self.assertEqual(
+            chat_blueprint._proactive_web_search_query(
+                "How much is the Trump Phone?", date(2027, 1, 1)
+            ),
+            "How much is the Trump Phone?",
         )
         self.assertEqual(
             chat_blueprint._tool_prompt_categories("Help me organize my week"),
@@ -96,7 +134,7 @@ class PromptCompositionTests(unittest.TestCase):
             "\nYou do not have tools for the user's computer files, shell, or Git repositories."
             "\nWORKSPACE ACCESS AND TRUTHFULNESS (highest priority): Use matching tools."
             "\nMachine-local date and time: today."
-            "\nWhen the user explicitly asks to search the web, results are supplied."
+            "\nWEB RESEARCH POLICY: Search unfamiliar factual questions."
             "\n\nLong-term memory about the user: durable preferences."
             "\n\nRelevant confirmed workflow experiences: verified methods."
             "\n\nRelevant prior failures; avoid repeating them."
@@ -107,7 +145,7 @@ class PromptCompositionTests(unittest.TestCase):
         self.assertIn("WORKSPACE ACCESS AND TRUTHFULNESS", task_prompt)
         self.assertIn("You do not have tools for the user's computer files", task_prompt)
         self.assertIn("Machine-local date and time:", task_prompt)
-        self.assertNotIn("When the user explicitly asks to search the web", task_prompt)
+        self.assertNotIn("WEB RESEARCH POLICY:", task_prompt)
         self.assertIn("Long-term memory about the user", task_prompt)
         self.assertIn("Relevant confirmed workflow experiences", task_prompt)
         self.assertIn("Relevant prior failures", task_prompt)
@@ -140,10 +178,8 @@ class WorkspaceToolTests(unittest.TestCase):
         self.temporary = tempfile.TemporaryDirectory()
         self.root = Path(self.temporary.name)
         self.database = self.root / "workspace.db"
-        connection = sqlite3.connect(self.database)
-        schema = Path(__file__).resolve().parents[1] / "ultron" / "schema.sql"
-        connection.executescript(schema.read_text(encoding="utf-8"))
-        connection.close()
+        self.app = create_app({"TESTING": True, "DATABASE": str(self.database)})
+        self.client = self.app.test_client()
 
     def tearDown(self):
         self.temporary.cleanup()
@@ -223,6 +259,180 @@ class WorkspaceToolTests(unittest.TestCase):
             ][0]["content"],
             "I prefer concise planning notes",
         )
+
+    def test_workspace_records_can_be_archived_and_restored(self):
+        task = execute_tool(
+            str(self.database), "create_task", {"title": "Archive candidate"}
+        )["task"]
+        execute_tool(str(self.database), "archive_task", {"id": task["id"]})
+        self.assertEqual(
+            execute_tool(str(self.database), "read_tasks", {})["tasks"], []
+        )
+        self.assertEqual(
+            execute_tool(
+                str(self.database), "read_tasks", {"include_archived": True}
+            )["tasks"][0]["id"],
+            task["id"],
+        )
+        execute_tool(str(self.database), "restore_task", {"id": task["id"]})
+        self.assertEqual(
+            execute_tool(str(self.database), "read_tasks", {})["tasks"][0]["id"],
+            task["id"],
+        )
+
+        document = execute_tool(
+            str(self.database),
+            "create_document",
+            {"title": "Archive document", "content": "Content"},
+        )["document"]
+        execute_tool(str(self.database), "archive_document", {"id": document["id"]})
+        self.assertEqual(execute_tool(str(self.database), "list_documents", {})["documents"], [])
+        self.assertEqual(
+            execute_tool(
+                str(self.database), "list_documents", {"include_archived": True}
+            )["documents"][0]["id"],
+            document["id"],
+        )
+        execute_tool(
+            str(self.database), "restore_document", {"id": document["id"]}
+        )
+        self.assertEqual(
+            execute_tool(str(self.database), "list_documents", {})["documents"][0]["id"],
+            document["id"],
+        )
+
+    def test_archive_and_restore_cover_projects_calendar_notes_and_research(self):
+        project = execute_tool(
+            str(self.database), "create_project", {"name": "Archive project"}
+        )["project"]
+        execute_tool(str(self.database), "archive_project", {"id": project["id"]})
+        self.assertEqual(
+            execute_tool(
+                str(self.database), "read_projects", {"status": "archived"}
+            )["projects"][0]["id"],
+            project["id"],
+        )
+        execute_tool(str(self.database), "restore_project", {"id": project["id"]})
+        self.assertEqual(
+            execute_tool(
+                str(self.database), "read_projects", {"status": "active"}
+            )["projects"][0]["id"],
+            project["id"],
+        )
+
+        event = execute_tool(
+            str(self.database),
+            "create_calendar_event",
+            {"title": "Archive event", "date": date.today().isoformat()},
+        )["event"]
+        execute_tool(
+            str(self.database), "archive_calendar_event", {"id": event["id"]}
+        )
+        self.assertEqual(
+            execute_tool(str(self.database), "read_calendar_events", {})["events"],
+            [],
+        )
+        self.assertEqual(
+            execute_tool(
+                str(self.database),
+                "read_calendar_events",
+                {"include_archived": True},
+            )["events"][0]["id"],
+            event["id"],
+        )
+        execute_tool(
+            str(self.database), "restore_calendar_event", {"id": event["id"]}
+        )
+
+        note = execute_tool(
+            str(self.database), "create_note", {"title": "Archive note", "content": "Text"}
+        )["note"]
+        execute_tool(str(self.database), "archive_note", {"id": note["id"]})
+        self.assertEqual(execute_tool(str(self.database), "read_notes", {})["notes"], [])
+        self.assertEqual(
+            execute_tool(
+                str(self.database), "read_notes", {"view": "archive"}
+            )["notes"][0]["id"],
+            note["id"],
+        )
+        execute_tool(str(self.database), "restore_note", {"id": note["id"]})
+        self.assertEqual(
+            execute_tool(str(self.database), "read_note", {"id": note["id"]})[
+                "note"
+            ]["id"],
+            note["id"],
+        )
+
+        report = execute_tool(
+            str(self.database),
+            "create_report",
+            {"title": "Archive report", "prompt": "Question", "content": "Finding"},
+        )["report"]
+        execute_tool(str(self.database), "archive_report", {"id": report["id"]})
+        self.assertEqual(execute_tool(str(self.database), "read_reports", {})["reports"], [])
+        self.assertEqual(
+            execute_tool(
+                str(self.database), "read_reports", {"include_archived": True}
+            )["reports"][0]["id"],
+            report["id"],
+        )
+        execute_tool(str(self.database), "restore_report", {"id": report["id"]})
+
+        experience = execute_tool(
+            str(self.database),
+            "create_experience",
+            {
+                "title": "Archive experience",
+                "original_request": "Organize a workspace",
+                "successful_methods": "Group related items",
+            },
+        )["experience"]
+        execute_tool(
+            str(self.database), "archive_experience", {"id": experience["id"]}
+        )
+        self.assertEqual(
+            execute_tool(str(self.database), "read_experiences", {})["experiences"],
+            [],
+        )
+        self.assertEqual(
+            execute_tool(
+                str(self.database),
+                "read_experiences",
+                {"include_archived": True},
+            )["experiences"][0]["id"],
+            experience["id"],
+        )
+        execute_tool(
+            str(self.database), "restore_experience", {"id": experience["id"]}
+        )
+
+    def test_workspace_mutations_require_verified_backend_success(self):
+        conversation = self.client.post(
+            "/api/conversations", json={"first_message": "Delete the task"}
+        ).get_json()
+        calls = iter((
+            '{"ultron_tool":"delete_task","arguments":{"id":999999}}',
+            "Deleted the task.",
+            "I cannot confirm that deletion.",
+        ))
+
+        def model_stream(**kwargs):
+            yield next(calls)
+
+        with patch.object(chat_blueprint.ollama, "stream_chat", model_stream):
+            response = self.client.post(
+                f"/api/conversations/{conversation['id']}/stream",
+                json={},
+                buffered=True,
+            )
+        tokens = [
+            json.loads(line[6:])["token"]
+            for line in response.data.decode().splitlines()
+            if line.startswith("data: ") and '"token"' in line
+        ]
+        self.assertTrue(tokens, response.data.decode())
+        self.assertIn("couldn't complete", "".join(tokens).lower())
+        self.assertNotIn("deleted", "".join(tokens).lower())
 
     def test_workspace_file_search_is_bounded_and_skips_hidden_files(self):
         (self.root / "notes.md").write_text("Find the local roadmap", encoding="utf-8")
@@ -460,6 +670,67 @@ class GlobalWorkspaceTests(unittest.TestCase):
         self.assertNotIn("Actual saved note", tasks_body)
         self.assertNotIn("Editor-only file", tasks_body)
 
+    def test_follow_up_can_delete_the_second_item_from_a_real_workspace_list(self):
+        first = self.client.post(
+            "/api/tasks", json={"title": "First real task"}
+        ).get_json()["task"]
+        second = self.client.post(
+            "/api/tasks", json={"title": "Second real task"}
+        ).get_json()["task"]
+        conversation = self.client.post(
+            "/api/conversations", json={"first_message": "Show my recent tasks"}
+        ).get_json()
+        with patch.object(
+            chat_blueprint.ollama, "stream_chat",
+            side_effect=AssertionError("direct task listings should not call the model"),
+        ):
+            self.client.post(
+                f"/api/conversations/{conversation['id']}/stream",
+                json={}, buffered=True,
+            )
+
+        calls = []
+
+        def fake_stream_chat(**kwargs):
+            calls.append(kwargs["messages"])
+            if len(calls) == 1:
+                yield json.dumps({"ultron_tool": "delete_task", "arguments": {}})
+            else:
+                yield "Deleted the requested task."
+
+        with patch.object(chat_blueprint.ollama, "stream_chat", fake_stream_chat):
+            response = self.client.post(
+                f"/api/conversations/{conversation['id']}/stream",
+                json={"content": "Delete the second one"},
+                buffered=True,
+            )
+
+        self.assertEqual(response.status_code, 200)
+        tasks = self.client.get("/api/tasks").get_json()["tasks"]
+        self.assertEqual([task["id"] for task in tasks], [second["id"]])
+        self.assertNotIn(first["id"], [task["id"] for task in tasks])
+        self.assertIn("id", calls[0][-1]["content"])
+
+    def test_ambiguous_reference_does_not_modify_a_record(self):
+        one = execute_tool(str(Path(self.temporary.name) / "global.db"), "create_task", {
+            "title": "Review duplicate",
+        })["task"]
+        two = execute_tool(str(Path(self.temporary.name) / "global.db"), "create_task", {
+            "title": "Review duplicate",
+        })["task"]
+        with self.assertRaisesRegex(ToolError, "Several task records"):
+            execute_tool(
+                str(Path(self.temporary.name) / "global.db"),
+                "delete_task", {},
+                context_items=[
+                    {"type": "task", "id": one["id"], "title": one["title"]},
+                    {"type": "task", "id": two["id"], "title": two["title"]},
+                ],
+                user_text="Delete that",
+            )
+        tasks = self.client.get("/api/tasks").get_json()["tasks"]
+        self.assertEqual(len(tasks), 2)
+
 
     def test_note_write_is_not_confirmed_until_backend_tool_succeeds(self):
         conversation = self.client.post(
@@ -490,7 +761,7 @@ class GlobalWorkspaceTests(unittest.TestCase):
         body = response.get_data(as_text=True)
         self.assertEqual(len(calls), 3)
         self.assertNotIn("I've created the note for you.", body)
-        self.assertIn("Created the Study plan note.", body)
+        self.assertIn("Created “Study plan”.", body)
         with self.app.app_context():
             from ultron.db import get_db
             note = get_db().execute(
@@ -762,7 +1033,7 @@ class ChatBehaviorTests(unittest.TestCase):
                     f"/api/conversations/{conversation['id']}/stream", json={}, buffered=True
                 )
             self.assertEqual(response.status_code, 200)
-            self.assertIn(f"Added {title} to your calendar.", response.get_data(as_text=True))
+            self.assertIn(f"Added “{title}” to your calendar.", response.get_data(as_text=True))
 
         events = client.get("/api/events").get_json()["events"]
         self.assertEqual(
@@ -841,7 +1112,7 @@ class ChatBehaviorTests(unittest.TestCase):
             [task["title"] for task in client.get("/api/tasks").get_json()["tasks"]],
             ["Review my notes"],
         )
-        self.assertIn("Added the task to your list.", body)
+        self.assertIn("Added the “Review my notes” task to your task list.", body)
         self.assertNotIn("Okay, added that to your tasks.", body)
         self.assertTrue(any(
             "The user directly requested a workspace change" in message["content"]
@@ -887,14 +1158,16 @@ class ChatBehaviorTests(unittest.TestCase):
         events = client.get("/api/events").get_json()["events"]
         self.assertEqual(len(events), 1)
         self.assertEqual(events[0]["start_at"], f"{day} 10:00:00")
-        self.assertIn("Added the dentist checkup to your calendar.", response.get_data(as_text=True))
+        self.assertIn("Added “Dentist checkup” to your calendar.", response.get_data(as_text=True))
 
     def test_offline_search_returns_browser_fallback(self):
         reply = chat_blueprint._format_web_search_result(
             "gaming laptop specs",
             {"error": "Internet connection is unavailable.", "offline": True},
         )
-        self.assertIn("Open this search in your browser", reply)
+        self.assertIn("Open the search in your browser", reply)
+        self.assertIn("couldn't connect to a web search provider", reply)
+        self.assertNotIn("cannot reach the internet from its server", reply.lower())
         self.assertIn("https://duckduckgo.com/?q=gaming+laptop+specs", reply)
 
     def test_explicit_web_search_bypasses_model_tool_formatting(self):
@@ -934,6 +1207,133 @@ class ChatBehaviorTests(unittest.TestCase):
         self.assertIn("https://example.com/laptops", body)
         self.assertIn("event: done", body)
 
+    def test_uncertain_factual_questions_can_search_without_an_explicit_search_request(self):
+        temporary = tempfile.TemporaryDirectory()
+        self.addCleanup(temporary.cleanup)
+        app = create_app(
+            {"TESTING": True, "DATABASE": str(Path(temporary.name) / "implicit-search.db")}
+        )
+        client = app.test_client()
+        conversation = client.post(
+            "/api/conversations",
+            json={"first_message": "Who is the researcher behind the unfamiliar Qorval theorem?"},
+        ).get_json()
+        calls = []
+        results = {
+            "ok": True,
+            "query": "Qorval theorem researcher",
+            "results": [{
+                "title": "Qorval theorem overview",
+                "url": "https://example.com/qorval",
+                "snippet": "The theorem was introduced by Ada Example.",
+            }],
+            "count": 1,
+        }
+
+        def fake_stream_chat(**kwargs):
+            calls.append(kwargs["messages"])
+            if len(calls) == 1:
+                yield "I'm"
+                yield " unable to provide a factual answer"
+                yield " to this question."
+            else:
+                yield "I don't see any details about this in the workspace excerpts."
+
+        with patch.object(chat_blueprint.web_search, "search", return_value=results) as search:
+            with patch.object(chat_blueprint.ollama, "stream_chat", fake_stream_chat):
+                response = client.post(
+                    f"/api/conversations/{conversation['id']}/stream",
+                    json={},
+                    buffered=True,
+                )
+        body = response.get_data(as_text=True)
+        search.assert_called_once_with(
+            "Who is the researcher behind the unfamiliar Qorval theorem?",
+            max_results=5,
+        )
+        self.assertIn("WEB RESEARCH POLICY", calls[0][0]["content"])
+        self.assertIn("Ada Example", calls[1][0]["content"])
+        self.assertIn("https://example.com/qorval", body)
+        self.assertIn("Ada Example", body)
+        self.assertNotIn("couldn't connect to a web search provider", body)
+        self.assertNotIn("don't see any details", body.lower())
+
+    def test_recent_year_questions_search_before_the_model_answers(self):
+        temporary = tempfile.TemporaryDirectory()
+        self.addCleanup(temporary.cleanup)
+        app = create_app(
+            {"TESTING": True, "DATABASE": str(Path(temporary.name) / "dated-search.db")}
+        )
+        client = app.test_client()
+        question = "Why did the US attack Cuba in 2026?"
+        conversation = client.post(
+            "/api/conversations", json={"first_message": question}
+        ).get_json()
+        order = []
+        results = {
+            "ok": True,
+            "query": question,
+            "results": [{
+                "title": "2026 Cuba reporting",
+                "url": "https://example.com/cuba",
+                "snippet": "The source does not report a US attack on Cuba in 2026.",
+            }],
+            "count": 1,
+        }
+
+        def fake_search(query, max_results):
+            order.append("search")
+            self.assertEqual(query, question)
+            self.assertEqual(max_results, 5)
+            return results
+
+        def fake_stream_chat(**kwargs):
+            order.append("model")
+            self.assertIn("does not report a US attack", kwargs["messages"][0]["content"])
+            yield "I can't verify that premise from the available source."
+
+        with patch.object(chat_blueprint.web_search, "search", side_effect=fake_search):
+            with patch.object(chat_blueprint.ollama, "stream_chat", fake_stream_chat):
+                response = client.post(
+                    f"/api/conversations/{conversation['id']}/stream",
+                    json={},
+                    buffered=True,
+                )
+        self.assertEqual(order, ["search", "model"])
+        self.assertIn("2026 Cuba reporting", response.get_data(as_text=True))
+
+    def test_recent_year_question_does_not_get_an_unsourced_answer_when_search_is_offline(self):
+        temporary = tempfile.TemporaryDirectory()
+        self.addCleanup(temporary.cleanup)
+        app = create_app(
+            {"TESTING": True, "DATABASE": str(Path(temporary.name) / "offline-search.db")}
+        )
+        client = app.test_client()
+        question = "Why did the US attack Cuba in 2026?"
+        conversation = client.post(
+            "/api/conversations", json={"first_message": question}
+        ).get_json()
+        offline = {
+            "ok": False,
+            "query": question,
+            "results": [],
+            "error": "Internet connection is unavailable.",
+            "offline": True,
+        }
+        with patch.object(chat_blueprint.web_search, "search", return_value=offline):
+            with patch.object(
+                chat_blueprint.ollama, "stream_chat",
+                side_effect=AssertionError("do not answer without search results"),
+            ):
+                response = client.post(
+                    f"/api/conversations/{conversation['id']}/stream",
+                    json={},
+                    buffered=True,
+                )
+        body = response.get_data(as_text=True).lower()
+        self.assertIn("couldn't connect to a web search provider", body)
+        self.assertNotIn("bay of pigs", body)
+
     def test_chat_allows_productivity_tools_and_blocks_other_tools(self):
         temporary = tempfile.TemporaryDirectory()
         self.addCleanup(temporary.cleanup)
@@ -969,7 +1369,7 @@ class ChatBehaviorTests(unittest.TestCase):
         body = response.get_data(as_text=True)
         self.assertNotIn("event: tool", body)
         self.assertIn("Adding the task", body)
-        self.assertIn("Added the Kite design task", body)
+        self.assertIn("Added the “Kite design” task", body)
         self.assertIn("event: done", body)
         self.assertNotIn('"ultron_tool"', body)
         system_prompt = next(message["content"] for message in captured_messages[0] if message["role"] == "system")
@@ -1179,6 +1579,20 @@ class WebSearchAndFileToolsTests(unittest.TestCase):
             self.assertEqual(len(res["results"]), 1)
             self.assertEqual(res["results"][0]["title"], "Ollama")
 
+        connection = sqlite3.connect(self.database)
+        connection.execute(
+            "INSERT INTO settings(key,value) VALUES('web_search_enabled','0') "
+            "ON CONFLICT(key) DO UPDATE SET value='0'"
+        )
+        connection.commit()
+        connection.close()
+        with patch.object(web_search, "search") as search:
+            disabled = execute_tool(
+                str(self.database), "web_search", {"query": "ollama"}
+            )
+        search.assert_not_called()
+        self.assertTrue(disabled["disabled"])
+
         with patch.object(
             web_search,
             "fetch_page_text",
@@ -1186,6 +1600,75 @@ class WebSearchAndFileToolsTests(unittest.TestCase):
         ):
             fetch_res = execute_tool(str(self.database), "fetch_webpage", {"url": "https://example.com"})
             self.assertEqual(fetch_res["content"], "Extracted content from page.")
+
+    def test_web_search_retries_with_independent_engines_after_a_connection_failure(self):
+        from ultron.services import web_search
+
+        matches = [{
+            "title": "Trump Phone price",
+            "href": "https://example.com/phone",
+            "body": "The phone costs $499.",
+        }]
+        with patch("ddgs.DDGS") as ddgs:
+            ddgs.return_value.text.side_effect = [
+                TimeoutError("connection timed out"),
+                OSError("temporary provider failure"),
+                matches,
+            ]
+            result = web_search.search("Trump Phone price", timeout=5)
+
+        self.assertTrue(result["ok"])
+        self.assertEqual(result["results"][0]["title"], "Trump Phone price")
+        self.assertEqual(ddgs.call_count, 3)
+        self.assertEqual(ddgs.call_args_list[0].kwargs, {"timeout": 5})
+        self.assertEqual(ddgs.call_args_list[1].kwargs, {"timeout": 2})
+        self.assertEqual(ddgs.call_args_list[2].kwargs, {"timeout": 2})
+        self.assertEqual(
+            ddgs.return_value.text.call_args_list[0].kwargs["backend"],
+            "google,brave,bing",
+        )
+        self.assertEqual(
+            ddgs.return_value.text.call_args_list[1].kwargs["backend"],
+            "auto",
+        )
+        self.assertEqual(
+            ddgs.return_value.text.call_args_list[2].kwargs["backend"],
+            "google,brave,bing",
+        )
+
+    def test_web_search_uses_reachable_engines_before_auto_backend(self):
+        from ultron.services import web_search
+
+        matches = [{
+            "title": "Trump Phone price",
+            "href": "https://example.com/phone",
+            "body": "The phone costs $499.",
+        }]
+        with patch("ddgs.DDGS") as ddgs:
+            ddgs.return_value.text.return_value = matches
+            result = web_search.search("Trump Phone price", timeout=5)
+
+        self.assertTrue(result["ok"])
+        ddgs.assert_called_once_with(timeout=5)
+        ddgs.return_value.text.assert_called_once_with(
+            "Trump Phone price", max_results=5, backend="google,brave,bing"
+        )
+
+    def test_web_search_reports_offline_only_after_all_attempts_fail(self):
+        from ultron.services import web_search
+
+        with patch("ddgs.DDGS") as ddgs:
+            ddgs.return_value.text.side_effect = [
+                TimeoutError("network timed out"),
+                OSError("DNS failed"),
+                TimeoutError("network timed out again"),
+            ]
+            result = web_search.search("Trump Phone price")
+
+        self.assertFalse(result["ok"])
+        self.assertTrue(result["offline"])
+        self.assertEqual(result["error"], "Internet connection is unavailable.")
+        self.assertEqual(ddgs.call_count, 3)
 
 
 class DocumentImportExportAndSettingsTests(unittest.TestCase):

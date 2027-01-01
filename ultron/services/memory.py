@@ -262,7 +262,11 @@ def relevant_memories(db, query, limit=5, max_characters=2800):
         cost = len(content) + len(category) + 8
         if used + cost > max_characters:
             continue
-        selected.append({"content": content, "category": category})
+        selected.append({
+            "id": _row_value(row, "id", 0),
+            "content": content,
+            "category": category,
+        })
         used += cost
         if len(selected) >= limit:
             break
