@@ -295,7 +295,7 @@ class MarketAnalysisRouteTests(unittest.TestCase):
             analysis_chart_0=(io.BytesIO(resized), "chart-resized.jpg")
         )
         self.assertEqual(response.status_code, 200)
-        self.assertEqual(self.ocr_call_args.args[2], resized)
+        self.assertEqual(self.vision_calls[0].args[2], resized)
         body = response.get_data(as_text=True)
         done = next(line[6:] for line in body.splitlines() if line.startswith("data: {") and '"id"' in line)
         payload = json.loads(done)
