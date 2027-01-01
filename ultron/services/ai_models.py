@@ -1,21 +1,19 @@
-"""The unified AI model: one Ollama model for chat, vision and OCR.
+"""Main AI model and dedicated OCR model resolution.
 
-Settings store a single choice, ``default_model``. Chat, the Vision tab and
-OCR (image and scanned-PDF import) all resolve their model through
-:func:`task_model`, so switching the AI model switches all three at once and
-they share one loaded copy of it in Ollama.
+The main AI model (one of the qwen3.5 tiers, or any installed Ollama model on
+older setups) powers chat, reasoning, tool calling and visual understanding
+(the Vision tab). OCR (image and scanned-PDF import) uses the dedicated
+``glm-ocr:q8_0`` model, managed separately so it loads only when OCR is used
+and never depends on the main model choice.
 
-``vision_model`` and ``ocr_model`` survive only as optional overrides for
-installs that picked a separate model before the unified model existed. An
-empty value (the default) means "use the AI model". Keeping the resolution in
-this one module means a dedicated OCR engine can be added later by changing
-:func:`task_model` alone.
+Settings store the main model in ``default_model`` and the OCR model in
+``ocr_model``. Model metadata lives in :mod:`ultron.constants`; this module
+owns the resolution rules so the rest of the app does not hardcode models.
 """
 
-from ..constants import AI_MODEL_LINEUP, DEFAULT_MODEL
+from ..constants import AI_MODEL_LINEUP, DEFAULT_MODEL, OCR_MODEL, OCR_MODEL_ID
 from . import ollama
 
-OVERRIDE_KEYS = {"vision": "vision_model", "ocr": "ocr_model"}
 TASK_LABELS = {"chat": "Chat", "vision": "Vision", "ocr": "OCR"}
 
 
@@ -28,47 +26,41 @@ def lineup_entry(name):
 
 
 def ai_model(settings):
-    """The selected AI model, or the default when the saved value is unusable."""
+    """The selected main AI model, or the default when the saved value is unusable."""
     value = (settings.get("default_model") or "").strip()
     return value if ollama.valid_model_name(value) else DEFAULT_MODEL
 
 
-def override(settings, task):
-    """A separate model saved for *task* ("vision" or "ocr"), or "" for none."""
-    key = OVERRIDE_KEYS.get(task)
-    value = (settings.get(key) or "").strip() if key else ""
-    if not value or not ollama.valid_model_name(value) or ollama.same_model(value, ai_model(settings)):
-        return ""
-    return value
-
-
-def overrides(settings):
-    return {task: model for task in OVERRIDE_KEYS if (model := override(settings, task))}
+def ocr_model(settings=None):
+    """The dedicated OCR model. It is always independent of the main AI model."""
+    return OCR_MODEL_ID
 
 
 def task_model(settings, task):
-    """The model that runs *task*: "chat", "vision" or "ocr"."""
-    return override(settings, task) or ai_model(settings)
+    """The model that runs *task*: ``"chat"``, ``"vision"`` or ``"ocr"``."""
+    return ocr_model(settings) if task == "ocr" else ai_model(settings)
 
 
 def keep_alive(settings, task):
     """How long Ollama keeps the model loaded after a *task* request.
 
-    The shared AI model keeps chat's keep-alive for every task, so a Vision or
-    OCR request never unloads the model chat is about to use. A separate
-    override model is released sooner, as before the unified model.
+    Chat and Vision share the main model with chat's keep-alive so they reuse
+    the loaded copy. The dedicated OCR model is loaded on demand and kept for
+    a short while so a multi-page import reuses it, then Ollama releases it.
     """
-    if task == "chat" or not override(settings, task):
-        return ollama.DEFAULT_KEEP_ALIVE
-    return ollama.OCR_KEEP_ALIVE if task == "ocr" else ollama.VISION_KEEP_ALIVE
+    if task == "ocr":
+        return ollama.OCR_KEEP_ALIVE
+    return ollama.DEFAULT_KEEP_ALIVE
 
 
 def specialist_models(settings):
-    """Override models that the Audio and Image tabs may unload to free memory.
+    """Models that the Audio and Image tabs may unload to free memory.
 
-    The AI model itself is never listed: it is the chat model too.
+    The main AI model is never listed: it is the chat model too. The dedicated
+    OCR model is listed because it can be released when another engine needs
+    the memory and reloaded on demand later.
     """
-    return tuple(dict.fromkeys(overrides(settings).values()))
+    return (ocr_model(settings),)
 
 
 def image_model_problem(base_url, model):
@@ -79,22 +71,37 @@ def image_model_problem(base_url, model):
     """
     if ollama.supports_images(base_url, model) is False:
         return (
-            f"{model} can't read images. Choose a Qwen3.5 model as the AI model in Settings "
-            "to use Vision and OCR."
+            f"{model} can't read images. Choose a main AI model that reads images "
+            "(for example qwen3.5:2b) in Settings → AI engine."
+        )
+    return None
+
+
+def ocr_model_problem(base_url, model):
+    """Return a user-facing reason the OCR model can't read images, or None."""
+    if ollama.supports_images(base_url, model) is False:
+        return (
+            f"{model} can't read images. Install or update the OCR model "
+            "in Settings → OCR model."
         )
     return None
 
 
 def missing_model_message(model):
+    if ollama.same_model(model, OCR_MODEL_ID):
+        return (
+            f"{OCR_MODEL_ID} isn't installed yet (about {OCR_MODEL['download']}). "
+            "Install it in Settings → OCR model."
+        )
     entry = lineup_entry(model)
     size = f" (about {entry['download']})" if entry else ""
     return f"{model} isn't installed yet. Install it{size} in Settings → AI model."
 
 
 def selector_options(installed_names, current):
-    """Choices for the AI model picker.
+    """Choices for the main AI model picker.
 
-    The Qwen3.5 lineup comes first, installed or not, so any tier can be
+    The qwen3.5 lineup comes first, installed or not, so any tier can be
     picked and installed. Other installed Ollama models follow, so existing
     setups keep working, then the saved choice if it is none of these.
     """
@@ -102,10 +109,13 @@ def selector_options(installed_names, current):
     choices, known = [], set()
     for entry in AI_MODEL_LINEUP:
         is_installed = ollama.canonical_model(entry["id"]) in installed
+        note = entry["description"]
+        note += " · Installed" if is_installed else f" · Not installed · {entry['download']} download"
         choices.append({
             "id": entry["id"],
-            "label": f"{entry['label']} ({entry['tier']})",
-            "note": "Installed" if is_installed else f"Not installed · {entry['download']} download",
+            "label": entry["id"],
+            "note": note,
+            "description": entry["description"],
             "installed": is_installed,
             "lineup": True,
         })
@@ -125,7 +135,7 @@ def selector_options(installed_names, current):
 
 
 def lineup_status(installed_names, current):
-    """One row per Qwen3.5 tier for the Settings model list."""
+    """One row per qwen3.5 tier for the Settings model list."""
     installed = {ollama.canonical_model(name) for name in installed_names}
     rows = []
     for entry in AI_MODEL_LINEUP:
@@ -136,24 +146,42 @@ def lineup_status(installed_names, current):
     return rows
 
 
+def ocr_status(installed_names):
+    """The dedicated OCR model row for Settings and the status API."""
+    installed = {ollama.canonical_model(name) for name in installed_names}
+    row = dict(OCR_MODEL)
+    row["installed"] = ollama.canonical_model(OCR_MODEL_ID) in installed
+    return row
+
+
 def migrate_settings(db):
-    """Fold the old separate OCR/vision choices into the unified model.
+    """Move old model settings to the main model plus dedicated OCR model.
 
-    * An OCR or vision choice equal to the AI model is cleared: it already is
-      the AI model.
-    * Any other saved choice (including the old MiniCPM defaults) is kept as
-      an override, so nothing a user relies on changes silently; Settings
-      shows it with a one-click "use the AI model" option.
-    * The AI model itself is never changed; new installs get Qwen3.5 2B from
-      the defaults.
+    * A missing or invalid main model is set to ``qwen3.5:2b``. A valid saved
+      main model (including old MiniCPM or custom choices) is kept, so nothing
+      the user selected changes silently.
+    * The OCR model becomes ``glm-ocr:q8_0``; older separate OCR choices are
+      migrated to it. No model is downloaded.
+    * Any legacy ``vision_model`` value is cleared because Vision now uses the
+      main AI model. Old model files on disk are left alone.
 
-    Safe to run on every boot and after a backup restore.
+    Safe to run on every boot, settings save, and backup restore.
     """
     rows = {row["key"]: row["value"] for row in db.execute(
         "SELECT key, value FROM settings WHERE key IN ('default_model', 'ocr_model', 'vision_model')"
     ).fetchall()}
-    current = ai_model(rows)
-    for key in OVERRIDE_KEYS.values():
-        value = (rows.get(key) or "").strip()
-        if value and (not ollama.valid_model_name(value) or ollama.same_model(value, current)):
-            db.execute("UPDATE settings SET value = '' WHERE key = ?", (key,))
+
+    def upsert(key, value):
+        db.execute(
+            "INSERT INTO settings (key, value) VALUES (?, ?) "
+            "ON CONFLICT(key) DO UPDATE SET value = excluded.value",
+            (key, value),
+        )
+
+    current = (rows.get("default_model") or "").strip()
+    if not ollama.valid_model_name(current):
+        upsert("default_model", DEFAULT_MODEL)
+    if (rows.get("ocr_model") or "").strip() != OCR_MODEL_ID:
+        upsert("ocr_model", OCR_MODEL_ID)
+    if (rows.get("vision_model") or "").strip():
+        upsert("vision_model", "")

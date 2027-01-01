@@ -1,5 +1,5 @@
 /* Vision tab — show an image and hold a conversation about it with the
-   local AI model (Qwen3.5 by default). */
+   main AI model (qwen3.5:2b by default). */
 
 (() => {
   const app = document.getElementById("vision-app");

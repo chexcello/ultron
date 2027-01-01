@@ -2171,7 +2171,6 @@ class DocumentImportExportAndSettingsTests(unittest.TestCase):
             "/settings",
             data={
                 "operator_name": "Commander",
-                "default_model": "gemma3:1b",
                 "ollama_url": "http://localhost:11434",
                 "temperature": "0.5",
                 "system_prompt": "Custom prompt",

@@ -344,7 +344,7 @@ def _proactive_web_search_query(
         r"cryptography|"
         r"gene editing|crispr|machine learning|neural networks?|"
         r"programming languages?|software frameworks?|trump phone|trump mobile|"
-        r"iphone|galaxy phone|pixel phone|ollama|minicpm|qwen|"
+        r"iphone|galaxy phone|pixel phone|ollama|qwen|glm-ocr|"
         r"python|linux|android|docker|react|sqlite|kubernetes)\b",
         normalized,
     )

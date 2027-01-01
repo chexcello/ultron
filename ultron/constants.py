@@ -3,16 +3,17 @@
 APP_NAME = "ultron"
 APP_VERSION = "0.1.0"
 
-# One AI model powers chat, vision (the Vision tab) and OCR (image and
-# scanned-PDF import). This is the single place the model lineup is defined;
-# Settings, the README and the website follow it. Sizes are Ollama's download
-# sizes; memory figures are guidance for running the model at the default
-# 8K context, not hard limits.
+# Main AI models: one main qwen3.5 model powers chat, reasoning, tool calling and
+# visual understanding (the Vision tab). This is the single place the main
+# model lineup is defined; Settings, the README and the website follow it.
+# Sizes are Ollama's download sizes; memory figures are guidance for running
+# the model at the default 8K context, not hard limits. The id is the exact
+# official Ollama identifier and is also the displayed model name.
 AI_MODEL_LINEUP = (
     {
         "id": "qwen3.5:2b",
-        "label": "Qwen3.5 2B",
         "tier": "Recommended",
+        "description": "Recommended for everyday computers",
         "audience": "Everyday computers",
         "download": "2.7 GB",
         "memory": "8 GB RAM",
@@ -20,24 +21,41 @@ AI_MODEL_LINEUP = (
     },
     {
         "id": "qwen3.5:4b",
-        "label": "Qwen3.5 4B",
         "tier": "For stronger hardware",
-        "audience": "Stronger computers",
+        "description": "Recommended for stronger hardware",
+        "audience": "Stronger hardware",
         "download": "3.3 GB",
         "memory": "16 GB RAM",
         "recommended": False,
     },
     {
         "id": "qwen3.5:9b",
-        "label": "Qwen3.5 9B",
         "tier": "For high-end hardware",
-        "audience": "High-end computers",
+        "description": "Recommended for high-end hardware",
+        "audience": "High-end hardware",
         "download": "6.6 GB",
         "memory": "32 GB RAM, or a GPU with 8 GB+ VRAM",
         "recommended": False,
     },
 )
 DEFAULT_MODEL = AI_MODEL_LINEUP[0]["id"]
+
+# Dedicated OCR model: managed separately from the main AI model and loaded
+# only when OCR (image or scanned-PDF import) is requested. The id is the
+# exact official Ollama identifier and is also the displayed model name.
+OCR_MODEL = {
+    "id": "glm-ocr:q8_0",
+    "purpose": "Dedicated OCR and text extraction",
+    "description": (
+        "Extracts text from screenshots, photographs, scanned documents, PDF pages, "
+        "tables, forms, charts, and small print. Runs separately from the main AI model "
+        "and loads only when OCR is used."
+    ),
+    "download": "1.8 GB",
+    "memory": "Loaded only while OCR runs",
+    "context": "128K tokens",
+}
+OCR_MODEL_ID = OCR_MODEL["id"]
 
 # Model context window (Ollama num_ctx). One shared setting is used by the web
 # app and the terminal agent so both reuse the same loaded model.
@@ -74,11 +92,13 @@ FONTS = ("jetbrains", "sans", "plex")
 
 DEFAULT_SETTINGS = {
     "operator_name": "Operator",
-    # The AI model: chat, vision and OCR all use it.
+    # The main AI model: chat, reasoning, tool calling and vision use it.
     "default_model": DEFAULT_MODEL,
-    # Optional separate models for OCR and vision, kept only for installs that
-    # chose one before the unified model. Empty means "use the AI model".
-    "ocr_model": "",
+    # The dedicated OCR model. It is independent of the main AI model and is
+    # always this model; the key is kept so old backups load and migrate.
+    "ocr_model": OCR_MODEL_ID,
+    # Legacy setting from older installs with a separate vision model. It is
+    # cleared by migration because Vision now uses the main AI model.
     "vision_model": "",
     # Local faster-whisper model for the Audio tab (not an Ollama model).
     "audio_model": "base",

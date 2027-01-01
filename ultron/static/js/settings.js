@@ -58,12 +58,6 @@
         savedModel = defaultModel;
         refreshAiRows();
       }
-      // Cleared OCR/vision overrides now use the AI model.
-      if (["clear_ocr_model", "clear_vision_model"].some((key) => formData.get(key) === "1")) {
-        window.location.reload();
-        return;
-      }
-
       Ultron.toast(data.message || "Settings saved locally.", "success");
     } catch (error) {
       Ultron.toast(error.message || "Could not save settings.", "error");
@@ -125,7 +119,7 @@
   const baseModel = (name) => String(name || "").replace(/:latest$/, "");
   const sameModel = (a, b) => Boolean(a) && baseModel(a) === baseModel(b);
 
-  // The AI model picker: the Qwen3.5 tiers (installed or not), then any
+  // The main AI model picker: the qwen3.5 tiers (installed or not), then any
   // other installed models, then the saved choice.
   const updateModelOptions = (status) => {
     const models = status.ai_options;
@@ -137,6 +131,7 @@
         option.value = model.id;
         option.textContent = `${model.label} — ${model.note}`;
         option.selected = sameModel(model.id, selected);
+        option.disabled = !model.installed && !option.selected;
         modelSelect.appendChild(option);
       });
       if (selected && !models.some((model) => sameModel(model.id, selected))) {
@@ -151,9 +146,11 @@
       }
     }
     (status.lineup || []).forEach(renderAiRow);
+    if (status.ocr) renderOcrRow(status.ocr);
   };
 
   const aiHost = document.getElementById("ai-models");
+  const ocrHost = document.getElementById("ocr-models");
   const pullState = document.getElementById("model-pull-state");
   let savedModel = modelSelect.value;
   const installing = new Set();
@@ -166,6 +163,15 @@
     el.querySelector('[data-role="state"]').textContent = row.installed ? (selected ? "In use" : "Installed") : "Not installed";
     el.querySelector('[data-ai-action="install"]').hidden = row.installed;
     el.querySelector('[data-ai-action="remove"]').hidden = !row.installed || selected;
+  };
+
+  const renderOcrRow = (row) => {
+    const el = ocrHost?.querySelector(`[data-ocr-model="${row.id}"]`);
+    if (!el || installing.has(row.id)) return;
+    el.dataset.state = row.installed ? "installed" : "not_installed";
+    el.querySelector('[data-role="state"]').textContent = row.installed ? "Installed" : "Not installed";
+    el.querySelector('[data-ai-action="install"]').hidden = row.installed;
+    el.querySelector('[data-ai-action="remove"]').hidden = !row.installed;
   };
 
   const refreshAiRows = async () => {
@@ -186,6 +192,7 @@
     const progress = row.querySelector('[data-role="progress"]');
     const stateEl = row.querySelector('[data-role="state"]');
     const button = row.querySelector('[data-ai-action="install"]');
+    const isOcr = Boolean(row.dataset.ocrModel);
     installing.add(model);
     button.disabled = true;
     row.dataset.state = "downloading";
@@ -237,7 +244,7 @@
       }
       if (!complete) throw new Error("The download stopped before it finished.");
       pullState.className = "engine-check__state is-ok";
-      pullState.textContent = `${model} installed.${sameModel(model, modelSelect.value) ? "" : " Pick it as the AI model and save to use it."}`;
+      pullState.textContent = `${model} installed.${isOcr || sameModel(model, modelSelect.value) ? "" : " Pick it as the main AI model and save to use it."}`;
     } catch (error) {
       pullState.className = "engine-check__state is-error";
       pullState.textContent = error.message || "Could not install model.";
@@ -249,11 +256,12 @@
     }
   };
 
-  aiHost?.addEventListener("click", async (event) => {
+  const handleModelAction = async (event) => {
     const button = event.target.closest("[data-ai-action]");
     if (!button) return;
-    const row = button.closest("[data-ai-model]");
-    const model = row.dataset.aiModel;
+    const row = button.closest("[data-ai-model], [data-ocr-model]");
+    if (!row) return;
+    const model = row.dataset.aiModel || row.dataset.ocrModel;
     if (button.dataset.aiAction === "install") {
       installAiModel(row, model);
       return;
@@ -271,7 +279,10 @@
       button.disabled = false;
       await refreshAiRows();
     }
-  });
+  };
+
+  aiHost?.addEventListener("click", handleModelAction);
+  ocrHost?.addEventListener("click", handleModelAction);
 
   // Live appearance preview
   const themeSelect = document.getElementById("theme");

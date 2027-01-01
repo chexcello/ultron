@@ -463,14 +463,14 @@ def api_export_all():
 
 
 def _ocr(settings, image, mime):
-    """Read the text in one image with the model picked for OCR (the AI model)."""
+    """Read the text in one image with the dedicated OCR model (glm-ocr:q8_0)."""
     base_url = settings.get("ollama_url")
     model = ai_models.task_model(settings, "ocr")
-    problem = ai_models.image_model_problem(base_url, model)
+    problem = ai_models.ocr_model_problem(base_url, model)
     if problem:
         raise ollama.OllamaError(problem)
     image, mime = prepare_image(image, mime)
-    # One image at a time; chat keeps running on the same loaded model.
+    # One image at a time; ordinary chat is not blocked by OCR.
     with ollama.image_slot():
         return ollama.ocr_image(
             base_url, model, image, mime,

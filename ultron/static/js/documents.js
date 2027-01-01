@@ -581,9 +581,13 @@
       xhr.upload.addEventListener("progress", (event) => {
         if (event.lengthComputable && event.total > 0) {
           const pct = Math.min(100, Math.round((event.loaded / event.total) * 100));
-          const stage = pct >= 100 ? "Upload complete. Processing file…" : "Uploading file…";
-          setImportState({ text: stage, pct, indeterminate: false });
-          if (pct >= 100) setImportState({ text: "Upload complete. Processing file (OCR can take a while)…", pct: 100, indeterminate: true });
+          if (pct >= 100) {
+            // The upload is done, but the server is still extracting text.
+            // Show an indeterminate bar without a misleading 100% label.
+            setImportState({ text: "Upload complete. Processing file (OCR can take a while)…", pct: null, indeterminate: true });
+          } else {
+            setImportState({ text: "Uploading file…", pct, indeterminate: false });
+          }
         } else {
           setImportState({ text: "Uploading file…", pct: null, indeterminate: true });
         }

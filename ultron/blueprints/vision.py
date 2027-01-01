@@ -29,7 +29,6 @@ def index():
         page="vision",
         page_title="Vision",
         vision_model=vision_model,
-        vision_override=bool(ai_models.override(settings, "vision")),
         image_problem=ai_models.image_model_problem(settings.get("ollama_url"), vision_model),
         thinking_supported=thinking_supported,
     )

@@ -1,4 +1,4 @@
-"""The unified AI model: one Qwen3.5 model for chat, vision and OCR."""
+"""Main AI model (qwen3.5) and dedicated OCR model (glm-ocr:q8_0)."""
 
 import io
 import os
@@ -10,7 +10,7 @@ from unittest import mock
 
 from ultron import create_app
 from ultron.blueprints import chat as chat_blueprint
-from ultron.constants import AI_MODEL_LINEUP, DEFAULT_MODEL, DEFAULT_SETTINGS
+from ultron.constants import AI_MODEL_LINEUP, DEFAULT_MODEL, DEFAULT_SETTINGS, OCR_MODEL, OCR_MODEL_ID
 from ultron.services import ai_models, image_prep, ollama
 
 PNG = b"\x89PNG\r\n\x1a\n" + b"0" * 64
@@ -103,74 +103,109 @@ class LineupTests(unittest.TestCase):
         self.assertEqual([m["id"] for m in AI_MODEL_LINEUP], ["qwen3.5:2b", "qwen3.5:4b", "qwen3.5:9b"])
         self.assertEqual(DEFAULT_MODEL, "qwen3.5:2b")
         self.assertTrue(AI_MODEL_LINEUP[0]["recommended"])
-        self.assertEqual(DEFAULT_SETTINGS["ocr_model"], "")
+        self.assertEqual([m["id"] for m in AI_MODEL_LINEUP], [m["id"].lower() for m in AI_MODEL_LINEUP])
+
+    def test_dedicated_ocr_model_is_its_own_default(self):
+        self.assertEqual(OCR_MODEL_ID, "glm-ocr:q8_0")
+        self.assertEqual(OCR_MODEL["id"], "glm-ocr:q8_0")
+        self.assertEqual(DEFAULT_SETTINGS["ocr_model"], "glm-ocr:q8_0")
         self.assertEqual(DEFAULT_SETTINGS["vision_model"], "")
 
-    def test_every_task_resolves_to_the_ai_model(self):
-        settings = {"default_model": "qwen3.5:4b", "ocr_model": "", "vision_model": ""}
-        for task in ("chat", "vision", "ocr"):
+    def test_tasks_resolve_to_main_model_and_dedicated_ocr(self):
+        settings = {"default_model": "qwen3.5:4b", "ocr_model": "glm-ocr:q8_0", "vision_model": ""}
+        for task in ("chat", "vision"):
             self.assertEqual(ai_models.task_model(settings, task), "qwen3.5:4b")
             self.assertEqual(ai_models.keep_alive(settings, task), ollama.DEFAULT_KEEP_ALIVE)
-        self.assertEqual(ai_models.specialist_models(settings), ())
-
-    def test_legacy_override_keeps_its_model_and_old_keep_alive(self):
-        settings = {"default_model": "gemma3:1b", "ocr_model": "openbmb/minicpm-ocr1.0", "vision_model": "gemma3:1b:latest"}
-        self.assertEqual(ai_models.task_model(settings, "ocr"), "openbmb/minicpm-ocr1.0")
+        self.assertEqual(ai_models.task_model(settings, "ocr"), "glm-ocr:q8_0")
         self.assertEqual(ai_models.keep_alive(settings, "ocr"), ollama.OCR_KEEP_ALIVE)
-        # "gemma3:1b:latest" isn't a valid distinct override; vision uses the AI model.
-        self.assertEqual(ai_models.task_model(settings, "vision"), "gemma3:1b")
-        self.assertEqual(ai_models.specialist_models(settings), ("openbmb/minicpm-ocr1.0",))
+        # OCR is reused for a short time so repeated OCR requests do not reload it.
+        self.assertEqual(ollama.OCR_KEEP_ALIVE, "5m")
+        # Only OCR (not the main model) can be released by Audio or Image Gen.
+        self.assertEqual(ai_models.specialist_models(settings), ("glm-ocr:q8_0",))
+
+    def test_ocr_never_depends_on_main_model_or_saved_override(self):
+        settings = {"default_model": "qwen3.5:9b", "ocr_model": "openbmb/minicpm-ocr1.0", "vision_model": "x"}
+        self.assertEqual(ai_models.task_model(settings, "ocr"), "glm-ocr:q8_0")
+        self.assertEqual(ai_models.task_model(settings, "vision"), "qwen3.5:9b")
 
     def test_selector_lists_tiers_then_other_installed_then_saved(self):
         options = ai_models.selector_options(["qwen3.5:2b", "llama3.2:latest"], "custom/model")
         self.assertEqual([o["id"] for o in options],
                          ["qwen3.5:2b", "qwen3.5:4b", "qwen3.5:9b", "llama3.2:latest", "custom/model"])
-        self.assertEqual(options[0]["label"], "Qwen3.5 2B (Recommended)")
+        self.assertEqual(options[0]["label"], "qwen3.5:2b")
+        self.assertIn("Recommended for everyday computers", options[0]["note"])
         self.assertTrue(options[0]["installed"])
         self.assertIn("Not installed", options[1]["note"])
+        self.assertEqual(options[1]["label"], "qwen3.5:4b")
         self.assertTrue(options[-1]["selected"])
+
+    def test_ocr_status_reports_exact_id_and_install_state(self):
+        missing = ai_models.ocr_status([])
+        self.assertEqual(missing["id"], "glm-ocr:q8_0")
+        self.assertFalse(missing["installed"])
+        present = ai_models.ocr_status(["glm-ocr:q8_0"])
+        self.assertTrue(present["installed"])
 
     def test_image_problem_only_when_ollama_says_no_vision(self):
         with mock.patch.object(ollama, "model_capabilities", return_value=TEXT_ONLY):
             self.assertIn("can't read images", ai_models.image_model_problem("http://x", "gemma3:1b"))
+            self.assertIn("can't read images", ai_models.ocr_model_problem("http://x", "glm-ocr:q8_0"))
         with mock.patch.object(ollama, "model_capabilities", return_value=VISION):
             self.assertIsNone(ai_models.image_model_problem("http://x", "qwen3.5:2b"))
+            self.assertIsNone(ai_models.ocr_model_problem("http://x", "glm-ocr:q8_0"))
         with mock.patch.object(ollama, "model_capabilities", return_value=None):
             self.assertIsNone(ai_models.image_model_problem("http://x", "qwen3.5:2b"))
+            self.assertIsNone(ai_models.ocr_model_problem("http://x", "glm-ocr:q8_0"))
 
     def test_full_model_name_adds_latest_only_without_tag(self):
-        self.assertEqual(ollama.full_model_name("openbmb/minicpm-v4.6"), "openbmb/minicpm-v4.6:latest")
+        self.assertEqual(ollama.full_model_name("custom/model"), "custom/model:latest")
         self.assertEqual(ollama.full_model_name("qwen3.5:2b"), "qwen3.5:2b")
+        self.assertEqual(ollama.full_model_name("glm-ocr:q8_0"), "glm-ocr:q8_0")
 
 
 class FreshInstallTests(AppCase):
-    def test_fresh_install_uses_qwen35_2b_for_everything(self):
+    def test_fresh_install_uses_qwen35_2b_and_glm_ocr(self):
         settings = self.settings()
         self.assertEqual(settings["default_model"], "qwen3.5:2b")
+        self.assertEqual(settings["ocr_model"], "glm-ocr:q8_0")
         self.assertEqual(self.vision_model_used()[0]["model"], "qwen3.5:2b")
         seen, response = self.ocr_model_used()
         self.assertEqual(response.status_code, 201, response.get_data(as_text=True))
-        self.assertEqual(seen["model"], "qwen3.5:2b")
+        self.assertEqual(seen["model"], "glm-ocr:q8_0")
         self.assertEqual(self.chat_model_used()[0]["model"], "qwen3.5:2b")
 
-    def test_settings_page_has_one_ai_model_picker(self):
+    def test_settings_page_has_one_main_picker_and_dedicated_ocr(self):
         page = self.client.get("/settings").get_data(as_text=True)
         self.assertIn('id="default_model"', page)
         self.assertNotIn('id="ocr_model"', page)
         self.assertNotIn('id="vision_model"', page)
-        self.assertIn('<option value="qwen3.5:2b" selected>Qwen3.5 2B (Recommended)', page)
-        self.assertIn("Qwen3.5 4B (For stronger hardware)", page)
-        self.assertIn("Qwen3.5 9B (For high-end hardware)", page)
+        self.assertIn('<option value="qwen3.5:2b" selected>', page)
+        self.assertIn("Recommended for everyday computers", page)
+        self.assertIn("Recommended for stronger hardware", page)
+        self.assertIn("Recommended for high-end hardware", page)
         for entry in AI_MODEL_LINEUP:
             self.assertIn(f'data-ai-model="{entry["id"]}" data-state="not_installed"', page)
             self.assertIn(entry["memory"], page)
+        self.assertIn('data-ocr-model="glm-ocr:q8_0"', page)
+        self.assertIn("Dedicated OCR model", page)
+        self.assertIn(OCR_MODEL["purpose"], page)
+        self.assertIn(OCR_MODEL["download"], page)
         self.assertIn("isn't installed yet", page)
         self.assertNotIn("Separate models from an earlier setup", page)
+        # Displayed model identifiers stay exact and lowercase.
+        for stale in ("Qwen3.5 2B", "Qwen 3.5 2B", "GLM-OCR", "GLM OCR Q8_0"):
+            self.assertNotIn(stale, page)
 
     def test_uninstalled_saved_model_is_never_replaced(self):
         self.installed = ["llama3.2:latest"]
         for path in ("/", "/chat", "/settings", "/research"):
             self.assertEqual(self.client.get(path).status_code, 200, path)
+        self.assertEqual(self.settings()["default_model"], "qwen3.5:2b")
+
+    def test_uninstalled_model_cannot_be_selected(self):
+        response = self.save(default_model="qwen3.5:4b")
+        self.assertEqual(response.status_code, 400)
+        self.assertIn("isn't installed", response.get_json()["error"])
         self.assertEqual(self.settings()["default_model"], "qwen3.5:2b")
 
     def test_nothing_downloads_without_a_click(self):
@@ -182,16 +217,17 @@ class FreshInstallTests(AppCase):
 
 
 class SwitchingTests(AppCase):
-    installed = ["qwen3.5:2b", "qwen3.5:4b", "qwen3.5:9b"]
+    installed = ["qwen3.5:2b", "qwen3.5:4b", "qwen3.5:9b", "glm-ocr:q8_0"]
 
-    def test_switching_updates_chat_vision_and_ocr_and_persists(self):
-        self.chat_model_used()  # a conversation started on 2B
+    def test_switching_updates_chat_and_vision_but_ocr_stays_dedicated(self):
+        self.chat_model_used()  # a conversation started on qwen3.5:2b
         for model in ("qwen3.5:4b", "qwen3.5:9b"):
             self.assertTrue(self.save(default_model=model).get_json()["ok"])
             self.restart()
             self.assertEqual(self.settings()["default_model"], model)
+            self.assertEqual(self.settings()["ocr_model"], "glm-ocr:q8_0")
             self.assertEqual(self.vision_model_used()[0]["model"], model)
-            self.assertEqual(self.ocr_model_used()[0]["model"], model)
+            self.assertEqual(self.ocr_model_used()[0]["model"], "glm-ocr:q8_0")
             seen, conversation = self.chat_model_used()
             self.assertEqual(seen["model"], model)
 
@@ -222,13 +258,13 @@ class SwitchingTests(AppCase):
         self.save(operator_name="Op")
         ollama.unload_model.assert_not_called()
 
-    def test_all_tasks_share_keep_alive_and_context_so_one_copy_loads(self):
+    def test_chat_vision_and_ocr_use_expected_keep_alive_and_context(self):
         self.save(num_ctx="16384")
         vision, _ = self.vision_model_used()
         ocr, _ = self.ocr_model_used()
         chat, _ = self.chat_model_used()
         self.assertEqual(vision["keep_alive"], ollama.DEFAULT_KEEP_ALIVE)
-        self.assertEqual(ocr["keep_alive"], ollama.DEFAULT_KEEP_ALIVE)
+        self.assertEqual(ocr["keep_alive"], ollama.OCR_KEEP_ALIVE)
         self.assertEqual(int(vision["num_ctx"]), int(ocr["num_ctx"]))
         self.assertEqual(int(chat["num_ctx"]), int(vision["num_ctx"]))
 
@@ -262,15 +298,17 @@ class MigrationTests(unittest.TestCase):
         finally:
             connection.close()
 
-    def test_old_minicpm_setup_keeps_working_and_nothing_is_lost(self):
+    def test_old_minicpm_setup_keeps_data_and_migrates_ocr(self):
         self.legacy_install({"default_model": "openbmb/minicpm5-2b:latest",
                              "ocr_model": "openbmb/minicpm-ocr1.0", "vision_model": "openbmb/minicpm-v4.6",
                              "temperature": "0.3"})
         app = create_app({"TESTING": True, "DATABASE": self.db_path})
         rows = self.rows()
+        # Old main model and user preferences stay; OCR moves to glm-ocr:q8_0;
+        # the old separate vision setting is cleared because Vision uses the main model.
         self.assertEqual(rows["default_model"], "openbmb/minicpm5-2b:latest")
-        self.assertEqual(rows["ocr_model"], "openbmb/minicpm-ocr1.0")
-        self.assertEqual(rows["vision_model"], "openbmb/minicpm-v4.6")
+        self.assertEqual(rows["ocr_model"], "glm-ocr:q8_0")
+        self.assertEqual(rows["vision_model"], "")
         self.assertEqual(rows["temperature"], "0.3")
         connection = sqlite3.connect(self.db_path)
         self.assertEqual(connection.execute("SELECT COUNT(*) FROM notes").fetchone()[0], 1)
@@ -278,69 +316,92 @@ class MigrationTests(unittest.TestCase):
         with mock.patch.object(ollama, "list_models", return_value=[]), \
              mock.patch.object(ollama, "model_capabilities", return_value=None):
             page = app.test_client().get("/settings").get_data(as_text=True)
-        self.assertIn("Separate models from an earlier setup", page)
-        self.assertIn("OCR: openbmb/minicpm-ocr1.0", page)
-        self.assertIn("Vision: openbmb/minicpm-v4.6", page)
+        self.assertNotIn("Separate models from an earlier setup", page)
+        self.assertIn('data-ocr-model="glm-ocr:q8_0"', page)
+        self.assertIn("openbmb/minicpm5-2b:latest", page)
 
-    def test_override_equal_to_ai_model_is_folded_in(self):
+    def test_legacy_ocr_override_migrates_without_download(self):
         self.legacy_install({"default_model": "qwen2.5vl:3b", "ocr_model": "qwen2.5vl:3b:latest",
                              "vision_model": "qwen2.5vl:3b"})
-        create_app({"TESTING": True, "DATABASE": self.db_path})
+        with mock.patch.object(ollama, "pull_model") as pull:
+            create_app({"TESTING": True, "DATABASE": self.db_path})
+        pull.assert_not_called()
         rows = self.rows()
         self.assertEqual(rows["default_model"], "qwen2.5vl:3b")
         self.assertEqual(rows["vision_model"], "")
-        self.assertEqual(rows["ocr_model"], "")  # invalid leftover cleared
+        self.assertEqual(rows["ocr_model"], "glm-ocr:q8_0")
 
-    def test_user_can_switch_overrides_to_the_ai_model(self):
+    def test_saving_settings_keeps_dedicated_ocr_model(self):
         self.legacy_install({"ocr_model": "openbmb/minicpm-ocr1.0", "vision_model": "openbmb/minicpm-v4.6"})
         app = create_app({"TESTING": True, "DATABASE": self.db_path})
         with mock.patch.object(ollama, "unload_model", return_value=True):
-            response = app.test_client().post("/settings", data={"clear_ocr_model": "1", "clear_vision_model": "1"},
+            response = app.test_client().post("/settings", data={"operator_name": "Op"},
                                               headers={"Accept": "application/json"})
         self.assertTrue(response.get_json()["ok"])
         rows = self.rows()
-        self.assertEqual((rows["ocr_model"], rows["vision_model"]), ("", ""))
+        self.assertEqual(rows["ocr_model"], "glm-ocr:q8_0")
+        self.assertEqual(rows["vision_model"], "")
 
-    def test_form_without_clear_keeps_overrides(self):
+    def test_form_ignores_old_ocr_and_vision_fields(self):
         self.legacy_install({"ocr_model": "openbmb/minicpm-ocr1.0"})
         app = create_app({"TESTING": True, "DATABASE": self.db_path})
         with mock.patch.object(ollama, "unload_model", return_value=True):
-            app.test_client().post("/settings", data={"operator_name": "Op", "ocr_model": "evil/model"},
+            app.test_client().post("/settings", data={"operator_name": "Op", "ocr_model": "evil/model",
+                                                      "vision_model": "evil/model"},
                                    headers={"Accept": "application/json"})
-        self.assertEqual(self.rows()["ocr_model"], "openbmb/minicpm-ocr1.0")
+        rows = self.rows()
+        self.assertEqual(rows["ocr_model"], "glm-ocr:q8_0")
+        self.assertEqual(rows["vision_model"], "")
 
-    def test_reset_restores_qwen_default_without_downloading(self):
-        self.legacy_install({"default_model": "gemma3:1b"})
+    def test_reset_restores_defaults_without_downloading(self):
+        self.legacy_install({"default_model": "gemma3:1b", "ocr_model": "openbmb/minicpm-ocr1.0"})
         app = create_app({"TESTING": True, "DATABASE": self.db_path})
         with mock.patch.object(ollama, "pull_model") as pull:
             app.test_client().post("/settings/reset", json={})
         pull.assert_not_called()
-        self.assertEqual(self.rows()["default_model"], "qwen3.5:2b")
-        self.assertEqual(self.rows()["ocr_model"], "")
+        rows = self.rows()
+        self.assertEqual(rows["default_model"], "qwen3.5:2b")
+        self.assertEqual(rows["ocr_model"], "glm-ocr:q8_0")
+        self.assertEqual(rows["vision_model"], "")
 
 
 class ErrorTests(AppCase):
-    def test_text_only_ai_model_gives_a_clear_vision_and_ocr_error(self):
-        self.capabilities = TEXT_ONLY
-        response = self.client.post("/api/vision/ask", data={"image": (io.BytesIO(PNG), "p.png")},
-                                    content_type="multipart/form-data")
-        self.assertEqual(response.status_code, 400)
-        self.assertIn("can't read images", response.get_json()["error"])
-        _, response = self.ocr_model_used()
+    def test_text_only_main_model_fails_vision_but_ocr_stays_independent(self):
+        def capabilities(base_url, model, timeout=1.5):
+            return VISION if ollama.same_model(model, "glm-ocr:q8_0") else TEXT_ONLY
+
+        with mock.patch.object(ollama, "model_capabilities", side_effect=capabilities):
+            response = self.client.post("/api/vision/ask", data={"image": (io.BytesIO(PNG), "p.png")},
+                                        content_type="multipart/form-data")
+            self.assertEqual(response.status_code, 400)
+            self.assertIn("can't read images", response.get_json()["error"])
+            seen, response = self.ocr_model_used()
+            self.assertEqual(response.status_code, 201, response.get_data(as_text=True))
+            self.assertEqual(seen["model"], "glm-ocr:q8_0")
+            self.assertIn("can&#39;t read images", self.client.get("/vision").get_data(as_text=True))
+
+    def test_ocr_model_that_cannot_read_images_gives_clear_error(self):
+        def capabilities(base_url, model, timeout=1.5):
+            return TEXT_ONLY if ollama.same_model(model, "glm-ocr:q8_0") else VISION
+
+        with mock.patch.object(ollama, "model_capabilities", side_effect=capabilities):
+            _, response = self.ocr_model_used()
         self.assertEqual(response.status_code, 503)
         self.assertIn("can't read images", response.get_json()["error"])
-        self.assertIn("can&#39;t read images", self.client.get("/vision").get_data(as_text=True))
 
-    def test_missing_model_message_points_to_settings(self):
+    def test_missing_model_message_points_to_the_right_settings_section(self):
         message = ollama._friendly_error("model 'qwen3.5:4b' not found", "qwen3.5:4b")
         self.assertIn("isn't installed", message)
         self.assertIn("Settings → AI model", message)
         self.assertIn("ollama pull qwen3.5:4b", message)
+        ocr_message = ollama._friendly_error("model 'glm-ocr:q8_0' not found", "glm-ocr:q8_0")
+        self.assertIn("Settings → OCR model", ocr_message)
+        self.assertIn("ollama pull glm-ocr:q8_0", ocr_message)
 
-    def test_memory_errors_suggest_a_smaller_model(self):
+    def test_memory_errors_suggest_the_smaller_default_model(self):
         message = ollama._friendly_error(
             "model requires more system memory (9.1 GiB) than is available (5.2 GiB)", "qwen3.5:9b")
-        self.assertIn("Qwen3.5 2B", message)
+        self.assertIn("qwen3.5:2b", message)
         self.assertIn("context size", message)
         streamed = [b'{"error":"CUDA error: out of memory"}\n']
 
@@ -354,36 +415,44 @@ class ErrorTests(AppCase):
         with mock.patch.object(ollama, "_open_chat_with_think_fallback", return_value=Stream(streamed)):
             with self.assertRaises(ollama.OllamaError) as caught:
                 list(ollama.describe_image("http://x", "qwen3.5:9b", PNG, "Hi"))
-        self.assertIn("smaller AI model", str(caught.exception))
+        self.assertIn("smaller main AI model", str(caught.exception))
 
 
 class InstallTests(AppCase):
     installed = ["qwen3.5:2b", "qwen3.5:4b"]
 
-    def test_pull_allows_any_tier_and_rejects_other_models(self):
+    def test_pull_allows_tiers_and_ocr_model_and_rejects_other_models(self):
         with mock.patch.object(ollama, "pull_model", lambda url, model: iter([{"status": "success"}])):
-            for entry in AI_MODEL_LINEUP:
-                response = self.client.post("/api/ollama/pull", json={"model": entry["id"]})
-                self.assertEqual(response.status_code, 200)
+            for model in [entry["id"] for entry in AI_MODEL_LINEUP] + ["glm-ocr:q8_0"]:
+                response = self.client.post("/api/ollama/pull", json={"model": model})
+                self.assertEqual(response.status_code, 200, model)
                 self.assertIn("event: done", response.get_data(as_text=True))
             self.assertEqual(self.client.post("/api/ollama/pull", json={"model": "random/model"}).status_code, 400)
 
-    def test_status_reports_lineup_install_state(self):
+    def test_status_reports_lineup_and_ocr_install_state(self):
         status = self.client.get("/api/ollama/status").get_json()
         self.assertEqual({row["id"]: row["installed"] for row in status["lineup"]},
                          {"qwen3.5:2b": True, "qwen3.5:4b": True, "qwen3.5:9b": False})
         self.assertEqual(status["ai_options"][0]["id"], "qwen3.5:2b")
+        self.assertEqual(status["ocr"]["id"], "glm-ocr:q8_0")
+        self.assertFalse(status["ocr"]["installed"])
 
-    def test_remove_refuses_the_selected_model(self):
+        self.installed = ["qwen3.5:2b", "glm-ocr:q8_0"]
+        status = self.client.get("/api/ollama/status").get_json()
+        self.assertTrue(status["ocr"]["installed"])
+
+    def test_remove_refuses_selected_main_model_and_allows_ocr(self):
         with mock.patch.object(ollama, "delete_model") as delete:
             refused = self.client.post("/api/ollama/remove", json={"model": "qwen3.5:2b"})
             removed = self.client.post("/api/ollama/remove", json={"model": "qwen3.5:4b"})
             other = self.client.post("/api/ollama/remove", json={"model": "llama3.2"})
+            ocr_removed = self.client.post("/api/ollama/remove", json={"model": "glm-ocr:q8_0"})
         self.assertEqual(refused.status_code, 400)
         self.assertEqual(removed.status_code, 200)
         self.assertEqual(other.status_code, 400)
-        delete.assert_called_once()
-        self.assertEqual(delete.call_args.args[1], "qwen3.5:4b")
+        self.assertEqual(ocr_removed.status_code, 200)
+        removed_models = [call.args[1] for call in delete.call_args_list]
+        self.assertEqual(removed_models, ["qwen3.5:4b", "glm-ocr:q8_0"])
 
 
 class ResourceTests(unittest.TestCase):

@@ -113,22 +113,44 @@
       </div>
     </section>
 
-    <section class="panel settings-section">
+    <section class="panel settings-section" id="gpu-settings">
+      <div class="settings-section__head">
+        <span class="settings-section__icon">{{ icon('cpu', 16) }}</span>
+        <div>
+          <h2>GPU acceleration</h2>
+          <p>Use a graphics card for image generation when this computer has one.</p>
+        </div>
+      </div>
+      <div class="field">
+        <label for="gpu_acceleration">Use the GPU</label>
+        <select id="gpu_acceleration" name="gpu_acceleration">
+          <option value="auto"{% if gpu_acceleration == 'auto' %} selected{% endif %}>Automatic — use the GPU when available</option>
+          <option value="off"{% if gpu_acceleration == 'off' %} selected{% endif %}>Off — CPU only</option>
+        </select>
+        <span class="field__hint">If the GPU can't be used (drivers, libraries or not enough video memory), ULTRON falls back to the CPU on its own. The main AI model and the dedicated OCR model run in Ollama, which uses your GPU automatically.</span>
+      </div>
+      <dl class="gpu-status">
+        <div><dt>Image generation</dt><dd id="gpu-image-state">{{ image_device.detail }}</dd></div>
+        <div><dt>Main AI &amp; OCR models</dt><dd>Ollama picks the GPU by itself.</dd></div>
+      </dl>
+    </section>
+
+    <section class="panel settings-section settings-section--wide">
       <div class="settings-section__head">
         <span class="settings-section__icon">{{ icon('cpu', 16) }}</span>
         <div>
           <h2>AI engine</h2>
-          <p>Ollama runs the model locally.</p>
+          <p>Ollama runs the main AI model and the dedicated OCR model locally.</p>
         </div>
       </div>
       <div class="field" id="ai-model">
         <label for="default_model">AI model</label>
         <select id="default_model" name="default_model">
           {% for model in ai_model_options %}
-          <option value="{{ model.id }}"{% if model.selected %} selected{% endif %}>{{ model.label }} — {{ model.note }}</option>
+          <option value="{{ model.id }}"{% if model.selected %} selected{% endif %}{% if not model.installed and not model.selected %} disabled{% endif %}>{{ model.label }} — {{ model.note }}</option>
           {% endfor %}
         </select>
-        <span class="field__hint">One model runs Chat, Vision and OCR (image and scanned-PDF import), so all three switch together and share one loaded copy. Qwen3.5 2B is recommended for most computers. Saving a new model releases the old one from memory.</span>
+        <span class="field__hint">One main model runs Chat, reasoning, tool calling, and Vision. qwen3.5:2b is recommended for everyday computers. OCR uses its own dedicated model below. Saving a new model releases the old one from memory.</span>
         {% if ollama_online and not ai_model_installed %}
         <span class="engine-check__state is-error" id="ai-model-missing">{{ default_model }} isn't installed yet. Install it below; nothing downloads until you click Install.</span>
         {% endif %}
@@ -137,14 +159,14 @@
         {% endif %}
       </div>
       <div class="field">
-        <label>Qwen3.5 models</label>
+        <label>Main AI models</label>
         <span class="field__hint">Download a model only when you click Install. Memory figures are a guide for the default 8K context; larger context sizes need more.</span>
         <div class="audio-models" id="ai-models">
           {% for row in ai_lineup %}
           <div class="audio-model" data-ai-model="{{ row.id }}" data-state="{{ 'installed' if row.installed else 'not_installed' }}">
             <div class="audio-model__info">
-              <span class="audio-model__name">{{ row.label }} <span class="audio-model__meta">· {{ row.tier }}</span></span>
-              <span class="audio-model__meta">{{ row.audience }} · {{ row.download }} download · {{ row.memory }}</span>
+              <span class="audio-model__name">{{ row.id }} <span class="audio-model__meta">· {{ row.tier }}</span></span>
+              <span class="audio-model__meta">{{ row.description }} · {{ row.download }} download · {{ row.memory }}</span>
             </div>
             <span class="audio-model__state" data-role="state">{{ ('In use' if row.selected else 'Installed') if row.installed else 'Not installed' }}</span>
             <div class="audio-model__actions">
@@ -158,23 +180,29 @@
           </div>
           {% endfor %}
         </div>
+      </div>
+      <div class="field" id="ocr-model">
+        <label>Dedicated OCR model</label>
+        <span class="field__hint">{{ ocr_status.description }} Separate from the main AI model, so choosing a different main AI model does not change OCR.</span>
+        <div class="audio-models" id="ocr-models">
+          <div class="audio-model" data-ocr-model="{{ ocr_status.id }}" data-state="{{ 'installed' if ocr_status.installed else 'not_installed' }}">
+            <div class="audio-model__info">
+              <span class="audio-model__name">{{ ocr_status.id }}</span>
+              <span class="audio-model__meta">{{ ocr_status.purpose }} · {{ ocr_status.download }} download · {{ ocr_status.context }} · {{ ocr_status.memory }}</span>
+            </div>
+            <span class="audio-model__state" data-role="state">{{ 'Installed' if ocr_status.installed else 'Not installed' }}</span>
+            <div class="audio-model__actions">
+              <button class="btn btn--small" type="button" data-ai-action="install"{% if ocr_status.installed %} hidden{% endif %}>Install</button>
+              <button class="btn btn--small btn--danger" type="button" data-ai-action="remove"{% if not ocr_status.installed %} hidden{% endif %}>Remove</button>
+            </div>
+            <div class="audio-model__progress" data-role="progress" hidden>
+              <div class="vision-progress__bar" data-role="bar"><span></span></div>
+              <span class="vision-progress__label" data-role="label"></span>
+            </div>
+          </div>
+        </div>
         <span class="engine-check__state" id="model-pull-state" aria-live="polite"></span>
       </div>
-      {% if task_overrides %}
-      <div class="field" id="task-overrides">
-        <label>Separate models from an earlier setup</label>
-        <span class="field__hint">Before the unified AI model, these tasks had their own model. They still use it so nothing changed without you. Switching them to the AI model saves memory, because only one model then needs to be loaded.</span>
-        {% for row in task_overrides %}
-        <label class="switch-row" for="clear_{{ row.task }}_model">
-          <span class="switch-row__copy">
-            <span class="switch-row__title">{{ row.label }}: {{ row.model }}{% if not row.installed %} (not installed){% endif %}</span>
-            <span class="switch-row__desc">Turn on and save to use the AI model for {{ row.label }} instead.</span>
-          </span>
-          <input class="switch-input" type="checkbox" id="clear_{{ row.task }}_model" name="clear_{{ row.task }}_model" value="1">
-        </label>
-        {% endfor %}
-      </div>
-      {% endif %}
       <div class="field">
         <label for="ollama_url">Ollama URL</label>
         <input type="url" id="ollama_url" name="ollama_url" value="{{ settings.ollama_url }}" placeholder="http://localhost:11434" required autocomplete="off">
@@ -203,28 +231,6 @@
         <span class="field__hint">Install Ollama using its official installer for your operating system, then return here and test the connection. The browser can’t launch an OS installer itself.</span>
         <a class="btn btn--small" href="https://ollama.com/download" target="_blank" rel="noopener">Get Ollama for macOS or Linux</a>
       </div>
-    </section>
-
-    <section class="panel settings-section settings-section--wide" id="gpu-settings">
-      <div class="settings-section__head">
-        <span class="settings-section__icon">{{ icon('cpu', 16) }}</span>
-        <div>
-          <h2>GPU acceleration</h2>
-          <p>Use a graphics card for image generation when this computer has one.</p>
-        </div>
-      </div>
-      <div class="field">
-        <label for="gpu_acceleration">Use the GPU</label>
-        <select id="gpu_acceleration" name="gpu_acceleration">
-          <option value="auto"{% if gpu_acceleration == 'auto' %} selected{% endif %}>Automatic — use the GPU when available</option>
-          <option value="off"{% if gpu_acceleration == 'off' %} selected{% endif %}>Off — CPU only</option>
-        </select>
-        <span class="field__hint">If the GPU can't be used (drivers, libraries or not enough video memory), ULTRON falls back to the CPU on its own. The AI model (Chat, Vision and OCR) runs in Ollama, which uses your GPU automatically.</span>
-      </div>
-      <dl class="gpu-status">
-        <div><dt>Image generation</dt><dd id="gpu-image-state">{{ image_device.detail }}</dd></div>
-        <div><dt>AI model (Chat, Vision &amp; OCR)</dt><dd>Ollama picks the GPU by itself.</dd></div>
-      </dl>
     </section>
 
     <section class="panel settings-section settings-section--wide" id="audio-settings">
@@ -392,5 +398,5 @@
 {% endblock %}
 
 {% block scripts %}
-<script src="{{ url_for('static', filename='js/settings.js', v=5) }}" defer></script>
+<script src="{{ url_for('static', filename='js/settings.js', v=6) }}" defer></script>
 {% endblock %}

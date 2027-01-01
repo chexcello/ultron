@@ -12,13 +12,14 @@ from urllib.error import HTTPError, URLError
 DEFAULT_BASE_URL = "http://localhost:11434"
 # Keep runner options identical to the terminal agent so switching between the
 # web UI and the agent does not reload the model and evict its prompt cache.
-from ..constants import DEFAULT_NUM_CTX, normalize_num_ctx
-# The selected AI model serves chat, vision and OCR, so every task keeps it
-# loaded for the same time and no task unloads it under another. A separate
-# model picked only for vision or OCR is released sooner (see ai_models).
+from ..constants import DEFAULT_NUM_CTX, OCR_MODEL_ID, normalize_num_ctx
+# The main AI model serves chat, reasoning, tool calling and vision, so those
+# tasks keep it loaded for the same time and no task unloads it under another.
+# The dedicated OCR model is loaded on demand and kept for a short while so
+# repeated OCR requests (for example PDF pages) reuse it.
 DEFAULT_KEEP_ALIVE = "30m"
 VISION_KEEP_ALIVE = "5m"
-OCR_KEEP_ALIVE = 0
+OCR_KEEP_ALIVE = "5m"
 # One image request (vision or OCR) runs at a time. Images use far more
 # prompt memory than text, so two at once can exhaust RAM on small machines.
 # Chat is not gated: Ollama queues it on the same loaded model.
@@ -97,17 +98,15 @@ def _friendly_error(message, model=None):
     text = (message or "").strip()
     lowered = text.lower()
     if "not found" in lowered and "model" in lowered and model:
-        return (
-            f"{model} isn't installed in Ollama. Install it in Settings → AI model, "
-            f"or run: ollama pull {model}"
-        )
+        where = "Settings → OCR model" if same_model(model, OCR_MODEL_ID) else "Settings → AI model"
+        return f"{model} isn't installed in Ollama. Install it in {where}, or run: ollama pull {model}"
     if "connection refused" in lowered or "failed to connect" in lowered:
         return "Cannot reach Ollama. Start it with: ollama serve"
     if _is_memory_error(lowered):
         name = f"{model} " if model else "This model "
         return (
             f"{text} {name}needs more memory than this computer has free. Close other apps, "
-            "pick a smaller AI model (Qwen3.5 2B) or a smaller context size in Settings, then try again."
+            "pick a smaller main AI model (qwen3.5:2b) or a smaller context size in Settings, then try again."
         )
     return text or "Ollama returned an unknown error."
 
@@ -340,10 +339,13 @@ def ocr_image(base_url, model, image_bytes, mime_type="image/png", timeout=300, 
     try:
         with _open_chat_with_think_fallback(base_url, payload, timeout, model, accept="application/json") as response:
             result = json.loads(response.read().decode("utf-8"))
+        if not isinstance(result, dict):
+            raise OllamaError("Ollama returned an invalid OCR response.")
         if result.get("error"):
             raise OllamaError(_friendly_error(str(result["error"]), model))
-        text = ((result.get("message") or {}).get("content") or "").strip()
-        if not text: raise OllamaError("The model found no text in this image.")
+        message = result.get("message") if isinstance(result.get("message"), dict) else {}
+        text = (message.get("content") or "").strip()
+        if not text: raise OllamaError("The OCR model found no text in this image.")
         return text
     except OllamaError:
         raise

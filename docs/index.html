@@ -152,7 +152,7 @@
           <div class="card__body">
             <span>01 / CHAT</span>
             <h3>Chat that knows your workspace</h3>
-            <p>Talk to any local Ollama model, search saved notes, tasks, and documents, and toggle DuckDuckGo web search only when you want fresh sources.</p>
+            <p>Choose <code>qwen3.5:2b</code>, <code>qwen3.5:4b</code>, or <code>qwen3.5:9b</code> for chat, reasoning, tool calling, and visual understanding. Search saved notes, tasks, and documents, and toggle DuckDuckGo web search only when you want fresh sources.</p>
           </div>
         </article>
 
@@ -167,7 +167,7 @@
           <div class="card__body">
             <span>02 / DOCUMENTS</span>
             <h3>Write, import, and OCR scanned pages</h3>
-            <p>Draft in the editor, import text, Word, or PDF files, and extract text from images and scanned PDFs (up to 20 pages) using local OCR.</p>
+            <p>Draft in the editor, import text, Word, or PDF files, and extract text from screenshots, documents, tables, and scanned PDFs (up to 20 pages) with the dedicated <code>glm-ocr:q8_0</code> OCR model.</p>
           </div>
         </article>
 
@@ -250,7 +250,7 @@
         <article class="card">
           <div class="card__art art-vision">
             <div class="vision-box">
-              <small>VISION · QWEN3.5</small>
+              <small>VISION · qwen3.5:2b</small>
               <div class="vision-scan"><i></i></div>
               <span>“A whiteboard with three steps.”</span>
             </div>
@@ -258,7 +258,7 @@
           <div class="card__body">
             <span>08 / VISION</span>
             <h3>Look closer at any image</h3>
-            <p>Drop or paste photos, charts, or screenshots to describe, extract text, or ask follow-up questions.</p>
+            <p>Drop or paste photos, charts, or screenshots to describe, extract text, or ask follow-up questions with your main <code>qwen3.5:2b</code> model (or a larger tier). Dedicated <code>glm-ocr:q8_0</code> handles document and table text extraction.</p>
           </div>
         </article>
 
@@ -319,9 +319,14 @@
       </div>
       <div class="arch-table" role="table" aria-label="Local stack summary">
         <div class="arch-row" role="row">
-          <span role="cell">Chat · Vision · OCR</span>
-          <code role="cell">qwen3.5:2b · 4b · 9b</code>
-          <small role="cell">One Ollama model for all three · 2B recommended (~2.7 GB)</small>
+          <span role="cell">Main AI · Chat · Vision</span>
+          <code role="cell">qwen3.5:2b · qwen3.5:4b · qwen3.5:9b</code>
+          <small role="cell">One main model for chat, reasoning, tool calling, and visual understanding · qwen3.5:2b recommended (~2.7 GB)</small>
+        </div>
+        <div class="arch-row" role="row">
+          <span role="cell">Dedicated OCR</span>
+          <code role="cell">glm-ocr:q8_0</code>
+          <small role="cell">Screenshot, document, table, and structured text extraction · loaded only when OCR runs (~1.8 GB)</small>
         </div>
         <div class="arch-row" role="row">
           <span role="cell">Audio</span>
