@@ -10,7 +10,7 @@ from datetime import datetime
 
 MAX_OHLCV_BYTES = 3 * 1024 * 1024
 MAX_OHLCV_ROWS = 5000
-MARKET_TYPES = ("Forex", "Stocks", "Cryptocurrency", "Commodities", "Indices")
+MARKET_TYPES = ("Forex", "Gold (XAUUSD)", "Stocks", "Cryptocurrency", "Commodities", "Indices")
 ASSESSMENTS = (
     "Bullish Bias",
     "Bearish Bias",
