@@ -669,6 +669,7 @@
         const { value, done } = await reader.read();
         if (done) break;
         buffer += decoder.decode(value, { stream: true });
+        buffer = buffer.replace(/\r\n/g, "\n");
         let boundary = buffer.indexOf("\n\n");
         while (boundary !== -1) {
           const event = parseEvent(buffer.slice(0, boundary));
@@ -694,6 +695,12 @@
           }
           boundary = buffer.indexOf("\n\n");
         }
+      }
+      buffer += decoder.decode();
+      if (buffer.trim()) {
+        const event = parseEvent(buffer);
+        if (event?.name === "done") completed = event.data;
+        else if (event?.name === "error") throw new Error(event.data.error || "Analysis failed.");
       }
       if (!completed) throw new Error("The analysis ended before results were saved.");
       renderResults(completed);
