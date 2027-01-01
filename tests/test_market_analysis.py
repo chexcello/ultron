@@ -261,6 +261,27 @@ class MarketAnalysisRouteTests(unittest.TestCase):
         self.assertEqual(self.client.get("/api/market-analysis/history").get_json()["items"], [])
         self.assertEqual(self.client.get(detail["charts"][0]["image_url"]).status_code, 404)
 
+    def test_ocr_is_used_only_as_fallback_for_missing_visual_labels(self):
+        visual = json.loads(self._vision()[0])
+        visual["symbol"] = {"value": "", "confidence": "low", "evidence": ""}
+        visual["timeframe"] = {"value": "", "confidence": "low", "evidence": ""}
+        with mock.patch.object(ollama, "list_models", return_value=MODELS), \
+             mock.patch.object(ollama, "ocr_image", side_effect=self._ocr) as ocr_mock, \
+             mock.patch.object(ollama, "describe_image", return_value=[json.dumps(visual)]), \
+             mock.patch.object(ollama, "stream_chat", side_effect=self._reasoning):
+            response = self.client.post(
+                "/api/market-analysis/analyze",
+                data={
+                    "charts": (io.BytesIO(PNG), "chart.png"),
+                    "chart_metadata": "[{}]",
+                    "market_type": "Forex",
+                },
+                content_type="multipart/form-data",
+            )
+            response.get_data()
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(ocr_mock.call_count, 1)
+
     def test_analysis_uses_resized_copy_but_keeps_original_for_history(self):
         resized = b"\xff\xd8\xffresized-chart"
         response = self._post_analysis(
@@ -340,8 +361,7 @@ class MarketAnalysisRouteTests(unittest.TestCase):
         self.assertFalse(result["timeframes_comparable"])
         self.assertTrue(result["combined_assessment_withheld"])
         self.assertEqual(result["status"], "partial")
-        self.assertEqual(ocr_mock.call_args_list[0].kwargs["keep_alive"], ollama.VISION_KEEP_ALIVE)
-        self.assertEqual(ocr_mock.call_args_list[1].kwargs["keep_alive"], 0)
+        self.assertEqual(ocr_mock.call_count, 0)
         self.assertEqual(vision_mock.call_args_list[0].kwargs["keep_alive"], ollama.VISION_KEEP_ALIVE)
         self.assertEqual(vision_mock.call_args_list[1].kwargs["keep_alive"], 0)
 
