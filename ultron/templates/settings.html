@@ -179,7 +179,7 @@
       </div>
       <div class="field" style="margin-top:12px;">
         <label>Install models through Ollama</label>
-        <span class="field__hint">General OCR and vision selections below are used by their existing tools. Market Analysis always uses its three required models listed here; changing the general selectors does not change them.</span>
+        <span class="field__hint">General OCR and vision selections below are used by their existing tools. Market Analysis uses its fixed reasoning and vision models; its OCR model is an optional fallback. Changing the general selectors does not change these model choices.</span>
         <div class="engine-check" style="flex-wrap:wrap;gap:8px;">
           <button class="btn btn--small" type="button" data-pull-model="chat">Install openbmb/minicpm5-2b</button>
           <button class="btn btn--small" type="button" data-pull-model="ocr">Install OCR model ({{ ocr_model }})</button>
