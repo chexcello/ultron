@@ -4,10 +4,14 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="theme-color" content="#06090b">
-  <meta name="description" content="ULTRON — a local-first AI workspace for chat, research, notes, documents, vision, audio transcription, image generation, and code.">
+  <meta name="description" content="ULTRON is a local-first AI workspace for chat, Deep Research, Vision, Audio, Image Gen, Document Editor with OCR, Library, Notes, Calendar, Memory, Evolution, and a terminal coding agent.">
+  <meta property="og:title" content="ULTRON — Keep the thread">
+  <meta property="og:description" content="A local-first AI workspace. Chat, research, OCR, audio transcription, image generation, notes, calendar, and more on your own machine.">
+  <meta property="og:type" content="website">
+  <meta name="twitter:card" content="summary">
   <title>ULTRON — Keep the thread</title>
   <link rel="icon" type="image/svg+xml" href="assets/favicon.svg?v=3">
-  <link rel="stylesheet" href="assets/marketing.css?v=12">
+  <link rel="stylesheet" href="assets/marketing.css?v=13">
   <script src="assets/marketing.js?v=3" defer></script>
 </head>
 <body>
@@ -22,7 +26,8 @@
       <span>ULTRON</span>
     </a>
     <nav class="top__nav" aria-label="Main navigation">
-      <a href="#features">Workspace</a>
+      <a href="#workspace">Inside</a>
+      <a href="#features">Capabilities</a>
       <a href="#architecture">Architecture</a>
       <a href="#install">Install</a>
     </nav>
@@ -58,15 +63,17 @@
             <nav class="desk-rail" aria-label="Workspace preview tabs">
               <div class="desk-rail__brand"><img src="assets/brand-mark.svg?v=2" alt=""></div>
               <button class="is-active" type="button" data-demo-view="chat" aria-label="Preview Chat" aria-pressed="true" title="Chat">◉</button>
-              <button type="button" data-demo-view="notes" aria-label="Preview Notes" aria-pressed="false" title="Notes">▤</button>
-              <button type="button" data-demo-view="imagegen" aria-label="Preview Image Gen" aria-pressed="false" title="Image Gen">◈</button>
+              <button type="button" data-demo-view="docs" aria-label="Preview Document Editor" aria-pressed="false" title="Document Editor">▤</button>
+              <button type="button" data-demo-view="vision" aria-label="Preview Vision" aria-pressed="false" title="Vision">◈</button>
+              <button type="button" data-demo-view="notes" aria-label="Preview Notes" aria-pressed="false" title="Notes">✎</button>
+              <button type="button" data-demo-view="imagegen" aria-label="Preview Image Gen" aria-pressed="false" title="Image Gen">▦</button>
               <button type="button" data-demo-view="agent" aria-label="Preview ultron-agent" aria-pressed="false" title="ultron-agent">&gt;_</button>
             </nav>
 
             <div class="desk-panel" data-demo-panel="chat">
               <div class="desk-kicker">01 / CHAT · LOCAL MODEL</div>
               <h2 class="desk-title">A thought, <em>untangled.</em></h2>
-              <p class="desk-sub">Bring the messy first draft. Search notes, tasks, and documents—or enable web search when you need fresh sources.</p>
+              <p class="desk-sub">Bring the messy first draft. Search notes, documents, conversations, calendar events, and Deep Research reports—or enable web search when you need fresh sources.</p>
               <div class="desk-prompt"><span>“Help me pull the next steps from yesterday’s notes…”</span><b>↑</b></div>
               <div class="desk-cards">
                 <div><small>WORKSPACE</small><b>Notes, docs, calendar</b><span>Indexed in SQLite</span></div>
@@ -74,8 +81,30 @@
               </div>
             </div>
 
+            <div class="desk-panel" data-demo-panel="docs" hidden>
+              <div class="desk-kicker">02 / DOCUMENT EDITOR · OCR</div>
+              <h2 class="desk-title">Write it. <em>Scan it.</em></h2>
+              <p class="desk-sub">Draft in the editor, import PDFs and Word files, and turn screenshots or scanned pages into text with dedicated <code>glm-ocr:q8_0</code>.</p>
+              <div class="desk-note-card">
+                <small>IMPORTED · SCANNED PDF</small>
+                <strong>Page 1 of 20 extracted</strong>
+                <span>OCR runs on glm-ocr:q8_0 only when needed</span>
+              </div>
+            </div>
+
+            <div class="desk-panel" data-demo-panel="vision" hidden>
+              <div class="desk-kicker">03 / VISION · MAIN MODEL</div>
+              <h2 class="desk-title">A closer look, <em>in plain words.</em></h2>
+              <p class="desk-sub">Drop or paste a screenshot, chart, or photo and ask your main model to describe it, explain it, or pull out the key details.</p>
+              <div class="desk-note-card">
+                <small>VISION · qwen3.5:2b</small>
+                <strong>“A whiteboard with three launch steps.”</strong>
+                <span>Described locally · no upload to a cloud service</span>
+              </div>
+            </div>
+
             <div class="desk-panel" data-demo-panel="notes" hidden>
-              <div class="desk-kicker">02 / NOTES · QUICK CAPTURE</div>
+              <div class="desk-kicker">04 / NOTES · QUICK CAPTURE</div>
               <h2 class="desk-title">Catch it now. <em>Find it later.</em></h2>
               <p class="desk-sub">Small sparks deserve a quiet place to land—pinned, labeled, and searchable by chat.</p>
               <div class="desk-note-card">
@@ -86,7 +115,7 @@
             </div>
 
             <div class="desk-panel" data-demo-panel="imagegen" hidden>
-              <div class="desk-kicker">03 / IMAGE GEN · STABLE-DIFFUSION.CPP</div>
+              <div class="desk-kicker">05 / IMAGE GEN · STABLE-DIFFUSION.CPP</div>
               <h2 class="desk-title">Describe it. <em>Render locally.</em></h2>
               <p class="desk-sub">Powered by a lightweight ~40 MB Vulkan build for NVIDIA, AMD, and Intel GPUs—or CPU fallback.</p>
               <div class="desk-image-card">
@@ -99,7 +128,7 @@
             </div>
 
             <div class="desk-panel" data-demo-panel="agent" hidden>
-              <div class="desk-kicker">04 / TERMINAL · ULTRON-AGENT</div>
+              <div class="desk-kicker">06 / TERMINAL · ULTRON-AGENT</div>
               <h2 class="desk-title">Code, with <em>your go-ahead.</em></h2>
               <p class="desk-sub">Inspect repositories, edit files, and run commands from your terminal with explicit confirmation.</p>
               <div class="desk-terminal">
@@ -126,7 +155,7 @@
       <div class="manifesto__grid">
         <h2>Pick up<br><em>where you left off.</em></h2>
         <div class="manifesto__copy">
-          <p>Ideas rarely arrive in neat folders. ULTRON keeps chat, notes, documents, calendar, deep research, vision, audio transcription, image generation, and code tools close enough to share context—without sending your workspace to a third-party server.</p>
+          <p>Ideas rarely arrive in neat folders. ULTRON keeps chat, notes, documents, calendar, Deep Research, vision, audio transcription, image generation, and code tools close enough to share context—without sending your workspace to a third-party server.</p>
           <div class="manifesto__tags">
             <span>FLASK + SQLITE</span>
             <span>LOCAL INFERENCE</span>
@@ -134,6 +163,30 @@
           </div>
         </div>
       </div>
+    </section>
+
+    <section class="workspace-map" id="workspace">
+      <div class="workspace-map__head">
+        <div class="eyebrow">INSIDE THE WORKSPACE</div>
+        <h2>Thirteen tabs.<br><em>One quiet desk.</em></h2>
+        <p>Every tool sits in the sidebar and shares the same local workspace. No hidden tabs, no separate logins, no cloud account.</p>
+      </div>
+      <div class="workspace-map__grid">
+        <div class="map-item"><span>01</span><b>Home</b><small>Quick prompt, recent documents, today’s schedule, and recent chats.</small></div>
+        <div class="map-item"><span>02</span><b>Chat</b><small>Local conversation, workspace search, tools, and optional web search.</small></div>
+        <div class="map-item"><span>03</span><b>Deep Research</b><small>Search the web, read sources, and save cited Markdown reports.</small></div>
+        <div class="map-item"><span>04</span><b>Vision</b><small>Ask your main model about photos, charts, and screenshots.</small></div>
+        <div class="map-item"><span>05</span><b>Audio</b><small>Transcribe recordings with timestamps, search, and TXT, SRT, or VTT export.</small></div>
+        <div class="map-item"><span>06</span><b>Image Gen</b><small>Create images locally with live step progress and a gallery.</small></div>
+        <div class="map-item"><span>07</span><b>Document Editor</b><small>Write, import, export, and run OCR on images and scanned PDFs.</small></div>
+        <div class="map-item"><span>08</span><b>Library</b><small>Search notes, documents, chats, reports, events, tasks, projects, and memories.</small></div>
+        <div class="map-item"><span>09</span><b>Notes</b><small>Capture quick notes with labels, color, and pinning.</small></div>
+        <div class="map-item"><span>10</span><b>Calendar</b><small>Plan events by month, week, or day.</small></div>
+        <div class="map-item"><span>11</span><b>Memory</b><small>Review and edit facts and preferences saved for chat.</small></div>
+        <div class="map-item"><span>12</span><b>Evolution</b><small>Manage reusable approaches learned from successful work.</small></div>
+        <div class="map-item"><span>13</span><b>Settings</b><small>Pick models, manage downloads, and control GPU and memory options.</small></div>
+      </div>
+      <p class="workspace-map__note">Tasks and projects have no separate tabs. Add, update, and find them through <b>Chat</b> and <b>Library</b>.</p>
     </section>
 
     <section class="features" id="features">
@@ -152,7 +205,7 @@
           <div class="card__body">
             <span>01 / CHAT</span>
             <h3>Chat that knows your workspace</h3>
-            <p>Choose <code>qwen3.5:2b</code>, <code>qwen3.5:4b</code>, or <code>qwen3.5:9b</code> for chat, reasoning, tool calling, and visual understanding. Search saved notes, tasks, and documents, and toggle DuckDuckGo web search only when you want fresh sources.</p>
+            <p>Choose <code>qwen3.5:2b</code>, <code>qwen3.5:4b</code>, or <code>qwen3.5:9b</code> for chat, reasoning, tool calling, and visual understanding. Search saved notes, documents, conversations, calendar events, and Deep Research reports, and toggle DuckDuckGo web search only when you want fresh sources.</p>
           </div>
         </article>
 
@@ -357,6 +410,11 @@
         </div>
         <code id="install-command">curl -fsSL https://raw.githubusercontent.com/chexcello/ultron/main/install.sh | bash</code>
         <span class="install-box__feedback" data-copy-feedback aria-live="polite"></span>
+      </div>
+      <div class="install-steps">
+        <span><b>1</b> Install Ollama and pull <code>qwen3.5:2b</code></span>
+        <span><b>2</b> Run the install command above</span>
+        <span><b>3</b> Open <code>localhost:5000</code> and add <code>glm-ocr:q8_0</code> when you need OCR</span>
       </div>
       <div class="closing__actions">
         <a class="button button--primary" href="https://github.com/chexcello/ultron#quick-start">Quick start guide <span>↗</span></a>

@@ -6,13 +6,15 @@ ULTRON is a local AI workspace for chat, research, vision, audio transcription, 
 
 - **One main AI model:** A single main AI model handles Chat, reasoning, tool calling, and Vision. Pick `qwen3.5:2b`, `qwen3.5:4b`, or `qwen3.5:9b` in Settings to match your computer.
 - **Dedicated OCR:** `glm-ocr:q8_0` runs OCR for screenshots, photos, documents, tables, and scanned PDFs independently of the main AI model. It loads only when OCR is requested.
+- **Home:** Start with a quick prompt, and see recent documents, today's schedule, and recent chats.
 - **Chat:** Talk to the local AI model, search your workspace, and manage saved ULTRON data. Optional DuckDuckGo web search is available for current information.
 - **Deep Research:** Search the web, read sources, and save cited Markdown reports to the research library.
 - **Vision:** Upload, drop, or paste an image (with zoom and full-screen view) and ask questions about it. Includes one-click actions to describe, extract text, explain charts or screenshots, summarize, write alt text, or spot issues. Large images resize automatically, and conversations can be saved to Documents.
 - **Audio:** Play recordings with a waveform, skip, and speed controls, and transcribe speech locally in its original language with timestamped lines. Click any line to jump to that moment, search the transcript, export as TXT, SRT, or VTT, or save to Documents.
 - **Image Gen:** Generate images locally from text prompts with live step-by-step progress, cancel support, prompt/seed reuse, and a local gallery.
-- **Documents:** Write and edit documents, import text/Word/PDF files, and extract text from images and scanned PDFs (up to 20 pages) via OCR.
-- **Notes, Calendar, Tasks, and Projects:** Organize everyday work in one place and ask chat to search or update it.
+- **Document Editor:** Write and edit documents, import text, Word, and PDF files, preview or export your work, and extract text from images and scanned PDFs (up to 20 pages) via OCR.
+- **Library:** Search notes, documents, conversations, Deep Research reports, calendar events, tasks, projects, and memories in one place.
+- **Notes and Calendar:** Capture quick notes with labels, color, and pinning, and plan events by month, week, or day. Tasks and projects do not have their own tabs; you can add, update, and search them through Chat and Library.
 - **Memory and Evolution:** Review saved facts and preferences, and manage reusable approaches learned from successful tasks.
 - **`ultron-agent`:** A terminal coding agent that inspects and edits files, checks Git state, and runs commands (with confirmation) inside a project directory.
 
@@ -158,8 +160,8 @@ If GPU inference fails (missing drivers/libraries or insufficient VRAM), image g
 
 ## Using ULTRON
 
-- **Web app:** Run `ultron` (or `./run.sh` from a clone) and open <http://localhost:5000>.
-  - **Documents & OCR:** Click **IMPORT** in **Documents** (or use the paperclip button in **Chat**) to import text files, Word documents, PDFs, or PNG/JPG/WebP images. Scanned PDFs (up to 20 pages) and images are transcribed via OCR with `glm-ocr:q8_0`.
+- **Web app:** Run `ultron` (or `./run.sh` from a clone) and open <http://localhost:5000>. The sidebar has these tabs: **Home**, **Chat**, **Deep Research**, **Vision**, **Audio**, **Image Gen**, **Document Editor**, **Library**, **Notes**, **Calendar**, **Memory**, **Evolution**, and **Settings**. There are no separate Tasks or Projects tabs; use Chat or Library for tasks and projects.
+  - **Documents & OCR:** Click **IMPORT** in **Document Editor** (or use the paperclip button in **Chat**) to import text files, Word documents, PDFs, or PNG/JPG/WebP images. Scanned PDFs (up to 20 pages) and images are transcribed via OCR with `glm-ocr:q8_0`.
   - **Audio:** Open **Audio**, select a recording (MP3, WAV, M4A, AAC, OGG, OPUS, FLAC, WebM, MP4, etc., up to 512 MB), choose a model, and click **Transcribe**.
   - **Image Gen:** Open **Image Gen**, enter a prompt, and press `Ctrl+Enter` or click **Generate**. Use **Advanced settings** for size (`256`–`768`), steps, guidance, sampler, seed (`-1` for random), and **Low memory mode**.
 - **Terminal coding agent (`ultron-agent`):**
