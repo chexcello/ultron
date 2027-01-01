@@ -76,9 +76,15 @@ class PromptCompositionTests(unittest.TestCase):
             ),
             "Why did the US attack Cuba in 2026?",
         )
-        self.assertIsNone(
+        self.assertEqual(
             chat_blueprint._proactive_web_search_query(
                 "When did the Bay of Pigs invasion happen?", date(2027, 1, 1)
+            ),
+            "When did the Bay of Pigs invasion happen?",
+        )
+        self.assertIsNone(
+            chat_blueprint._proactive_web_search_query(
+                "What is 2 + 2?", date(2027, 1, 1)
             )
         )
         self.assertEqual(
@@ -1319,17 +1325,16 @@ class ChatBehaviorTests(unittest.TestCase):
         )
         client = app.test_client()
         conversation = client.post(
-            "/api/conversations",
-            json={"first_message": "Who is the researcher behind the unfamiliar Qorval theorem?"},
+            "/api/conversations", json={"first_message": "What causes fog?"}
         ).get_json()
         calls = []
         results = {
             "ok": True,
-            "query": "Qorval theorem researcher",
+            "query": "What causes fog?",
             "results": [{
-                "title": "Qorval theorem overview",
-                "url": "https://example.com/qorval",
-                "snippet": "The theorem was introduced by Ada Example.",
+                "title": "How fog forms",
+                "url": "https://example.com/fog",
+                "snippet": "Fog forms when water vapor condenses near the ground.",
             }],
             "count": 1,
         }
@@ -1341,7 +1346,10 @@ class ChatBehaviorTests(unittest.TestCase):
                 yield " unable to provide a factual answer"
                 yield " to this question."
             else:
-                yield "I don't see any details about this in the workspace excerpts."
+                yield (
+                    "Fog forms when water vapor condenses near the ground "
+                    "[source](https://example.com/fog)."
+                )
 
         with patch.object(chat_blueprint.web_search, "search", return_value=results) as search:
             with patch.object(chat_blueprint.ollama, "stream_chat", fake_stream_chat):
@@ -1352,15 +1360,13 @@ class ChatBehaviorTests(unittest.TestCase):
                 )
         body = response.get_data(as_text=True)
         search.assert_called_once_with(
-            "Who is the researcher behind the unfamiliar Qorval theorem?",
-            max_results=5,
+            "What causes fog?", max_results=5
         )
         self.assertIn("WEB RESEARCH POLICY", calls[0][0]["content"])
-        self.assertIn("Ada Example", calls[1][0]["content"])
-        self.assertIn("https://example.com/qorval", body)
-        self.assertIn("Ada Example", body)
+        self.assertIn("water vapor condenses", calls[1][0]["content"])
+        self.assertIn("https://example.com/fog", body)
+        self.assertIn("water vapor condenses", body)
         self.assertNotIn("web search providers didn't return results", body.lower())
-        self.assertNotIn("don't see any details", body.lower())
 
     def test_ai_prefaced_search_refusal_is_intercepted_before_streaming(self):
         temporary = tempfile.TemporaryDirectory()
@@ -1371,16 +1377,16 @@ class ChatBehaviorTests(unittest.TestCase):
         client = app.test_client()
         conversation = client.post(
             "/api/conversations",
-            json={"first_message": "Who introduced the unfamiliar Qorval theorem?"},
+            json={"first_message": "What causes fog?"},
         ).get_json()
         calls = []
         results = {
             "ok": True,
-            "query": "Who introduced the unfamiliar Qorval theorem?",
+            "query": "What causes fog?",
             "results": [{
-                "title": "Qorval theorem history",
-                "url": "https://example.com/qorval-history",
-                "snippet": "Ada Example introduced the theorem.",
+                "title": "How fog forms",
+                "url": "https://example.com/fog",
+                "snippet": "Fog forms when water vapor condenses near the ground.",
             }],
             "count": 1,
         }
@@ -1391,7 +1397,7 @@ class ChatBehaviorTests(unittest.TestCase):
                 yield "As an AI language model,"
                 yield " I don't have access to web search."
             else:
-                yield "The source says Ada Example introduced it."
+                yield "The source says water vapor condenses near the ground."
 
         with patch.object(chat_blueprint.web_search, "search", return_value=results) as search:
             with patch.object(chat_blueprint.ollama, "stream_chat", fake_stream_chat):
@@ -1402,11 +1408,11 @@ class ChatBehaviorTests(unittest.TestCase):
                 )
         body = response.get_data(as_text=True)
         search.assert_called_once_with(
-            "Who introduced the unfamiliar Qorval theorem?", max_results=5
+            "What causes fog?", max_results=5
         )
         self.assertEqual(len(calls), 2)
-        self.assertIn("Ada Example", calls[1][0]["content"])
-        self.assertIn("Ada Example", body)
+        self.assertIn("water vapor condenses", calls[1][0]["content"])
+        self.assertIn("water vapor condenses", body)
         self.assertNotIn("I don't have access to web search", body)
 
     def test_recent_year_questions_search_before_the_model_answers(self):
@@ -1452,6 +1458,50 @@ class ChatBehaviorTests(unittest.TestCase):
                 )
         self.assertEqual(order, ["search", "model"])
         self.assertIn("2026 Cuba reporting", response.get_data(as_text=True))
+
+    def test_named_subject_question_searches_before_model_can_hallucinate(self):
+        temporary = tempfile.TemporaryDirectory()
+        self.addCleanup(temporary.cleanup)
+        app = create_app(
+            {"TESTING": True, "DATABASE": str(Path(temporary.name) / "named-search.db")}
+        )
+        client = app.test_client()
+        question = "What is the Qorval theorem?"
+        conversation = client.post(
+            "/api/conversations", json={"first_message": question}
+        ).get_json()
+        order = []
+        results = {
+            "ok": True,
+            "query": question,
+            "results": [{
+                "title": "Qorval theorem overview",
+                "url": "https://example.com/qorval",
+                "snippet": "The Qorval theorem was introduced by Ada Example.",
+            }],
+            "count": 1,
+        }
+
+        def fake_search(query, max_results):
+            order.append("search")
+            self.assertEqual(query, question)
+            self.assertEqual(max_results, 5)
+            return results
+
+        def fake_stream_chat(**kwargs):
+            order.append("model")
+            self.assertIn("introduced by Ada Example", kwargs["messages"][0]["content"])
+            yield "The source says Ada Example introduced the Qorval theorem."
+
+        with patch.object(chat_blueprint.web_search, "search", side_effect=fake_search):
+            with patch.object(chat_blueprint.ollama, "stream_chat", fake_stream_chat):
+                response = client.post(
+                    f"/api/conversations/{conversation['id']}/stream",
+                    json={},
+                    buffered=True,
+                )
+        self.assertEqual(order, ["search", "model"])
+        self.assertIn("Ada Example", response.get_data(as_text=True))
 
     def test_recent_year_question_does_not_get_an_unsourced_answer_when_search_is_offline(self):
         temporary = tempfile.TemporaryDirectory()
