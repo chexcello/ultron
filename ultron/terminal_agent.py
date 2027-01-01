@@ -2,6 +2,7 @@
 
 import argparse
 from concurrent.futures import ThreadPoolExecutor
+from functools import lru_cache
 import json
 import os
 from pathlib import Path
@@ -66,9 +67,10 @@ def _system_prompt():
     return (
         f"{SYSTEM_PROMPT}\n\n"
         f"The user's current working directory is {Path.cwd()}. Treat it as the project root. "
-        "When a request depends on project files or code, inspect this directory with "
-        "list_directory, tree, find_files, search_files, and read_file before answering. "
-        "Use project_overview, code_stats, find_todos, python_check, and run_tests for project work. "
+        "When a request depends on project files or code, use relevant available tools such as "
+        "list_directory, tree, find_files, search_files, and read_file to inspect this directory "
+        "before answering. For broader project work, use project_overview, code_stats, find_todos, "
+        "python_check, and run_tests as appropriate. "
         "Before editing a Git repository, inspect git_status and preserve pre-existing changes. "
         "Deleting files or directories, running shell commands, starting background processes, and "
         "changing Git state all require the user's approval through the tool confirmation prompt. "
@@ -179,6 +181,7 @@ DEFAULT_KEEP_ALIVE = "30m"
 # minutes once a long task has filled the context on slower machines. Ctrl+C
 # still cancels at once, so a generous read timeout is safe.
 DEFAULT_REQUEST_TIMEOUT = 600
+OPEN_RESPONSE_CANCEL_POLL_SECONDS = 0.01
 
 
 def _request_timeout():
@@ -251,6 +254,14 @@ _TOOL_GROUPS = {
               "delete_file", "delete_directory", "diff_files"},
     "project": {"find_todos", "code_stats"},
 }
+_TOOL_SCHEMAS_BY_NAME = {
+    tool["function"]["name"]: tool for tool in TOOLS
+}
+
+
+@lru_cache(maxsize=128)
+def _known_tool_schema_chars(names):
+    return len(json.dumps([_TOOL_SCHEMAS_BY_NAME[name] for name in names]))
 
 
 # Words that mean a request has more steps than the one a narrow tool set
@@ -260,6 +271,66 @@ _FOLLOW_UP_ACTION_WORDS = frozenset({
     "fix", "edit", "write", "change", "update", "modify", "implement", "build", "refactor",
     "add", "install", "debug", "then", "after", "afterwards", "also", "improve", "rewrite",
 })
+
+
+def _mentioned_file_paths(text):
+    paths = re.findall(
+        r"(?<![\w])(?:[\w.-]+/)*[\w.-]+(?:\.[A-Za-z0-9_-]+)?(?!\w)",
+        (text or "").casefold(),
+    )
+    paths = [path.rstrip(".") for path in paths]
+    return list(dict.fromkeys(
+        path for path in paths
+        if "/" in path or "." in path.rsplit("/", 1)[-1]
+        or path in {"readme", "makefile", "dockerfile"}
+    ))
+
+
+def _path_scoped_tools(text, words):
+    paths = _mentioned_file_paths(text)
+    if (
+        not paths
+        or re.search(r"\bhttps?://", text)
+        or words & {
+            "git", "commit", "branch", "repository", "repo", "website", "web",
+            "internet", "online", "url", "http", "research",
+        }
+    ):
+        return None
+    code_objects = {"function", "method", "class", "line", "import", "section"}
+    file_deletion = (
+        "delete" in words and not words & code_objects
+    ) or ("remove" in words and "file" in words and not words & code_objects)
+    if file_deletion:
+        return {"delete_file"}
+    if words & {"rename", "move"} and not words & code_objects:
+        return {"move_file"}
+    if words & {"copy", "duplicate"} and not words & code_objects:
+        return {"copy_file"}
+    if words & {
+        "fix", "edit", "write", "change", "update", "modify", "implement",
+        "build", "refactor", "add", "create", "install", "debug",
+    } or ("remove" in words and words & code_objects):
+        names = {
+            "list_directory", "find_files", "search_files", "read_file",
+            "read_files", "edit_file", "write_file", "undo_change",
+            "git_status", "git_diff", "python_check",
+        }
+        if len(paths) > 1:
+            names.add("read_files")
+        if words & {"test", "tests", "suite", "verify"}:
+            names.add("run_tests")
+        if words & {"run", "execute", "command", "shell"}:
+            names.add("run_command")
+        return names
+    if words & {"read", "open", "inspect", "summarize", "describe"}:
+        names = {"read_file"} if len(paths) == 1 else {"read_file", "read_files"}
+        if words & {"test", "tests", "suite", "verify"}:
+            names.update({"python_check", "run_tests"})
+        return names
+    if "search" in words:
+        return {"search_files"}
+    return None
 
 
 def _all_task_tools(prompt):
@@ -274,6 +345,13 @@ def _tools_for_prompt(prompt):
     """Return a small, relevant schema set for this turn."""
     text = (prompt or "").casefold()
     words = set(text.replace("/", " ").replace("-", " ").split())
+
+    path_tools = _path_scoped_tools(text, words)
+    if path_tools:
+        return [
+            tool for tool in TOOLS
+            if tool["function"]["name"] in path_tools
+        ]
 
     # Clear one-step requests use only their matching schema. Multi-step and
     # ambiguous requests continue to get the broader category set below.
@@ -518,11 +596,25 @@ def _abort_response(response):
 
 def _request(
     base_url, model, messages, on_delta=None, cancel_event=None, set_response=None,
-    num_ctx=None, thinking=False, tools=None,
+    num_ctx=None, thinking=False, tools=None, metrics_callback=None,
 ):
     """Stream one Ollama chat turn, merging streamed tool-call fragments."""
     on_delta = on_delta or (lambda kind, text: None)
     cancel_event = cancel_event or threading.Event()
+    request_started = time.perf_counter()
+    reported = set()
+
+    def report(event, **values):
+        if callable(metrics_callback):
+            metrics_callback(event, values)
+
+    def report_once(event, **values):
+        if event not in reported:
+            reported.add(event)
+            report(event, elapsed_ms=round(
+                (time.perf_counter() - request_started) * 1000, 2
+            ), **values)
+
     if cancel_event.is_set():
         raise AgentCancelled()
     payload = {
@@ -533,18 +625,26 @@ def _request(
         "think": bool(thinking),
         "keep_alive": _keep_alive(),
         "options": {
-            "num_ctx": _num_ctx(),
+            "num_ctx": _num_ctx() if num_ctx is None else normalize_num_ctx(num_ctx),
             "temperature": _temperature(),
             "num_predict": _prediction_limit(tools, thinking),
         },
     }
+
     def open_response(include_thinking):
         body = dict(payload)
         if not include_thinking:
             body.pop("think", None)
+        serialization_started = time.perf_counter()
+        encoded_body = json.dumps(body).encode("utf-8")
+        report(
+            "request_payload_serialized",
+            duration_ms=round((time.perf_counter() - serialization_started) * 1000, 2),
+            payload_bytes=len(encoded_body),
+        )
         request = urlrequest.Request(
             f"{base_url.rstrip('/')}/api/chat",
-            data=json.dumps(body).encode("utf-8"),
+            data=encoded_body,
             headers={"Content-Type": "application/json", "Accept": "application/x-ndjson"},
             method="POST",
         )
@@ -570,8 +670,10 @@ def _request(
                 if cancel_event.is_set() and "response" in outcome:
                     _abort_response(outcome["response"])
 
+        open_started = time.perf_counter()
+        report_once("ollama_request_started")
         threading.Thread(target=opener, daemon=True).start()
-        while not finished.wait(0.05):
+        while not finished.wait(OPEN_RESPONSE_CANCEL_POLL_SECONDS):
             if cancel_event.is_set():
                 raise AgentCancelled()
         if cancel_event.is_set():
@@ -580,6 +682,10 @@ def _request(
             raise AgentCancelled()
         if "error" in outcome:
             raise outcome["error"]
+        report_once(
+            "ollama_response_headers",
+            duration_ms=round((time.perf_counter() - open_started) * 1000, 2),
+        )
         return outcome["response"]
 
     try:
@@ -622,21 +728,26 @@ def _request(
         if markup:
             safe_text = assistant_text_pending[:markup.start()]
             if safe_text:
+                report_once("first_answer_token")
                 on_delta("assistant", safe_text)
             assistant_text_pending = ""
+            report_once("first_tool_call", protocol="legacy_markup")
             assistant_stream_mode = "markup"
             return
         if flush:
             if assistant_text_pending:
+                report_once("first_answer_token")
                 on_delta("assistant", assistant_text_pending)
                 assistant_text_pending = ""
             return
         possible_tag = assistant_text_pending.rfind("<")
         if possible_tag < 0 or len(assistant_text_pending) - possible_tag > 32:
             if assistant_text_pending:
+                report_once("first_answer_token")
                 on_delta("assistant", assistant_text_pending)
                 assistant_text_pending = ""
         elif possible_tag:
+            report_once("first_answer_token")
             on_delta("assistant", assistant_text_pending[:possible_tag])
             assistant_text_pending = assistant_text_pending[possible_tag:]
 
@@ -653,16 +764,33 @@ def _request(
         if candidate and any(marker.startswith(candidate) for marker in markers):
             return
         if any(candidate.startswith(marker) for marker in markers):
+            report_once("first_tool_call", protocol="legacy_markup")
             assistant_stream_mode = "markup"
             return
         assistant_stream_mode = "text"
         stream_plain_text(assistant_pending)
         assistant_pending = ""
 
+    def response_lines():
+        reader = getattr(response, "read", None)
+        if callable(reader):
+            first_byte = reader(1)
+            if first_byte:
+                report_once("first_response_byte")
+                yield first_byte + response.readline()
+            yield from response
+            return
+        iterator = iter(response)
+        first_line = next(iterator, None)
+        if first_line:
+            report_once("first_response_byte", measurement="first_stream_line")
+            yield first_line
+        yield from iterator
+
     try:
         if cancel_event.is_set():
             raise AgentCancelled()
-        for raw_line in response:
+        for raw_line in response_lines():
             if cancel_event.is_set():
                 raise AgentCancelled()
             line = raw_line.decode("utf-8", "replace").strip()
@@ -679,11 +807,14 @@ def _request(
             content = message.get("content") or ""
             if thinking:
                 thinking_parts.append(thinking)
+                report_once("first_thinking_token")
                 on_delta("reasoning", thinking)
             if content:
                 content_parts.append(content)
                 stream_assistant_text(content)
             streamed_calls = message.get("tool_calls") or []
+            if streamed_calls:
+                report_once("first_tool_call", protocol="native")
             for position, call in enumerate(streamed_calls):
                 if not isinstance(call, dict):
                     continue
@@ -735,6 +866,17 @@ def _request(
                 entry["_complete"] = bool(name) and bool(arguments)
             if event.get("done"):
                 done_reason = event.get("done_reason") or ""
+                report(
+                    "ollama_generation_metrics",
+                    **{
+                        key: event[key]
+                        for key in (
+                            "total_duration", "load_duration", "prompt_eval_count",
+                            "prompt_eval_duration", "eval_count", "eval_duration",
+                        )
+                        if key in event
+                    },
+                )
                 break
         if cancel_event.is_set():
             raise AgentCancelled()
@@ -751,6 +893,7 @@ def _request(
             pass
 
     calls = []
+    tool_parse_started = time.perf_counter()
     for index in sorted(tool_calls, key=lambda key: str(key)):
         entry = tool_calls[index]
         function = entry["function"]
@@ -787,6 +930,13 @@ def _request(
         content = _split_tool_markup(full_content)[0].strip()
     else:
         content = full_content
+    report(
+        "model_response_complete",
+        elapsed_ms=round((time.perf_counter() - request_started) * 1000, 2),
+        tool_call_parse_ms=round((time.perf_counter() - tool_parse_started) * 1000, 2),
+        tool_call_count=len(calls),
+        done_reason=done_reason,
+    )
     return {"message": {
         "role": "assistant",
         "content": content,
@@ -830,11 +980,25 @@ DROPPED_TOOL_OUTPUT = (
 )
 
 
-def _context_budget_chars(tools, thinking=False):
+def _context_budget_chars(tools, thinking=False, num_ctx=None):
     """Characters of conversation that fit in the context next to the tools and the reply."""
     available = TOOLS if tools is None else tools
-    schema_chars = len(json.dumps(available)) if available else 0
-    num_ctx = _num_ctx()
+    if not available:
+        schema_chars = 0
+    else:
+        names = tuple(
+            (tool.get("function") or {}).get("name", "")
+            for tool in available
+        )
+        if all(
+            name in _TOOL_SCHEMAS_BY_NAME
+            and _TOOL_SCHEMAS_BY_NAME[name] is tool
+            for name, tool in zip(names, available)
+        ):
+            schema_chars = _known_tool_schema_chars(names)
+        else:
+            schema_chars = len(json.dumps(available))
+    num_ctx = _num_ctx() if num_ctx is None else normalize_num_ctx(num_ctx)
     # Leave room for the reply. Most replies are far shorter than num_predict,
     # so reserve at most a quarter of the window.
     reserve_tokens = min(_prediction_limit(tools, thinking), num_ctx // 4)
@@ -842,9 +1006,9 @@ def _context_budget_chars(tools, thinking=False):
     return max(4000, budget)
 
 
-def _tool_result_limit(tools, thinking=False):
+def _tool_result_limit(tools, thinking=False, num_ctx=None):
     """Largest single tool result to keep, so one big file cannot fill the context."""
-    return max(2000, _context_budget_chars(tools, thinking) // 3)
+    return max(2000, _context_budget_chars(tools, thinking, num_ctx) // 3)
 
 
 def _clip_tool_result(text, limit):
@@ -867,7 +1031,7 @@ def _message_chars(message):
     return size
 
 
-def _fit_messages(messages, tools, thinking=False):
+def _fit_messages(messages, tools, thinking=False, num_ctx=None):
     """Return (messages, trimmed): a copy of the conversation that fits the context window.
 
     When a conversation is longer than num_ctx, Ollama silently cuts the oldest
@@ -876,7 +1040,7 @@ def _fit_messages(messages, tools, thinking=False):
     Instead, drop old tool output first, then old turns, and always keep the
     system prompt, the current request and the latest round.
     """
-    budget = _context_budget_chars(tools, thinking)
+    budget = _context_budget_chars(tools, thinking, num_ctx)
     fitted = [dict(message) for message in messages]
     total = sum(_message_chars(message) for message in fitted)
     if total <= budget:
@@ -988,9 +1152,58 @@ class TerminalAgent:
         self._active_response = None
         self._last_printed = None
         self._held_newlines = ""
+        self._input_received_at = None
+        self._turn_started_at = None
+        self._turn_num_ctx = None
+        self._turn_metrics = None
+        self._last_tool_completed_at = None
+        self._metrics_lock = threading.Lock()
+        self.last_metrics = {}
 
     def prepare_request(self):
         self.cancel_event.clear()
+        self._input_received_at = time.perf_counter()
+        self._last_tool_completed_at = None
+
+    def _turn_elapsed_ms(self):
+        if self._turn_started_at is None:
+            return 0.0
+        return round((time.perf_counter() - self._turn_started_at) * 1000, 2)
+
+    def _record_metric(self, name, value, replace=False):
+        if self._turn_metrics is None:
+            return
+        with self._metrics_lock:
+            if replace or name not in self._turn_metrics:
+                self._turn_metrics[name] = value
+
+    def _execute_timed_tool(self, name, args):
+        started_at = time.perf_counter()
+        execution = {
+            "name": name,
+            "started_ms": self._turn_elapsed_ms(),
+        }
+        if self._turn_metrics is not None:
+            with self._metrics_lock:
+                self._turn_metrics["tool_call_count"] += 1
+                self._turn_metrics["tool_executions"].append(execution)
+                self._turn_metrics.setdefault("first_tool_execution_started_ms", execution["started_ms"])
+        try:
+            return _tool(name, args, self.cancel_event, self.confirm_command)
+        finally:
+            execution["duration_ms"] = round(
+                (time.perf_counter() - started_at) * 1000, 2
+            )
+            execution["completed_ms"] = self._turn_elapsed_ms()
+            completed_at = time.perf_counter()
+            if self._turn_metrics is not None:
+                with self._metrics_lock:
+                    previous = self._turn_metrics.get("last_tool_completed_ms", 0)
+                    if execution["completed_ms"] >= previous:
+                        self._turn_metrics["last_tool_completed_ms"] = execution["completed_ms"]
+                        self._last_tool_completed_at = completed_at
+            else:
+                self._last_tool_completed_at = completed_at
 
     def set_response(self, response):
         with self._response_lock:
@@ -1030,17 +1243,19 @@ class TerminalAgent:
 
     def emit(self, kind, text):
         if self.on_event:
-            if kind == "assistant":
-                for character in text:
-                    if self.cancel_event.is_set():
-                        return
-                    self.on_event(kind, character)
-                    time.sleep(0.003)
-            else:
-                self.on_event(kind, text)
+            if kind in {"assistant", "reasoning"} and text:
+                self._record_metric(
+                    "first_visible_output_ms", self._turn_elapsed_ms()
+                )
+            if kind == "assistant" and self.cancel_event.is_set():
+                return
+            self.on_event(kind, text)
         elif kind == "thinking":
             print(_style("ultron is thinking…", "2"))
         elif kind == "reasoning":
+            self._record_metric(
+                "first_visible_output_ms", self._turn_elapsed_ms()
+            )
             print(_style(text, "90"), end="", flush=True)
         elif kind == "assistant":
             # Trailing newlines are held back so the gap before a following
@@ -1055,13 +1270,15 @@ class TerminalAgent:
             else:
                 self._held_newlines += held
                 text = ""
-            for character in text:
-                if self.cancel_event.is_set():
-                    break
-                print(character, end="", flush=True)
-                time.sleep(0.003)
+            if text and not self.cancel_event.is_set():
+                self._record_metric(
+                    "first_visible_output_ms", self._turn_elapsed_ms()
+                )
+                print(text, end="", flush=True)
             if text:
                 self._last_printed = "assistant"
+        elif kind == "diagnostic":
+            print(text, file=sys.stderr, flush=True)
         elif kind == "tool":
             # Two blank lines separate the model's text from the tool activity
             # that follows it; consecutive tool lines stay together.
@@ -1084,30 +1301,155 @@ class TerminalAgent:
             print()
 
     def ask(self, prompt):
+        self._turn_started_at = self._input_received_at or time.perf_counter()
+        self._input_received_at = None
+        self._turn_metrics = {
+            "user_input_received_ms": 0.0,
+            "model_rounds": [],
+            "tool_executions": [],
+            "tool_call_count": 0,
+        }
+        self._last_tool_completed_at = None
+        context_started = time.perf_counter()
+        completed = False
+        try:
+            self._turn_num_ctx = _num_ctx()
+            self._turn_metrics["context_size_lookup_ms"] = round(
+                (time.perf_counter() - context_started) * 1000, 2
+            )
+            result = self._ask_turn(prompt)
+            completed = True
+            return result
+        finally:
+            finished_ms = self._turn_elapsed_ms()
+            self._turn_metrics["turn_completed_ms"] = finished_ms
+            if completed:
+                self._turn_metrics["final_response_completed_ms"] = finished_ms
+            self._turn_metrics["model_round_count"] = len(
+                self._turn_metrics["model_rounds"]
+            )
+            self.last_metrics = self._turn_metrics
+            self._turn_metrics = None
+            self._turn_started_at = None
+            self._turn_num_ctx = None
+            if (os.environ.get("ULTRON_AGENT_DEBUG_TIMINGS") or "").casefold() in {
+                "1", "true", "yes", "on",
+            }:
+                output = "ULTRON_AGENT_TIMINGS " + json.dumps(
+                    self.last_metrics, ensure_ascii=False, separators=(",", ":")
+                )
+                if self.on_event:
+                    self.on_event("diagnostic", output)
+                else:
+                    print(output, file=sys.stderr, flush=True)
+
+    def _ask_turn(self, prompt):
         # The user may have changed directories with /cwd since the last turn.
+        prompt_started = time.perf_counter()
         self.messages[0]["content"] = _system_prompt()
+        self._record_metric(
+            "system_prompt_construction_ms",
+            round((time.perf_counter() - prompt_started) * 1000, 2),
+        )
+        history_started = time.perf_counter()
         self.messages.append({"role": "user", "content": prompt})
+        self._record_metric(
+            "conversation_history_update_ms",
+            round((time.perf_counter() - history_started) * 1000, 2),
+        )
         if self._try_explicit_all_commit(prompt):
             return
+        selection_started = time.perf_counter()
         request_tools = _tools_for_prompt(prompt)
+        self._record_metric(
+            "tool_selection_ms",
+            round((time.perf_counter() - selection_started) * 1000, 2),
+        )
         completed_tools = {}
         successful_commit_result = None
         continue_nudges = 0
         context_notice = False
         for _ in range(self.max_rounds):
             self.emit("thinking", "")
-            fitted, trimmed = _fit_messages(self.messages, request_tools, self.thinking)
+            history_started = time.perf_counter()
+            fitted, trimmed = _fit_messages(
+                self.messages, request_tools, self.thinking, self._turn_num_ctx
+            )
+            history_duration = round(
+                (time.perf_counter() - history_started) * 1000, 2
+            )
             if trimmed and not context_notice:
                 context_notice = True
                 self.emit(
                     "status",
-                    f"The conversation is larger than the {format_num_ctx(_num_ctx())} context, so older "
+                    f"The conversation is larger than {format_num_ctx(self._turn_num_ctx)} context, so older "
                     "tool output was left out. For long tasks, raise it with /context 32k.",
                 )
+            round_metrics = {
+                "round": len(self._turn_metrics["model_rounds"]) + 1,
+                "request_started_ms": self._turn_elapsed_ms(),
+                "history_preparation_ms": history_duration,
+                "message_count": len(fitted),
+                "prompt_chars": sum(_message_chars(message) for message in fitted),
+                "tool_schema_count": len(request_tools or []),
+            }
+            if self._last_tool_completed_at is not None:
+                round_metrics["tool_to_next_model_request_ms"] = round(
+                    (time.perf_counter() - self._last_tool_completed_at) * 1000, 2
+                )
+            with self._metrics_lock:
+                self._turn_metrics["model_rounds"].append(round_metrics)
+
+            def record_request_metric(event, values):
+                if self._turn_metrics is None:
+                    return
+                turn_ms = self._turn_elapsed_ms()
+                with self._metrics_lock:
+                    round_metrics.setdefault("ollama", {})[event] = {
+                        **values,
+                        "turn_ms": turn_ms,
+                    }
+                    metric_names = {
+                        "first_response_byte": "first_response_byte_ms",
+                        "first_thinking_token": "first_thinking_token_ms",
+                        "first_answer_token": "first_model_answer_token_ms",
+                        "first_tool_call": "first_tool_call_ms",
+                    }
+                    metric_name = metric_names.get(event)
+                    if metric_name:
+                        self._turn_metrics.setdefault(metric_name, turn_ms)
+                    if (
+                        event in {
+                            "first_thinking_token", "first_answer_token",
+                            "first_tool_call",
+                        }
+                        and "last_tool_completed_ms" in self._turn_metrics
+                    ):
+                        round_metrics.setdefault(
+                            "tool_to_next_model_response_ms",
+                            round(
+                                turn_ms
+                                - self._turn_metrics["last_tool_completed_ms"],
+                                2,
+                            ),
+                        )
+                    if event == "ollama_generation_metrics":
+                        for key, value in values.items():
+                            if key.endswith("_duration") and isinstance(value, (int, float)):
+                                self._turn_metrics.setdefault(
+                                    key.removesuffix("_duration") + "_duration_ms",
+                                    round(value / 1_000_000, 2),
+                                )
+                            elif key in {"prompt_eval_count", "eval_count"}:
+                                self._turn_metrics.setdefault(key, value)
+
             response = _request(
                 self.base_url, self.model, fitted, self.emit,
                 self.cancel_event, self.set_response,
-                thinking=self.thinking, tools=request_tools,
+                num_ctx=self._turn_num_ctx,
+                thinking=self.thinking,
+                tools=request_tools,
+                metrics_callback=record_request_metric,
             )
             message = response.get("message") or {}
             raw_calls = message.get("tool_calls") or []
@@ -1193,11 +1535,9 @@ class TerminalAgent:
                     with ThreadPoolExecutor(max_workers=min(4, len(clean_calls))) as executor:
                         futures = [
                             executor.submit(
-                                _tool,
+                                self._execute_timed_tool,
                                 (call.get("function") or {}).get("name", ""),
                                 (call.get("function") or {}).get("arguments") or {},
-                                self.cancel_event,
-                                self.confirm_command,
                             )
                             for call in clean_calls
                         ]
@@ -1243,7 +1583,7 @@ class TerminalAgent:
                     else:
                         self.emit("tool", _tool_label(name, args))
                         try:
-                            result = _tool(name, args, self.cancel_event, self.confirm_command)
+                            result = self._execute_timed_tool(name, args)
                         except AgentCancelled:
                             raise
                         except Exception as error:  # Return tool errors so the model can recover.
@@ -1251,10 +1591,22 @@ class TerminalAgent:
                         completed_tools[key] = str(result)
                         if name == "git_commit" and not str(result).startswith(("Tool error", "Command not run")):
                             successful_commit_result = str(result)
+                result_processing_started = time.perf_counter()
+                tool_content = _clip_tool_result(
+                    result,
+                    _tool_result_limit(
+                        request_tools, self.thinking, self._turn_num_ctx
+                    ),
+                )
+                round_metrics["tool_result_processing_ms"] = round(
+                    round_metrics.get("tool_result_processing_ms", 0)
+                    + (time.perf_counter() - result_processing_started) * 1000,
+                    2,
+                )
                 self.messages.append({
                     "role": "tool",
                     "tool_name": name or "unknown",
-                    "content": _clip_tool_result(result, _tool_result_limit(request_tools, self.thinking)),
+                    "content": tool_content,
                 })
             if repeated_call:
                 # Some Ollama models ignore a successful tool result and request
@@ -1281,7 +1633,7 @@ class TerminalAgent:
             if self.cancel_event.is_set():
                 raise AgentCancelled()
             self.emit("tool", _tool_label(name, args))
-            return _tool(name, args, self.cancel_event, self.confirm_command)
+            return self._execute_timed_tool(name, args)
 
         try:
             status = run("git_status", {})
@@ -1562,6 +1914,10 @@ def _interactive(agent):
                     if event_kind not in {"thinking", "reasoning"}
                 ]
                 transcript.append(("status", "Stopped."))
+            return
+        if kind == "diagnostic":
+            with events_lock:
+                transcript.append(("status", text))
             return
         with events_lock:
             if kind in {"reasoning", "assistant"} and transcript and transcript[-1][0] == kind:

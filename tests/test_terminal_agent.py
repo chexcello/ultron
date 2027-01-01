@@ -78,6 +78,35 @@ class ToolSchemaTests(unittest.TestCase):
         }
         self.assertEqual(status_names, {"git_status"})
 
+    def test_explicit_file_paths_get_the_smallest_safe_tool_set(self):
+        def names(prompt):
+            return {
+                tool["function"]["name"]
+                for tool in terminal_agent._tools_for_prompt(prompt)
+            }
+
+        self.assertEqual(
+            names("Read sample.py and summarize its purpose in one sentence."),
+            {"read_file"},
+        )
+        self.assertEqual(
+            names("Read alpha.py and beta.py"),
+            {"read_file", "read_files"},
+        )
+        edit_tools = names("Fix the bug in src/sample.py")
+        self.assertTrue({
+            "read_file", "edit_file", "write_file", "undo_change",
+            "git_status", "git_diff", "find_files", "search_files",
+        } <= edit_tools)
+        self.assertEqual(names("Delete stale.py."), {"delete_file"})
+        self.assertTrue({
+            "read_file", "edit_file", "write_file",
+        } <= names("Remove the unused function from sample.py"))
+        self.assertNotEqual(
+            names("Read https://example.com/guide.py"),
+            {"read_file"},
+        )
+
     def test_generation_limits_leave_room_for_long_tool_arguments(self):
         write_tool = next(tool for tool in terminal_tools.TOOLS if tool["function"]["name"] == "write_file")
         status_tool = next(tool for tool in terminal_tools.TOOLS if tool["function"]["name"] == "git_status")
@@ -746,6 +775,236 @@ class AgentTests(unittest.TestCase):
         self.assertEqual(captured[0]["options"]["temperature"], 0.3)
         self.assertEqual(captured[0]["options"]["num_predict"], 4096)
         self.assertEqual(captured[0]["keep_alive"], "30m")
+
+    def test_request_reports_stream_stages_and_honors_context_override(self):
+        events = [
+            {"message": {"thinking": "Reasoning."}},
+            {"message": {"content": "Answer."}},
+            {"message": {"tool_calls": [{
+                "index": 0,
+                "function": {"name": "read_file", "arguments": {"path": "a.py"}},
+            }]}},
+            {
+                "done": True,
+                "done_reason": "stop",
+                "prompt_eval_count": 42,
+                "prompt_eval_duration": 2_000_000,
+                "eval_count": 5,
+                "eval_duration": 1_000_000,
+            },
+        ]
+
+        class FakeResponse:
+            def __init__(self):
+                self.data = b"".join(
+                    (json.dumps(event) + "\n").encode("utf-8") for event in events
+                )
+
+            def read(self, size):
+                result, self.data = self.data[:size], self.data[size:]
+                return result
+
+            def readline(self):
+                newline = self.data.find(b"\n")
+                if newline < 0:
+                    result, self.data = self.data, b""
+                    return result
+                result, self.data = self.data[:newline + 1], self.data[newline + 1:]
+                return result
+
+            def __iter__(self):
+                return self
+
+            def __next__(self):
+                line = self.readline()
+                if not line:
+                    raise StopIteration
+                return line
+
+            def close(self):
+                pass
+
+        captured = {}
+        timing_events = []
+
+        def fake_urlopen(request, timeout=None):
+            captured.update(json.loads(request.data))
+            return FakeResponse()
+
+        with patch.object(terminal_agent.urlrequest, "urlopen", side_effect=fake_urlopen):
+            response = terminal_agent._request(
+                "http://localhost:11434",
+                "test-model",
+                [{"role": "user", "content": "Inspect a.py"}],
+                thinking=True,
+                tools=terminal_tools.TOOLS[:1],
+                num_ctx=4096,
+                metrics_callback=lambda event, values: timing_events.append(event),
+            )
+
+        self.assertEqual(captured["options"]["num_ctx"], 4096)
+        self.assertEqual(captured["think"], True)
+        self.assertEqual(response["message"]["tool_calls"][0]["function"]["name"], "read_file")
+        self.assertTrue({
+            "ollama_request_started",
+            "ollama_response_headers",
+            "first_response_byte",
+            "first_thinking_token",
+            "first_answer_token",
+            "first_tool_call",
+            "ollama_generation_metrics",
+            "model_response_complete",
+        } <= set(timing_events))
+
+    def test_cancellation_interrupts_a_blocked_response_open(self):
+        request_started = threading.Event()
+        release_request = threading.Event()
+        cancel_event = threading.Event()
+        result = []
+
+        class FakeResponse:
+            def close(self):
+                pass
+
+        def blocked_open(*_args, **_kwargs):
+            request_started.set()
+            release_request.wait(2)
+            return FakeResponse()
+
+        def run_request():
+            try:
+                terminal_agent._request(
+                    "http://localhost:11434",
+                    "test-model",
+                    [{"role": "user", "content": "hello"}],
+                    cancel_event=cancel_event,
+                )
+            except Exception as error:
+                result.append(error)
+
+        with patch.object(terminal_agent.urlrequest, "urlopen", side_effect=blocked_open):
+            worker = threading.Thread(target=run_request)
+            worker.start()
+            self.assertTrue(request_started.wait(1))
+            cancelled_at = time.perf_counter()
+            cancel_event.set()
+            worker.join(0.2)
+            cancel_latency = time.perf_counter() - cancelled_at
+            release_request.set()
+            worker.join(1)
+
+        self.assertFalse(worker.is_alive())
+        self.assertLess(cancel_latency, 0.2)
+        self.assertIsInstance(result[0], terminal_agent.AgentCancelled)
+
+    def test_assistant_chunks_are_forwarded_without_character_delay(self):
+        events = []
+        self.agent.on_event = lambda kind, text: events.append((kind, text))
+        with patch.object(terminal_agent.time, "sleep") as sleep:
+            self.agent.emit("assistant", "This is one streamed chunk.")
+        self.assertEqual(events, [("assistant", "This is one streamed chunk.")])
+        sleep.assert_not_called()
+
+    def test_turn_metrics_capture_model_and_tool_lifecycle(self):
+        tool_call = {
+            "type": "function",
+            "function": {"name": "read_file", "arguments": {"path": "a.py"}},
+        }
+        responses = [
+            {"message": {"content": "", "tool_calls": [tool_call]}},
+            {"message": {"content": "Done.", "tool_calls": []}},
+        ]
+
+        def fake_request(*args, **kwargs):
+            callback = kwargs["metrics_callback"]
+            callback("first_response_byte", {"elapsed_ms": 1})
+            if len(responses) == 2:
+                callback("first_tool_call", {"elapsed_ms": 2})
+            else:
+                callback("first_answer_token", {"elapsed_ms": 3})
+                args[3]("assistant", "Done.")
+            return responses.pop(0)
+
+        self.agent.prepare_request()
+        with (
+            patch.object(terminal_agent, "_request", side_effect=fake_request),
+            patch.object(terminal_agent, "_tool", return_value="file contents"),
+            patch("builtins.print"),
+        ):
+            self.agent.ask("Read a.py")
+
+        self.assertEqual(self.agent.last_metrics["user_input_received_ms"], 0)
+        self.assertEqual(self.agent.last_metrics["model_round_count"], 2)
+        self.assertEqual(self.agent.last_metrics["tool_call_count"], 1)
+        self.assertEqual(self.agent.last_metrics["tool_executions"][0]["name"], "read_file")
+        self.assertIn("system_prompt_construction_ms", self.agent.last_metrics)
+        self.assertIn("tool_selection_ms", self.agent.last_metrics)
+        self.assertIn("first_tool_call_ms", self.agent.last_metrics)
+        self.assertIn("first_model_answer_token_ms", self.agent.last_metrics)
+        self.assertIn(
+            "tool_to_next_model_response_ms",
+            self.agent.last_metrics["model_rounds"][1],
+        )
+
+    def test_independent_read_only_tool_calls_run_in_parallel(self):
+        barrier = threading.Barrier(2)
+        calls = [
+            {"type": "function", "function": {
+                "name": "read_file", "arguments": {"path": "a.py"},
+            }},
+            {"type": "function", "function": {
+                "name": "git_status", "arguments": {"path": "."},
+            }},
+        ]
+        responses = [
+            {"message": {"content": "", "tool_calls": calls}},
+            {"message": {"content": "Both checks are complete.", "tool_calls": []}},
+        ]
+
+        def fake_tool(name, *_args):
+            barrier.wait(timeout=1)
+            return f"{name} result"
+
+        with (
+            patch.object(terminal_agent, "_request", side_effect=lambda *a, **k: responses.pop(0)),
+            patch.object(terminal_agent, "_tool", side_effect=fake_tool),
+            patch("builtins.print"),
+        ):
+            self.agent.ask("Read a.py and check git status")
+
+        tool_results = [
+            message["content"] for message in self.agent.messages
+            if message.get("role") == "tool"
+        ]
+        self.assertEqual(tool_results, ["read_file result", "git_status result"])
+
+    def test_mutating_tool_calls_remain_sequential(self):
+        calls = [
+            {"type": "function", "function": {
+                "name": "write_file", "arguments": {"path": "a.py", "content": "new"},
+            }},
+            {"type": "function", "function": {
+                "name": "edit_file", "arguments": {"path": "a.py", "old_text": "old", "new_text": "new"},
+            }},
+        ]
+        responses = [
+            {"message": {"content": "", "tool_calls": calls}},
+            {"message": {"content": "Updated the file.", "tool_calls": []}},
+        ]
+        execution_order = []
+
+        def fake_tool(name, *_args):
+            execution_order.append(name)
+            return name
+
+        with (
+            patch.object(terminal_agent, "_request", side_effect=lambda *a, **k: responses.pop(0)),
+            patch.object(terminal_agent, "_tool", side_effect=fake_tool),
+            patch("builtins.print"),
+        ):
+            self.agent.ask("Write the file, then edit it")
+
+        self.assertEqual(execution_order, ["write_file", "edit_file"])
 
     def test_cwd_command_changes_directory(self):
         target = self.root / "sub"
