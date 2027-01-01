@@ -189,13 +189,13 @@
       </div>
       <div class="field" style="margin-top:12px;">
         <label>Market Analysis required models</label>
-        <span class="field__hint">All three are required locally for Market Analysis. No additional models are downloaded automatically.</span>
+        <span class="field__hint">Reasoning and Vision are required. OCR is optional and used only when chart labels cannot be identified by the vision model. No additional models are downloaded automatically.</span>
         <div class="engine-check" style="flex-wrap:wrap;gap:8px;">
           {% for role, label in [("reasoning", "Reasoning"), ("ocr", "OCR"), ("vision", "Vision")] %}
           {% if market_model_status[role] %}
           <span class="engine-check__state">{{ label }} installed · {{ market_models[role] }}</span>
           {% else %}
-          <button class="btn btn--small" type="button" data-pull-model="market-{{ role }}" data-model="{{ market_models[role] }}">Install Market Analysis {{ label }} ({{ market_models[role] }})</button>
+          <button class="btn btn--small" type="button" data-pull-model="market-{{ role }}" data-model="{{ market_models[role] }}">Install Market Analysis {{ label }}{% if role == "ocr" %} (optional){% endif %} ({{ market_models[role] }})</button>
           {% endif %}
           {% endfor %}
         </div>
