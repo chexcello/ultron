@@ -147,10 +147,12 @@
     }
     (status.lineup || []).forEach(renderAiRow);
     if (status.ocr) renderOcrRow(status.ocr);
+    if (status.router) renderRouterRow(status.router);
   };
 
   const aiHost = document.getElementById("ai-models");
   const ocrHost = document.getElementById("ocr-models");
+  const routerHost = document.getElementById("router-models");
   const pullState = document.getElementById("model-pull-state");
   let savedModel = modelSelect.value;
   const installing = new Set();
@@ -167,6 +169,15 @@
 
   const renderOcrRow = (row) => {
     const el = ocrHost?.querySelector(`[data-ocr-model="${row.id}"]`);
+    if (!el || installing.has(row.id)) return;
+    el.dataset.state = row.installed ? "installed" : "not_installed";
+    el.querySelector('[data-role="state"]').textContent = row.installed ? "Installed" : "Not installed";
+    el.querySelector('[data-ai-action="install"]').hidden = row.installed;
+    el.querySelector('[data-ai-action="remove"]').hidden = !row.installed;
+  };
+
+  const renderRouterRow = (row) => {
+    const el = routerHost?.querySelector(`[data-router-model="${row.id}"]`);
     if (!el || installing.has(row.id)) return;
     el.dataset.state = row.installed ? "installed" : "not_installed";
     el.querySelector('[data-role="state"]').textContent = row.installed ? "Installed" : "Not installed";
@@ -192,7 +203,7 @@
     const progress = row.querySelector('[data-role="progress"]');
     const stateEl = row.querySelector('[data-role="state"]');
     const button = row.querySelector('[data-ai-action="install"]');
-    const isOcr = Boolean(row.dataset.ocrModel);
+    const isOcr = Boolean(row.dataset.ocrModel || row.dataset.routerModel);
     installing.add(model);
     button.disabled = true;
     row.dataset.state = "downloading";
@@ -259,9 +270,9 @@
   const handleModelAction = async (event) => {
     const button = event.target.closest("[data-ai-action]");
     if (!button) return;
-    const row = button.closest("[data-ai-model], [data-ocr-model]");
+    const row = button.closest("[data-ai-model], [data-ocr-model], [data-router-model]");
     if (!row) return;
-    const model = row.dataset.aiModel || row.dataset.ocrModel;
+    const model = row.dataset.aiModel || row.dataset.ocrModel || row.dataset.routerModel;
     if (button.dataset.aiAction === "install") {
       installAiModel(row, model);
       return;
@@ -283,6 +294,7 @@
 
   aiHost?.addEventListener("click", handleModelAction);
   ocrHost?.addEventListener("click", handleModelAction);
+  routerHost?.addEventListener("click", handleModelAction);
 
   // Live appearance preview
   const themeSelect = document.getElementById("theme");

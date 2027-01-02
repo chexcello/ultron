@@ -18,6 +18,7 @@ from urllib import request as urlrequest
 from urllib.error import HTTPError, URLError
 
 from .constants import APP_VERSION, CONTEXT_SIZES, DEFAULT_MODEL, DEFAULT_NUM_CTX, MAX_NUM_CTX, MIN_NUM_CTX, format_num_ctx, normalize_num_ctx
+from .services import tool_router
 from .terminal_tools import (
     AgentCancelled,
     MAX_TOOL_ROUNDS,
@@ -50,6 +51,18 @@ PARALLEL_READ_ONLY_TOOLS = frozenset({
     "disk_usage", "environment_info", "which_command", "web_search", "fetch_webpage",
     "project_overview", "find_todos", "code_stats", "python_check",
 })
+
+_AGENT_REGISTRY = None
+
+
+def _agent_registry():
+    """The agent's own tool registry for the shared router."""
+    global _AGENT_REGISTRY
+    if _AGENT_REGISTRY is None:
+        _AGENT_REGISTRY = tool_router.registry_from_schemas(
+            "agent", TOOLS, read_only_names=PARALLEL_READ_ONLY_TOOLS,
+        )
+    return _AGENT_REGISTRY
 
 
 ULTRON_WORDMARK = (
@@ -1138,11 +1151,14 @@ def _supports_thinking(base_url, model, timeout=1.5):
 
 
 class TerminalAgent:
-    def __init__(self, base_url, model, on_event=None, max_rounds=MAX_TOOL_ROUNDS):
+    def __init__(self, base_url, model, on_event=None, max_rounds=MAX_TOOL_ROUNDS, use_router=None):
         self.base_url = base_url
         self.model = model
         self.on_event = on_event
         self.max_rounds = max_rounds
+        if use_router is None:
+            use_router = (os.environ.get("ULTRON_AGENT_TOOL_ROUTER", "1") or "1").strip().casefold() != "0"
+        self.use_router = bool(use_router)
         self.thinking_supported = _supports_thinking(base_url, model)
         self.thinking = _default_thinking() if self.thinking_supported else False
         self.confirm_command = None
@@ -1367,6 +1383,78 @@ class TerminalAgent:
         )
         completed_tools = {}
         successful_commit_result = None
+
+        # Shared lightweight tool router. Ordinary conversation skips this
+        # block. If the router is missing, slow, or invalid, the native
+        # main-model tool loop below continues unchanged.
+        if (
+            self.use_router
+            and not self.cancel_event.is_set()
+            and tool_router.needs_routing(
+                prompt,
+                environment="agent",
+                has_context=any(message.get("role") == "tool" for message in self.messages[:-1]),
+            )
+            and tool_router.available(self.base_url, lister=_installed_models)
+        ):
+            router_started = time.perf_counter()
+            registry = _agent_registry()
+            router_context = [
+                {"role": message.get("role"), "content": message.get("content")}
+                for message in self.messages[1:-1]
+                if message.get("role") in ("user", "assistant") and message.get("content")
+            ][-4:]
+            plan = tool_router.route(self.base_url, prompt, registry, context=router_context)
+            self._record_metric(
+                "tool_router_ms",
+                round((time.perf_counter() - router_started) * 1000, 2),
+                replace=True,
+            )
+            self._record_metric("tool_router_status", plan.status, replace=True)
+            if plan.status == "clarify" and plan.clarify:
+                self.messages.append({"role": "assistant", "content": plan.clarify})
+                self.emit("assistant", plan.clarify)
+                self.emit("end", "")
+                return
+            if plan.status == "plan" and plan.calls:
+                def before_routed_tool(index, name, args):
+                    if self.cancel_event.is_set():
+                        raise AgentCancelled()
+                    self.emit("tool", _tool_label(name, args))
+
+                def run_routed_tool(name, args):
+                    if self.cancel_event.is_set():
+                        raise AgentCancelled()
+                    return self._execute_timed_tool(name, args)
+
+                routed_results = tool_router.execute_plan(
+                    registry, plan, run_routed_tool, before_execute=before_routed_tool
+                )
+                clean_calls = [
+                    {"type": "function", "function": {
+                        "name": result["name"], "arguments": result["arguments"],
+                    }}
+                    for result in routed_results
+                ]
+                self.messages.append({"role": "assistant", "content": "", "tool_calls": clean_calls})
+                for result in routed_results:
+                    name = result["name"]
+                    arguments = result["arguments"]
+                    text = str(result["result"])
+                    tool_content = _clip_tool_result(
+                        text,
+                        _tool_result_limit(request_tools, self.thinking, self._turn_num_ctx),
+                    )
+                    self.messages.append({
+                        "role": "tool", "tool_name": name, "content": tool_content,
+                    })
+                    if result["success"]:
+                        key = (name, json.dumps(arguments, sort_keys=True, ensure_ascii=False))
+                        completed_tools[key] = text
+                        if name == "git_commit":
+                            successful_commit_result = text
+                self._record_metric("routed_tool_call_count", len(routed_results), replace=True)
+
         continue_nudges = 0
         context_notice = False
         for _ in range(self.max_rounds):

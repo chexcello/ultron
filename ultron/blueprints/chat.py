@@ -3,6 +3,7 @@
 import json
 import re
 import sqlite3
+import threading
 import time
 from concurrent.futures import ThreadPoolExecutor
 from datetime import date, datetime, timedelta
@@ -24,7 +25,7 @@ from flask import (
 from ..constants import DEFAULT_MODEL, MAX_CHAT_ATTACHMENT_LENGTH, normalize_num_ctx
 from ..db import get_db
 from ..helpers import clear_settings_cache, get_settings, now_str
-from ..services import ai_models, evolution, ollama, web_search, workspace_tools
+from ..services import ai_models, evolution, ollama, tool_router, web_search, workspace_tools
 from ..services.learning import retrieve_experiences, retrieve_failures, record_success
 from ..services.memory import memory_context
 from ..services.memory_extraction import extract_explicit_memories
@@ -74,6 +75,225 @@ WORKSPACE_MUTATION_TOOLS = {
     "save_memory", "update_memory", "archive_memory", "restore_memory",
     "delete_memory",
 }
+
+
+# Compact definitions for the shared tool router. Argument names match the
+# documented chat tools. The router only receives the tools that are available
+# in the current settings (for example, no web tools when web search is off).
+_WEB_TOOL_ARG_TYPES = {
+    "include_archived": "boolean", "include_inactive": "boolean",
+    "active": "boolean", "approved": "boolean", "pinned": "boolean",
+    "permanent": "boolean", "archived": "boolean", "labels": "array",
+    "types": "array", "id": "integer", "limit": "integer",
+    "max_results": "integer", "project_id": "integer",
+    "event_reminder_minutes": "integer", "temperature": "number",
+}
+
+
+def _web_tool_spec(name, summary, signature, mutating=False):
+    properties, required = [], []
+    for item in (part.strip() for part in signature.split(",") if part.strip()):
+        is_required = item.endswith("*")
+        arg = item.rstrip("*?").strip()
+        properties.append((arg, _WEB_TOOL_ARG_TYPES.get(arg, "string")))
+        if is_required:
+            required.append(arg)
+    return tool_router.ToolSpec(
+        name=name,
+        summary=summary,
+        properties=tuple(properties),
+        required=tuple(required),
+        mutating=mutating,
+        read_only=not mutating,
+    )
+
+
+_WEB_TOOL_SPECS = (
+    _web_tool_spec("read_calendar_events", "Read calendar events", "date_from?, date_to?, query?, id?, include_archived?"),
+    _web_tool_spec("create_calendar_event", "Add a calendar event", "title*, date*, start_time*, end_time?, description?", True),
+    _web_tool_spec("update_calendar_event", "Change a calendar event by title", "target*, title?, date?, start_time?, end_time?, description?", True),
+    _web_tool_spec("delete_calendar_event", "Delete a calendar event by title", "title*", True),
+    _web_tool_spec("archive_calendar_event", "Archive a calendar event by title", "title*", True),
+    _web_tool_spec("restore_calendar_event", "Restore an archived event by title", "title*", True),
+    _web_tool_spec("read_memory", "Read one saved memory", "query*"),
+    _web_tool_spec("read_memories", "List saved memories", "query?, include_inactive?, limit?"),
+    _web_tool_spec("save_memory", "Save a durable memory", "content*, category?", True),
+    _web_tool_spec("update_memory", "Change a saved memory", "target?, query?, content?, category?, active?, approved?, id?", True),
+    _web_tool_spec("archive_memory", "Archive a saved memory", "target?, query?, title?, id?", True),
+    _web_tool_spec("restore_memory", "Restore an archived memory", "target?, query?, title?, id?", True),
+    _web_tool_spec("delete_memory", "Delete a saved memory", "target?, query?, title?, id?", True),
+    _web_tool_spec("create_task", "Add a task", "title*, due_date?, due_time?, priority?, notes?, project_id?", True),
+    _web_tool_spec("read_tasks", "List or search tasks", "status?, query?, limit?, include_archived?"),
+    _web_tool_spec("update_task", "Change a task", "target?, query?, title?, notes?, status?, priority?, category?, due_date?, due_time?, project_id?, id?", True),
+    _web_tool_spec("delete_task", "Delete a task", "target?, query?, title?, id?", True),
+    _web_tool_spec("archive_task", "Archive a task", "target?, query?, title?, id?", True),
+    _web_tool_spec("restore_task", "Restore an archived task", "target?, query?, title?, id?", True),
+    _web_tool_spec("read_projects", "List or search projects", "status?, query?"),
+    _web_tool_spec("create_project", "Create a project", "name*, description?, notes?, deadline?", True),
+    _web_tool_spec("update_project", "Change a project", "target?, query?, name?, description?, notes?, status?, deadline?, id?", True),
+    _web_tool_spec("delete_project", "Delete a project", "target?, query?, name?, id?", True),
+    _web_tool_spec("archive_project", "Archive a project", "target?, query?, name?, id?", True),
+    _web_tool_spec("restore_project", "Restore an archived project", "target?, query?, name?, id?", True),
+    _web_tool_spec("read_notes", "List or search notes", "query?, view?, limit?"),
+    _web_tool_spec("read_note", "Read one note", "title?, id?"),
+    _web_tool_spec("create_note", "Create a note", "title?, content*, color?, labels?, pinned?", True),
+    _web_tool_spec("update_note", "Change a note", "target?, query?, title?, content?, color?, labels?, pinned?, archived?, id?", True),
+    _web_tool_spec("delete_note", "Move a note to trash or delete it", "target?, query?, title?, permanent?, id?", True),
+    _web_tool_spec("archive_note", "Archive a note", "target?, query?, title?, id?", True),
+    _web_tool_spec("restore_note", "Restore a note", "target?, query?, title?, id?", True),
+    _web_tool_spec("search_library", "Search all saved workspace data", "query*, types?, limit?"),
+    _web_tool_spec("list_documents", "List or search documents", "query?, limit?, include_archived?"),
+    _web_tool_spec("read_document", "Read one document", "title?, id?, include_archived?"),
+    _web_tool_spec("create_document", "Create a document", "title?, content*", True),
+    _web_tool_spec("edit_document", "Change a document", "target?, query?, title?, content?, id?", True),
+    _web_tool_spec("delete_document", "Delete a document", "target?, query?, title?, id?", True),
+    _web_tool_spec("archive_document", "Archive a document", "target?, query?, title?, id?", True),
+    _web_tool_spec("restore_document", "Restore a document", "target?, query?, title?, id?", True),
+    _web_tool_spec("read_reports", "List or search research reports", "query?, limit?, include_archived?"),
+    _web_tool_spec("create_report", "Create a research report", "title*, prompt*, content*", True),
+    _web_tool_spec("update_report", "Change a research report", "target?, query?, title?, prompt?, content?, id?", True),
+    _web_tool_spec("delete_report", "Delete a research report", "target?, query?, title?, id?", True),
+    _web_tool_spec("archive_report", "Archive a research report", "target?, query?, title?, id?", True),
+    _web_tool_spec("restore_report", "Restore a research report", "target?, query?, title?, id?", True),
+    _web_tool_spec("read_settings", "Read current settings", ""),
+    _web_tool_spec("update_settings", "Change settings", "theme?, accent?, font?, operator_name?, temperature?, system_prompt?, web_search_enabled?, thinking_enabled?, use_memory?, automatic_learning?, memory_auto_extract?, event_reminder_minutes?", True),
+    _web_tool_spec("read_experiences", "List saved Evolution experiences", "query?, include_archived?, limit?"),
+    _web_tool_spec("read_learning_history", "Read Evolution learning history", "query?, limit?"),
+    _web_tool_spec("create_experience", "Create an Evolution experience", "title*, original_request*, successful_methods*, category?, task_description?, execution_steps?, tools_used?, mistakes_solutions?, parameters?", True),
+    _web_tool_spec("update_experience", "Change an Evolution experience", "target?, query?, title?, category?, original_request?, task_description?, execution_steps?, tools_used?, successful_methods?, mistakes_solutions?, parameters?, archived?, id?", True),
+    _web_tool_spec("delete_experience", "Delete an Evolution experience", "target?, query?, title?, id?", True),
+    _web_tool_spec("archive_experience", "Archive an Evolution experience", "target?, query?, title?, id?", True),
+    _web_tool_spec("restore_experience", "Restore an Evolution experience", "target?, query?, title?, id?", True),
+    _web_tool_spec("web_search", "Search the web", "query*, max_results?"),
+    _web_tool_spec("fetch_webpage", "Read a web page", "url*"),
+)
+
+
+_WEB_REGISTRY_CACHE = {}
+_WEB_REGISTRY_LOCK = threading.Lock()
+
+
+def _web_tool_registry(settings):
+    web_enabled = settings.get("web_search_enabled", "1") == "1"
+    cached = _WEB_REGISTRY_CACHE.get(web_enabled)
+    if cached is not None:
+        return cached
+    with _WEB_REGISTRY_LOCK:
+        cached = _WEB_REGISTRY_CACHE.get(web_enabled)
+        if cached is not None:
+            return cached
+        disabled = set() if web_enabled else {"web_search", "fetch_webpage"}
+        specs = [
+            spec for spec in _WEB_TOOL_SPECS
+            if spec.name in CHAT_TOOLS and spec.name not in disabled
+        ]
+        registry = tool_router.ToolRegistry("web", specs)
+        _WEB_REGISTRY_CACHE[web_enabled] = registry
+        return registry
+
+
+def _router_enabled():
+    config = current_app.config
+    if config.get("TOOL_ROUTER") is True:
+        return True
+    if config.get("TOOL_ROUTER") is False or config.get("TESTING"):
+        return False
+    return True
+
+
+def _execute_checked_workspace_tool(
+    database_path, tool_name, arguments, latest_user_message,
+    context_items, settings, conversation_id,
+):
+    """Run one router-selected web tool through the existing guards."""
+    record_workspace_action = False
+    executed = False
+    result = None
+    if tool_name in AUTOMATIC_CALENDAR_TOOLS and not _tool_matches_productivity_request(tool_name, latest_user_message):
+        result = {
+            "error": "This tool does not match the kind of change the user requested.",
+            "instruction": "The rejected action was not saved.",
+        }
+    elif tool_name in {
+        "create_experience", "update_experience", "delete_experience",
+        "archive_experience", "restore_experience",
+    } and not _experience_mutation_requested(tool_name, latest_user_message, context_items):
+        result = {
+            "error": "Evolution records can only be changed on an explicit request.",
+            "instruction": "The rejected action was not saved.",
+        }
+    elif tool_name == "delete_note" and arguments.get("permanent") is True and not re.search(
+        r"\b(?:permanent(?:ly)?|forever|empty (?:the )?trash)\b", latest_user_message, re.IGNORECASE
+    ):
+        result = {
+            "error": "Permanent note deletion requires an explicit request.",
+            "instruction": "Move the note to trash instead. The rejected action was not saved.",
+        }
+    elif tool_name == "create_task" and not _tool_matches_productivity_request(tool_name, latest_user_message):
+        result = {
+            "error": "This task action does not match the kind of change the user requested.",
+            "instruction": "The rejected action was not saved.",
+        }
+    elif tool_name in WORKSPACE_MUTATION_TOOLS and not _tool_matches_workspace_mutation(
+        tool_name, latest_user_message, context_items
+    ):
+        result = {
+            "error": "This write action does not match the workspace area and action the user requested.",
+            "instruction": "The rejected action was not saved.",
+        }
+    elif tool_name == "save_memory" and settings.get("use_memory", "1") != "1":
+        record_workspace_action = True
+        result = {
+            "error": "Long-term memory is disabled in Settings.",
+            "instruction": "Tell the user memory is disabled and do not claim it was saved.",
+        }
+    elif tool_name not in CHAT_TOOLS:
+        result = {"error": "This tool is not available in the web app."}
+    else:
+        record_workspace_action = tool_name in WORKSPACE_MUTATION_TOOLS
+        try:
+            result = workspace_tools.execute_tool(
+                database_path, tool_name, arguments,
+                context_items=context_items, user_text=latest_user_message,
+            )
+            executed = True
+        except workspace_tools.ToolError as error:
+            executed = True
+            result = {"error": str(error), "instruction": _tool_retry_instruction(tool_name)}
+
+    if executed and settings.get("automatic_learning", "1") == "1":
+        try:
+            evolution.record_tool_outcome(get_db(), tool_name, result)
+        except Exception:
+            pass
+    remembered = workspace_tools.remember_tool_result(
+        get_db(), conversation_id, tool_name, result
+    )
+    success = isinstance(result, dict) and "error" not in result
+    if settings.get("automatic_learning", "1") == "1" and success and tool_name in {"create_calendar_event", "update_calendar_event"}:
+        learning_db = None
+        try:
+            learning_db = sqlite3.connect(database_path, timeout=15)
+            learning_db.row_factory = sqlite3.Row
+            record_success(
+                learning_db, latest_user_message, latest_user_message[:120],
+                "calendar management",
+                [f"Executed {tool_name} with validated local workspace tool"],
+                [tool_name], f"Backend confirmed {tool_name} succeeded.", arguments,
+            )
+            learning_db.commit()
+        except Exception:
+            pass
+        finally:
+            if learning_db is not None:
+                learning_db.close()
+    return {
+        "result": result,
+        "success": success,
+        "executed": executed,
+        "record_workspace_action": record_workspace_action,
+        "remembered_items": remembered,
+    }
 
 
 def _tool_status(name):
@@ -139,6 +359,14 @@ def _tool_status(name):
 
 
 def _tool_retry_instruction(name):
+    if name in {
+        "read_calendar_events", "create_calendar_event", "update_calendar_event",
+        "delete_calendar_event", "archive_calendar_event", "restore_calendar_event",
+    }:
+        return (
+            "Use the event title as target/title when the user names an event, or a numeric id from an "
+            "earlier calendar read. Never invent an id. Match the action to the request."
+        )
     if name in {"read_notes", "read_note", "create_note", "update_note", "delete_note", "restore_note"}:
         return (
             "Use the user's note title, text, or explicit action to correct the note request. "
@@ -1474,7 +1702,7 @@ def _system_prompt(
         "you do not need to ask for approval. Never make a change unless the user asked for it. "
         "When the user asks only for a plan or help organizing, suggest a schedule and wait for approval before creating or changing calendar events. "
         "If a requested calendar change is ambiguous, ask which event they mean. Never delete an event unless deletion was explicitly requested. "
-        "Use the returned numeric id before editing or deleting. "
+        "Use an event title as target (or title) when the user names an event, or the numeric id from an earlier calendar read. Never invent an id. "
         "Understand calendar requests written in ordinary language, including relative dates such as 'tomorrow' or 'next Friday'. "
         "Resolve date wording into YYYY-MM-DD using the user's local clock, and convert 12-hour times such as '3 pm' to 24-hour HH:MM. "
         "For a new event, use the user's wording for its title and preserve any supplied details in description; choose a category only when it is clear. "
@@ -1483,21 +1711,23 @@ def _system_prompt(
         "Call one tool at a time using exactly this JSON format: "
         '{"ultron_tool":"tool_name","arguments":{...}}. After the result, give a concise confirmation or answer.'
         "\nCalendar tools: read_calendar_events(date_from?, date_to?, query?, id?, include_archived?), create_calendar_event(title, date, start_time, end_time?, description?), "
-        "update_calendar_event(id, title?, date?, start_time?, end_time?, description?), delete_calendar_event(id), "
-        "archive_calendar_event(id), restore_calendar_event(id). Archived events are hidden from normal calendar results."
+        "update_calendar_event(target or id, title?, date?, start_time?, end_time?, description?), delete_calendar_event(target or id), "
+        "archive_calendar_event(target or id), restore_calendar_event(target or id). Archived events are hidden from normal calendar results."
         "\nMemory tools: read_memory(query), read_memories(query?, include_inactive?, limit?), save_memory(content, category?), "
-        "update_memory(id, content?, category?, active?, approved?), archive_memory(id), restore_memory(id), delete_memory(id). "
+        "update_memory(id or target/query, content?, category?, active?, approved?), archive_memory(id or target/query/title), "
+        "restore_memory(id or target/query/title), delete_memory(id or target/query/title). "
         "Use these to manage saved memories when asked. Archive deactivates a memory reversibly; delete removes it permanently. "
         "Decide whether a personal fact or preference is stable and useful in future conversations, "
         "and save it even when the user did not explicitly say 'remember this'. Do not save greetings, temporary details, one-off requests, or secrets. "
         "The application may also capture clear durable facts automatically, and saving is deduplicated. After a save, answer the user's full message naturally; "
         "for example, greet them when they introduce themselves. Never show tool or function syntax to the user."
     )
-    prompt += "\nTask tools: create_task(title, due_date?, due_time?, priority?, notes?, project_id?), read_tasks(status?, query?, limit?, include_archived?), update_task(id or target/query, title?, notes?, status?, priority?, category?, due_date?, due_time?, project_id?), delete_task(id or target/query), archive_task(id), restore_task(id). Project tools: read_projects(status?, query?), create_project(name, description?, notes?, deadline?), update_project(id or target/query, name?, description?, notes?, status?, deadline?), delete_project(id or target/query), archive_project(id), restore_project(id). Use these only when the user asks to manage tasks or projects. Understand ordinary language; do not ask the user to follow a template or request a rigid template. Convert dates to YYYY-MM-DD; never show it to the user or ask them to repeat a date that way."
+    prompt += "\nTask tools: create_task(title, due_date?, due_time?, priority?, notes?, project_id?), read_tasks(status?, query?, limit?, include_archived?), update_task(id or target/query, title?, notes?, status?, priority?, category?, due_date?, due_time?, project_id?), delete_task(id or target/query/title), archive_task(id or target/query/title), restore_task(id or target/query/title). Project tools: read_projects(status?, query?), create_project(name, description?, notes?, deadline?), update_project(id or target/query, name?, description?, notes?, status?, deadline?), delete_project(id or target/query/name), archive_project(id or target/query/name), restore_project(id or target/query/name). Use these only when the user asks to manage tasks or projects. Understand ordinary language; do not ask the user to follow a template or request a rigid template. Convert dates to YYYY-MM-DD; never show it to the user or ask them to repeat a date that way."
     prompt += (
         "\nNotes tools: read_notes(query?, view?, limit?), read_note(id or title), create_note(title?, content, color?, labels?, pinned?), "
-        "update_note(id, title?, content?, color?, labels?, pinned?, archived?), delete_note(id, permanent?), "
-        "archive_note(id), restore_note(id). "
+        "update_note(id or target/query, title?, content?, color?, labels?, pinned?, archived?), "
+        "delete_note(id or target/query/title, permanent?), archive_note(id or target/query/title), "
+        "restore_note(id or target/query/title). "
         "You have full access to the user's Notes workspace. Use these tools to find, read, create, edit, pin, archive, trash, and restore notes when asked. "
         "Search notes before editing one when its id is unknown. A normal delete moves a note to trash and can be restored; only set permanent=true when the user explicitly asks to delete it permanently. "
         "When the user asks you to take or save a written note, use create_note; use memory only for durable personal facts and preferences. "
@@ -1506,11 +1736,11 @@ def _system_prompt(
     prompt += (
         "\nLibrary search: search_library(query, types?, limit?) searches saved app data across tasks, projects, documents, notes, conversations, calendar, memories, and research. "
         "Documents and research tools: list_documents(query?, limit?, include_archived?), read_document(id or title, include_archived?), create_document(title?, content), "
-        "edit_document(id or target/query, title?, content?), delete_document(id or target/query), read_reports(query?, limit?, include_archived?), "
-        "create_report(title, prompt, content), update_report(id, title?, prompt?, content?), delete_report(id). Use documents for saved writing, "
+        "edit_document(id or target/query, title?, content?), delete_document(id or target/query/title), read_reports(query?, limit?, include_archived?), "
+        "create_report(title, prompt, content), update_report(id or target/query, title?, prompt?, content?), delete_report(id or target/query/title). Use documents for saved writing, "
         "and reports for research already stored in the Research tab. Search/list before changing an item when its id is unknown. "
         "Documents and reports can be archived and restored; archived entries are excluded from normal reads unless include_archived is true. "
-        "Use archive_document(id), restore_document(id), archive_report(id), and restore_report(id) when requested. "
+        "Use archive_document(id or target/query/title), restore_document(id or target/query/title), archive_report(id or target/query/title), and restore_report(id or target/query/title) when requested. "
         "Only create, edit, delete, archive, or restore when the user explicitly asks. Document edits are saved immediately and kept in version history."
     )
     prompt += (
@@ -1521,8 +1751,8 @@ def _system_prompt(
     prompt += (
         "\nEvolution tools: read_experiences(query?, include_archived?, limit?), read_learning_history(query?, limit?), "
         "create_experience(title, original_request, successful_methods, category?, task_description?, execution_steps?, tools_used?, mistakes_solutions?, parameters?), "
-        "update_experience(id, title?, category?, original_request?, task_description?, execution_steps?, tools_used?, successful_methods?, mistakes_solutions?, parameters?, archived?), "
-        "delete_experience(id), archive_experience(id), restore_experience(id). Use them to inspect or manage the Evolution tab when asked. "
+        "update_experience(id or target/query, title?, category?, original_request?, task_description?, execution_steps?, tools_used?, successful_methods?, mistakes_solutions?, parameters?, archived?), "
+        "delete_experience(id or target/query/title), archive_experience(id or target/query/title), restore_experience(id or target/query/title). Use them to inspect or manage the Evolution tab when asked. "
         "Only change Evolution records on an explicit request. Never record an unconfirmed workflow as a successful experience."
     )
     prompt += (
@@ -1535,7 +1765,8 @@ def _system_prompt(
         "use the matching documented tool included in this prompt. Never claim a workspace area is inaccessible merely "
         "because it is a separate tab. For requests to list, find, read, or check an item, use the matching read/search tool. "
         "For requested changes, use the matching write tool. Never guess or fabricate workspace contents; tool results are "
-        "the source of truth. Say access is unavailable only when the matching tool is genuinely unavailable or errors, "
+        "the source of truth. Never invent a numeric id or file path: use a title, name, target, or query when the user names an item, or read first. "
+        "Say access is unavailable only when the matching tool is genuinely unavailable or errors, "
         "and report failures honestly. Confirm only exact changes shown by successful results. Never claim an action "
         "succeeded unless its tool succeeded."
     )
@@ -2207,12 +2438,119 @@ def api_stream_reply(conversation_id=None):
             malformed_tool_retries = 0
             action_retries = 0
             failed_tool_signatures = set()
+            completed_tool_signatures = {}
             current_workspace_items = list(workspace_context_items)
             requires_workspace_mutation = _workspace_mutation_requested(
                 latest_user_message, current_workspace_items
             )
             workspace_mutation_succeeded = False
             workspace_action_results = []
+            routed_tool_calls = 0
+            router_ms = 0.0
+
+            # Shared lightweight tool router. Ordinary conversation skips this
+            # block with a cheap local check and no model call. If the router is
+            # missing, slow, or returns invalid output, the existing main-model
+            # tool path below continues unchanged.
+            if (
+                _router_enabled()
+                and not active_document_id
+                and tool_router.needs_routing(
+                    latest_user_message,
+                    environment="web",
+                    has_context=bool(workspace_context_items),
+                )
+                and tool_router.available(base_url)
+            ):
+                router_started = time.perf_counter()
+                registry = _web_tool_registry(settings)
+                router_context = [
+                    {"role": row["role"], "content": row["content"]}
+                    for row in reversed(history)
+                    if row["role"] in ("user", "assistant") and row["id"] != latest_user_id
+                ][-4:]
+                plan = tool_router.route(
+                    base_url, latest_user_message, registry, context=router_context
+                )
+                router_ms = round((time.perf_counter() - router_started) * 1000, 2)
+                if plan.status == "clarify" and plan.clarify:
+                    reply = plan.clarify
+                    yield text_event(reply)
+                    finished_at = now_str()
+                    message_id = _persist_reply(
+                        database_path, conversation_id, reply, finished_at, requested_document_id
+                    )
+                    yield _sse("done", {
+                        "id": message_id, "content": reply, "created_at": finished_at,
+                        "title": title, "document_id": requested_document_id,
+                        "file_type": attachment_meta["file_type"] if attachment_meta else "",
+                    })
+                    return
+                if plan.status == "plan" and plan.calls:
+                    yield _sse("status", {"message": "Working with your workspace…"})
+
+                    def routed_executor(tool_name, arguments):
+                        nonlocal current_workspace_items, workspace_mutation_succeeded
+                        outcome = _execute_checked_workspace_tool(
+                            database_path, tool_name, arguments, latest_user_message,
+                            current_workspace_items, settings, conversation_id,
+                        )
+                        if outcome["remembered_items"] is not None:
+                            current_workspace_items = outcome["remembered_items"]
+                        if tool_name in WORKSPACE_MUTATION_TOOLS and outcome["success"]:
+                            workspace_mutation_succeeded = True
+                        if outcome["record_workspace_action"]:
+                            workspace_action_results.append((tool_name, outcome["result"]))
+                        return outcome["result"]
+
+                    routed_results = tool_router.execute_plan(
+                        registry, plan, routed_executor
+                    )
+                    verified_lines = []
+                    for result in routed_results:
+                        if result["success"]:
+                            signature = (
+                                result["name"],
+                                json.dumps(result["arguments"], sort_keys=True, ensure_ascii=False),
+                            )
+                            completed_tool_signatures[signature] = result["result"]
+                        verified_lines.append(
+                            f"{result['name']}: {workspace_tools.compact_tool_result(result['result'])}"
+                        )
+                    routed_tool_calls = len(routed_results)
+                    tool_calls += routed_tool_calls
+                    if verified_lines:
+                        model_messages[0]["content"] += (
+                            "\n\nThe application routed this request with its lightweight tool router and ran "
+                            "these tools. These are verified backend results. Use them to answer the user's "
+                            "full original message naturally. Do not repeat an action that already succeeded. "
+                            "If a result reports an error or a skipped action, tell the user what failed. "
+                            "Never claim success without a successful result.\n"
+                            + "\n".join(verified_lines)
+                        )
+                    if (
+                        requires_workspace_mutation
+                        and workspace_action_results
+                        and all(
+                            not (isinstance(result, dict) and result.get("error"))
+                            for _, result in workspace_action_results
+                        )
+                    ):
+                        # The reply for a completed workspace change is built from
+                        # the verified backend result, so no extra model call is needed.
+                        reply = _verified_action_summary(workspace_action_results, "")
+                        yield text_event(reply)
+                        finished_at = now_str()
+                        message_id = _persist_reply(
+                            database_path, conversation_id, reply, finished_at,
+                            requested_document_id,
+                        )
+                        yield _sse("done", {
+                            "id": message_id, "content": reply, "created_at": finished_at,
+                            "title": title, "document_id": requested_document_id,
+                            "file_type": attachment_meta["file_type"] if attachment_meta else "",
+                        })
+                        return
             stream_diagnostics = []
             automatic_search_attempted = bool(web_search_context)
             automatic_search_query = direct_query if web_search_context else ""
@@ -2454,7 +2792,14 @@ def api_stream_reply(conversation_id=None):
                     else:
                         record_workspace_action = tool_name in WORKSPACE_MUTATION_TOOLS
                         signature = (tool_name, json.dumps(arguments, sort_keys=True, ensure_ascii=False))
-                        if signature in failed_tool_signatures:
+                        if signature in completed_tool_signatures:
+                            record_workspace_action = False
+                            result = {
+                                "already_executed": True,
+                                "result": completed_tool_signatures[signature],
+                                "instruction": "This exact action already succeeded in this request. Do not repeat it; use the earlier result.",
+                            }
+                        elif signature in failed_tool_signatures:
                             result = {
                                 "error": "This exact action already failed in this request. Change the approach or ask the user for the missing detail; do not repeat it.",
                                 "instruction": (
@@ -2483,6 +2828,8 @@ def api_stream_reply(conversation_id=None):
                                         failure_db.commit()
                                     finally:
                                         failure_db.close()
+                    if executed_tool and isinstance(result, dict) and "error" not in result:
+                        completed_tool_signatures[signature] = result
                     if executed_tool and settings.get("automatic_learning", "1") == "1":
                         try:
                             evolution.record_tool_outcome(get_db(), tool_name, result)
@@ -2610,6 +2957,8 @@ def api_stream_reply(conversation_id=None):
                     "tool_classification_ms": tool_classification_ms,
                     "web_search_detection_ms": web_search_detection_ms,
                     "web_search_ms": web_search_ms,
+                    "router_ms": router_ms,
+                    "routed_tool_calls": routed_tool_calls,
                     "first_sse_text_generated_ms": (
                         round(first_sse_text_generated_ms, 2)
                         if first_sse_text_generated_ms is not None else None

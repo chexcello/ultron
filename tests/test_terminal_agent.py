@@ -624,7 +624,9 @@ class AgentTests(unittest.TestCase):
         self.root = Path(self.temporary.name).resolve()
         self.old_cwd = Path.cwd()
         os.chdir(self.root)
-        self.agent = terminal_agent.TerminalAgent("http://localhost:11434", "test-model")
+        self.agent = terminal_agent.TerminalAgent(
+            "http://localhost:11434", "test-model", use_router=False
+        )
 
     def tearDown(self):
         os.chdir(self.old_cwd)

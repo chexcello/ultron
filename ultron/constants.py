@@ -57,6 +57,23 @@ OCR_MODEL = {
 }
 OCR_MODEL_ID = OCR_MODEL["id"]
 
+# Dedicated lightweight tool router: decides which available tools a request
+# needs and extracts compact JSON arguments. It is loaded on demand and never
+# writes user-facing answers or executes tools. The id is the exact official
+# Ollama identifier and is also the displayed model name.
+TOOL_ROUTER_MODEL = {
+    "id": "qwen3.5:0.8b",
+    "purpose": "Lightweight tool routing",
+    "description": (
+        "Chooses available tools and extracts validated arguments for web and "
+        "agent requests. Loads only when a request may need a tool and ordinary "
+        "conversation skips it."
+    ),
+    "download": "Small model",
+    "memory": "Loaded only while routing",
+}
+TOOL_ROUTER_MODEL_ID = TOOL_ROUTER_MODEL["id"]
+
 # Model context window (Ollama num_ctx). One shared setting is used by the web
 # app and the terminal agent so both reuse the same loaded model.
 DEFAULT_NUM_CTX = 8192

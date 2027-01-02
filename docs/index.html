@@ -205,7 +205,7 @@
           <div class="card__body">
             <span>01 / CHAT</span>
             <h3>Chat that knows your workspace</h3>
-            <p>Choose <code>qwen3.5:2b</code>, <code>qwen3.5:4b</code>, or <code>qwen3.5:9b</code> for chat, reasoning, tool calling, and visual understanding. Search saved notes, documents, conversations, calendar events, and Deep Research reports, and toggle DuckDuckGo web search only when you want fresh sources.</p>
+            <p>Choose <code>qwen3.5:2b</code>, <code>qwen3.5:4b</code>, or <code>qwen3.5:9b</code> for chat, reasoning, tool calling, and visual understanding. An optional <code>qwen3.5:0.8b</code> tool router quickly picks workspace tools with validated compact JSON, while ordinary conversation skips routing. Search saved notes, documents, conversations, calendar events, and Deep Research reports, and toggle DuckDuckGo web search only when you want fresh sources.</p>
           </div>
         </article>
 
@@ -382,6 +382,11 @@
           <small role="cell">Screenshot, document, table, and structured text extraction · loaded only when OCR runs (~1.8 GB)</small>
         </div>
         <div class="arch-row" role="row">
+          <span role="cell">Tool router</span>
+          <code role="cell">qwen3.5:0.8b</code>
+          <small role="cell">Optional fast tool selection for workspace and agent actions · compact validated JSON · ordinary chat skips it and repeated requests reuse it</small>
+        </div>
+        <div class="arch-row" role="row">
           <span role="cell">Audio</span>
           <code role="cell">faster-whisper (base)</code>
           <small role="cell">CPU INT8 by default · ~145 MB</small>
@@ -414,7 +419,7 @@
       <div class="install-steps">
         <span><b>1</b> Install Ollama and pull <code>qwen3.5:2b</code></span>
         <span><b>2</b> Run the install command above</span>
-        <span><b>3</b> Open <code>localhost:5000</code> and add <code>glm-ocr:q8_0</code> when you need OCR</span>
+        <span><b>3</b> Open <code>localhost:5000</code> and add <code>glm-ocr:q8_0</code> for OCR or optional <code>qwen3.5:0.8b</code> for faster tool routing</span>
       </div>
       <div class="closing__actions">
         <a class="button button--primary" href="https://github.com/chexcello/ultron#quick-start">Quick start guide <span>↗</span></a>

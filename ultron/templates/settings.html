@@ -203,6 +203,27 @@
         </div>
         <span class="engine-check__state" id="model-pull-state" aria-live="polite"></span>
       </div>
+      <div class="field" id="tool-router-model">
+        <label>Tool router</label>
+        <span class="field__hint">{{ router_status.description }} Separate from the main AI model. If it is not installed, the main model keeps handling tool calls.</span>
+        <div class="audio-models" id="router-models">
+          <div class="audio-model" data-router-model="{{ router_status.id }}" data-state="{{ 'installed' if router_status.installed else 'not_installed' }}">
+            <div class="audio-model__info">
+              <span class="audio-model__name">{{ router_status.id }}</span>
+              <span class="audio-model__meta">{{ router_status.purpose }} · {{ router_status.download }} · {{ router_status.memory }}</span>
+            </div>
+            <span class="audio-model__state" data-role="state">{{ 'Installed' if router_status.installed else 'Not installed' }}</span>
+            <div class="audio-model__actions">
+              <button class="btn btn--small" type="button" data-ai-action="install"{% if router_status.installed %} hidden{% endif %}>Install</button>
+              <button class="btn btn--small btn--danger" type="button" data-ai-action="remove"{% if not router_status.installed %} hidden{% endif %}>Remove</button>
+            </div>
+            <div class="audio-model__progress" data-role="progress" hidden>
+              <div class="vision-progress__bar" data-role="bar"><span></span></div>
+              <span class="vision-progress__label" data-role="label"></span>
+            </div>
+          </div>
+        </div>
+      </div>
       <div class="field">
         <label for="ollama_url">Ollama URL</label>
         <input type="url" id="ollama_url" name="ollama_url" value="{{ settings.ollama_url }}" placeholder="http://localhost:11434" required autocomplete="off">

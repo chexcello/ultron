@@ -11,7 +11,7 @@ Settings store the main model in ``default_model`` and the OCR model in
 owns the resolution rules so the rest of the app does not hardcode models.
 """
 
-from ..constants import AI_MODEL_LINEUP, DEFAULT_MODEL, OCR_MODEL, OCR_MODEL_ID
+from ..constants import AI_MODEL_LINEUP, DEFAULT_MODEL, OCR_MODEL, OCR_MODEL_ID, TOOL_ROUTER_MODEL, TOOL_ROUTER_MODEL_ID
 from . import ollama
 
 TASK_LABELS = {"chat": "Chat", "vision": "Vision", "ocr": "OCR"}
@@ -93,6 +93,11 @@ def missing_model_message(model):
             f"{OCR_MODEL_ID} isn't installed yet (about {OCR_MODEL['download']}). "
             "Install it in Settings → OCR model."
         )
+    if ollama.same_model(model, TOOL_ROUTER_MODEL_ID):
+        return (
+            f"{TOOL_ROUTER_MODEL_ID} isn't installed yet. Install it in Settings → "
+            "Tool router, or the main model keeps handling tool calls."
+        )
     entry = lineup_entry(model)
     size = f" (about {entry['download']})" if entry else ""
     return f"{model} isn't installed yet. Install it{size} in Settings → AI model."
@@ -151,6 +156,19 @@ def ocr_status(installed_names):
     installed = {ollama.canonical_model(name) for name in installed_names}
     row = dict(OCR_MODEL)
     row["installed"] = ollama.canonical_model(OCR_MODEL_ID) in installed
+    return row
+
+
+def router_model(settings=None):
+    """The dedicated tool router model. It is always separate from the main AI model."""
+    return TOOL_ROUTER_MODEL_ID
+
+
+def router_status(installed_names):
+    """The dedicated tool router row for Settings and the status API."""
+    installed = {ollama.canonical_model(name) for name in installed_names}
+    row = dict(TOOL_ROUTER_MODEL)
+    row["installed"] = ollama.canonical_model(TOOL_ROUTER_MODEL_ID) in installed
     return row
 
 

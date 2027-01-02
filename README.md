@@ -6,6 +6,7 @@ ULTRON is a local AI workspace for chat, research, vision, audio transcription, 
 
 - **One main AI model:** A single main AI model handles Chat, reasoning, tool calling, and Vision. Pick `qwen3.5:2b`, `qwen3.5:4b`, or `qwen3.5:9b` in Settings to match your computer.
 - **Dedicated OCR:** `glm-ocr:q8_0` runs OCR for screenshots, photos, documents, tables, and scanned PDFs independently of the main AI model. It loads only when OCR is requested.
+- **Lightweight tool router:** `qwen3.5:0.8b` chooses workspace tools in the web app and agent tools in `ultron-agent`, extracts validated arguments, and returns compact JSON. Ordinary conversation skips it. If it is not installed, the main model keeps handling tool calls.
 - **Home:** Start with a quick prompt, and see recent documents, today's schedule, and recent chats.
 - **Chat:** Talk to the local AI model, search your workspace, and manage saved ULTRON data. Optional DuckDuckGo web search is available for current information.
 - **Deep Research:** Search the web, read sources, and save cited Markdown reports to the research library.
@@ -29,6 +30,10 @@ ULTRON is a local AI workspace for chat, research, vision, audio transcription, 
    For OCR, also pull the dedicated OCR model (you can also install it later from **Settings → OCR model**):
    ```bash
    ollama pull glm-ocr:q8_0
+   ```
+   For faster and more reliable tool selection, also install the optional tool router (or click **Install** in **Settings → Tool router**):
+   ```bash
+   ollama pull qwen3.5:0.8b
    ```
 2. **Install ULTRON** (Linux / macOS):
    ```bash
@@ -98,16 +103,31 @@ OCR for image and scanned-PDF imports uses its own Ollama model, separate from t
 - **Resources:** about 1.8 GB download and a 128K context window. It runs on the CPU or a GPU through Ollama and stays loaded for a short time after OCR so repeated requests (for example PDF pages) reuse it. Audio and image generation unload it when they need the memory.
 - **Download and manage:** install or remove `glm-ocr:q8_0` in **Settings → OCR model**, with download progress. Nothing downloads until you click **Install**.
 
+### Dedicated tool router
+
+The tool router uses `qwen3.5:0.8b`, separate from the main AI model. It only decides whether tools are needed, which available tools to use, and their arguments as compact JSON. It never writes the user-facing answer and never runs a tool by itself. Both the web app and `ultron-agent` share the same routing and validation layer, but keep separate tool lists: the web app offers Notes, Calendar, Tasks, Documents, library, memory, settings, Evolution, and web tools; `ultron-agent` offers file, Git, process, system, project, and web tools.
+
+| Official Ollama identifier | Purpose | Install command |
+| --- | --- | --- |
+| `qwen3.5:0.8b` | Dedicated tool routing | `ollama pull qwen3.5:0.8b` |
+
+- **When it runs:** only when a request may need a tool. Ordinary conversation, explanations, arithmetic, and general questions skip it with a cheap local check and no model call. Repeated unchanged requests reuse the cached route decision, and identical concurrent requests share one router call.
+- **Routing speed:** each request sends only the tool definitions relevant to its domain and action, using a compact prompt with a 2048-token context, reasoning disabled, and a small JSON schema that limits tool names to the available set. Tool schemas and compact candidate lists are cached. The router keeps a 30-minute keep-alive so repeated requests reuse the loaded model instead of reloading it; a cold load only happens the first time it is needed after that window or server restart.
+- **Validation and fallback:** tool names and arguments are checked against the current environment before anything runs. The router must reference an existing record by title, target, or query instead of inventing ids or paths, and ungrounded optional arguments are removed. Invalid or unavailable tools are rejected, missing details ask a short clarification, dependent calls stop when an earlier call fails, read-only calls retry once on a temporary error, and duplicate changes are not executed twice. Its timeout or invalid output returns to the existing main-model tool path; if the model is missing, the main model keeps handling tool calls with no automatic switch or download.
+- **Main model and streaming:** a routed read result is passed to the main model, which writes the answer with normal incremental streaming. In the web app, a successful routed workspace change returns its verified action summary without an extra main-model call. In `ultron-agent`, the normal confirmation prompts for destructive or sensitive actions remain unchanged.
+- **Download and manage:** install or remove `qwen3.5:0.8b` in **Settings → Tool router**. Nothing downloads until you click **Install**. There is no separate router provider or model selector; the router identifier is fixed.
+
 ### Model management
 
 - **Install and remove** each main model from **Settings → AI engine**, with download progress. ULTRON never downloads a model or changes your choice on its own.
 - **Switching main models** frees the previous one from memory when you save. Vision uses the new main model; OCR keeps using `glm-ocr:q8_0`.
 - **Any Ollama model** that is installed can be picked as the main model too. If it can't read images, Vision says so and asks you to pick a main model that reads images, for example `qwen3.5:2b`.
 - **OCR independence:** if the main AI model does not read images, Vision reports that problem while OCR still uses `glm-ocr:q8_0`.
+- **Router independence:** the tool router is optional and separate from the main model. Uninstalling it never removes the main model or OCR model; if it is absent, tool calls fall back to the main model.
 - **Large images** are scaled down to at most 1568 px on the long side before they reach the model, which saves memory and time. Image requests run one at a time so several large images don't compete for memory; chat is not held up behind them.
 - **Existing conversations** continue with the main AI model selected in Settings.
 
-**Upgrading from an earlier version:** your saved main model stays selected, including old MiniCPM or custom choices; choose `qwen3.5:2b`, `qwen3.5:4b`, or `qwen3.5:9b` in **Settings → AI engine** to move to the recommended lineup. Your saved OCR model is migrated to `glm-ocr:q8_0`; install it once in **Settings → OCR model** (or run `ollama pull glm-ocr:q8_0`). Any legacy separate Vision model setting is cleared because Vision now uses the main AI model. Old model files on disk, conversations, documents, and settings are not deleted; remove old models you no longer need with `ollama rm MODEL_NAME`, for example `ollama rm openbmb/minicpm-ocr1.0`.
+**Upgrading from an earlier version:** your saved main model stays selected, including old MiniCPM or custom choices; choose `qwen3.5:2b`, `qwen3.5:4b`, or `qwen3.5:9b` in **Settings → AI engine** to move to the recommended lineup. Your saved OCR model is migrated to `glm-ocr:q8_0`; install it once in **Settings → OCR model** (or run `ollama pull glm-ocr:q8_0`). The tool router is optional: install `qwen3.5:0.8b` in **Settings → Tool router** (or run `ollama pull qwen3.5:0.8b`) to enable fastest routing, or leave it absent to keep using main-model tool calling. Any legacy separate Vision model setting is cleared because Vision now uses the main AI model. Old model files on disk, conversations, documents, and settings are not deleted; remove old models you no longer need with `ollama rm MODEL_NAME`, for example `ollama rm openbmb/minicpm-ocr1.0`.
 
 ### Local image engine (`stable-diffusion.cpp`)
 

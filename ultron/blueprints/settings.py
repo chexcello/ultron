@@ -30,7 +30,7 @@ from ..constants import (
 )
 from ..db import get_db
 from ..helpers import clear_settings_cache, get_settings, now_str
-from ..services import ai_models, audio, hardware, imagegen, ollama
+from ..services import ai_models, audio, hardware, imagegen, ollama, tool_router
 
 bp = Blueprint("settings", __name__)
 
@@ -120,6 +120,7 @@ def index():
         ai_model_installed=any(ollama.same_model(name, default_model) for name in installed),
         ocr_model=ai_models.ocr_model(settings),
         ocr_status=ai_models.ocr_status(installed),
+        router_status=ai_models.router_status(installed),
         image_problem=ai_models.image_model_problem(base_url, default_model) if status["available"] else None,
         context_sizes=_context_size_options(settings.get("num_ctx")),
         num_ctx=normalize_num_ctx(settings.get("num_ctx")),
@@ -317,6 +318,7 @@ def ollama_status():
     result["ai_options"] = ai_models.selector_options(result["models"], current)
     result["lineup"] = ai_models.lineup_status(result["models"], current)
     result["ocr"] = ai_models.ocr_status(result["models"])
+    result["router"] = ai_models.router_status(result["models"])
     result["checked_at"] = datetime.now().strftime("%H:%M:%S")
     return jsonify(result)
 
@@ -332,6 +334,7 @@ def ollama_pull():
     permitted = {entry["id"] for entry in ai_models.lineup()}
     permitted.add(ai_models.ai_model(settings))
     permitted.add(ai_models.ocr_model(settings))
+    permitted.add(ai_models.router_model(settings))
     permitted = {ollama.canonical_model(name) for name in permitted}
     base_url = settings.get("ollama_url", DEFAULT_SETTINGS["ollama_url"])
     if ollama.valid_model_name(model) and ollama.canonical_model(model) not in permitted:
@@ -342,7 +345,7 @@ def ollama_pull():
             pass
     if not ollama.valid_model_name(model) or ollama.canonical_model(model) not in permitted:
         return jsonify(
-            error="Only qwen3.5:2b, qwen3.5:4b, qwen3.5:9b, the configured AI model, or glm-ocr:q8_0 can be installed here."
+            error="Only qwen3.5:2b, qwen3.5:4b, qwen3.5:9b, the configured AI model, glm-ocr:q8_0, or qwen3.5:0.8b can be installed here."
         ), 400
 
     def generate():
@@ -350,6 +353,7 @@ def ollama_pull():
             for event in ollama.pull_model(base_url, model):
                 yield "data: " + json.dumps(event, ensure_ascii=False) + "\n\n"
             ollama.clear_capability_cache()
+            tool_router.clear_availability_cache()
             yield "event: done\ndata: {}\n\n"
         except ollama.OllamaError as error:
             yield "event: error\ndata: " + json.dumps({"error": str(error)}, ensure_ascii=False) + "\n\n"
@@ -370,9 +374,10 @@ def ollama_remove():
     model = (data.get("model") or "").strip()
     settings = get_settings()
     is_ocr = ollama.same_model(model, ai_models.ocr_model(settings))
-    if not is_ocr and not ai_models.lineup_entry(model):
+    is_router = ollama.same_model(model, ai_models.router_model(settings))
+    if not is_ocr and not is_router and not ai_models.lineup_entry(model):
         return jsonify(
-            error="Only qwen3.5:2b, qwen3.5:4b, qwen3.5:9b, or glm-ocr:q8_0 can be removed here."
+            error="Only qwen3.5:2b, qwen3.5:4b, qwen3.5:9b, glm-ocr:q8_0, or qwen3.5:0.8b can be removed here."
         ), 400
     if not is_ocr and ollama.same_model(model, ai_models.ai_model(settings)):
         return jsonify(error="This is your main AI model. Pick another model and save before removing it."), 400
@@ -382,6 +387,7 @@ def ollama_remove():
         ollama.delete_model(base_url, model)
     except ollama.OllamaError as error:
         return jsonify(error=str(error)), 502
+    tool_router.clear_availability_cache()
     return jsonify(ok=True, message=f"{model} removed.")
 
 

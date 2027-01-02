@@ -12,7 +12,7 @@ from urllib.error import HTTPError, URLError
 DEFAULT_BASE_URL = "http://localhost:11434"
 # Keep runner options identical to the terminal agent so switching between the
 # web UI and the agent does not reload the model and evict its prompt cache.
-from ..constants import DEFAULT_NUM_CTX, OCR_MODEL_ID, normalize_num_ctx
+from ..constants import DEFAULT_NUM_CTX, OCR_MODEL_ID, TOOL_ROUTER_MODEL_ID, normalize_num_ctx
 # The main AI model serves chat, reasoning, tool calling and vision, so those
 # tasks keep it loaded for the same time and no task unloads it under another.
 # The dedicated OCR model is loaded on demand and kept for a short while so
@@ -98,7 +98,12 @@ def _friendly_error(message, model=None):
     text = (message or "").strip()
     lowered = text.lower()
     if "not found" in lowered and "model" in lowered and model:
-        where = "Settings → OCR model" if same_model(model, OCR_MODEL_ID) else "Settings → AI model"
+        if same_model(model, OCR_MODEL_ID):
+            where = "Settings → OCR model"
+        elif same_model(model, TOOL_ROUTER_MODEL_ID):
+            where = "Settings → Tool router"
+        else:
+            where = "Settings → AI model"
         return f"{model} isn't installed in Ollama. Install it in {where}, or run: ollama pull {model}"
     if "connection refused" in lowered or "failed to connect" in lowered:
         return "Cannot reach Ollama. Start it with: ollama serve"
