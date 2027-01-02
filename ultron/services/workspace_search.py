@@ -63,32 +63,37 @@ def search_workspace(db, query, types=None, limit=40):
         rows = []
 
     if not used_fts:
-        like = " AND ".join("(lower(title) LIKE ? OR lower(content) LIKE ?)" for _ in terms)
-        query_params = []
-        for term in terms:
-            query_params.extend((f"%{term}%", f"%{term}%"))
+        def _like(*cols):
+            expr = " OR ".join(f"lower(COALESCE({col},'')) LIKE ?" for col in cols)
+            clause = " AND ".join(f"({expr})" for _ in terms)
+            params = []
+            for term in terms:
+                params.extend([f"%{term}%"] * len(cols))
+            return clause, params
+
         sources = []
         if "tasks" in requested:
-            sources.append(("task", "SELECT 'task',id,title,notes,created_at FROM tasks"))
+            sources.append(("task", "SELECT 'task',id,title,notes,created_at FROM tasks WHERE 1=1", ("title","notes")))
         if "projects" in requested:
-            sources.append(("project", "SELECT 'project',id,name,description || ' ' || notes,updated_at FROM projects"))
+            sources.append(("project", "SELECT 'project',id,name,description || ' ' || notes,updated_at FROM projects WHERE 1=1", ("name","description","notes")))
         if "documents" in requested:
-            sources.append(("document", "SELECT 'document', id, title, substr(content,1,1200), updated_at FROM documents"))
+            sources.append(("document", "SELECT 'document', id, title, substr(content,1,1200), updated_at FROM documents WHERE archived = 0", ("title","content")))
         if "notes" in requested:
-            sources.append(("note", "SELECT 'note',id,title,substr(content || ' ' || labels,1,1200),updated_at FROM notes WHERE trashed_at IS NULL"))
+            sources.append(("note", "SELECT 'note',id,title,substr(content || ' ' || labels,1,1200),updated_at FROM notes WHERE trashed_at IS NULL", ("title","content","labels")))
         if "folders" in requested:
-            sources.append(("folder", "SELECT 'folder', id, name, name, created_at FROM document_folders"))
+            sources.append(("folder", "SELECT 'folder', id, name, name, created_at FROM document_folders WHERE 1=1", ("name",)))
         if "conversations" in requested:
-            sources.append(("conversation", "SELECT 'conversation', c.id, c.title, substr(COALESCE((SELECT m.content FROM messages m WHERE m.conversation_id=c.id ORDER BY m.id DESC LIMIT 1),''),1,1200), c.updated_at FROM conversations c"))
-            sources.append(("conversation", "SELECT 'conversation', m.conversation_id, c.title, substr(m.content,1,1200), m.created_at FROM messages m JOIN conversations c ON c.id=m.conversation_id"))
+            sources.append(("conversation", "SELECT 'conversation', c.id, c.title, substr(COALESCE((SELECT m.content FROM messages m WHERE m.conversation_id=c.id ORDER BY m.id DESC LIMIT 1),''),1,1200), c.updated_at FROM conversations c WHERE 1=1", ("c.title",)))
+            sources.append(("conversation", "SELECT 'conversation', m.conversation_id, c.title, substr(m.content,1,1200), m.created_at FROM messages m JOIN conversations c ON c.id=m.conversation_id WHERE 1=1", ("m.content","c.title")))
         if "calendar" in requested:
-            sources.append(("event", "SELECT 'event', id, title, description, start_at FROM events"))
+            sources.append(("event", "SELECT 'event', id, title, description, start_at FROM events WHERE archived = 0", ("title","description")))
         if "memories" in requested:
-            sources.append(("memory", "SELECT 'memory', id, category, content, updated_at FROM memories"))
+            sources.append(("memory", "SELECT 'memory', id, category, content, updated_at FROM memories WHERE active = 1 AND approved = 1", ("content","category")))
         if "research" in requested:
-            sources.append(("research", "SELECT 'research',id,title,substr(prompt || ' ' || content,1,1200),created_at FROM research_reports"))
-        for source, sql in sources:
-            rows = db.execute(f"{sql} WHERE {like} ORDER BY 5 DESC LIMIT ?", (*query_params, limit)).fetchall()
+            sources.append(("research", "SELECT 'research',id,title,substr(prompt || ' ' || content,1,1200),created_at FROM research_reports WHERE archived = 0", ("title","prompt","content")))
+        for source, sql, cols in sources:
+            clause, params = _like(*cols)
+            rows = db.execute(f"{sql} AND {clause} ORDER BY 5 DESC LIMIT ?", (*params, limit)).fetchall()
             for row in rows:
                 item = _resolve(db, row[0], row[1], row[2], row[3])
                 if item:

@@ -32,6 +32,7 @@ from ..constants import TOOL_ROUTER_MODEL_ID
 from . import ollama
 
 ROUTER_KEEP_ALIVE = "30m"
+_MISSING = object()
 ROUTER_NUM_CTX = 2048
 ROUTER_TIMEOUT_SECONDS = 20.0
 ROUTER_MAX_TOKENS = 256
@@ -1314,9 +1315,23 @@ def _store_recent_mutation(registry, key, result, now):
             _recent_mutations.popitem(last=False)
 
 
-def _default_success(result):
+def tool_result_succeeded(result):
+    """Interpret the explicit outcome fields shared by workspace tools."""
     if isinstance(result, dict):
-        return "error" not in result
+        # A result is a failure when it explicitly says so. An empty error
+        # string (or None) is treated as "no error" so successful results that
+        # include the key with a null value are not misclassified.
+        error = result.get("error", _MISSING)
+        if error is not _MISSING and error not in (None, False, ""):
+            return False
+        if result.get("ok") is False or result.get("success") is False:
+            return False
+        if result.get("requires_user_approval") or result.get("outcome_unknown"):
+            return False
+        exit_code = result.get("exit_code")
+        if isinstance(exit_code, (int, float)) and not isinstance(exit_code, bool) and exit_code != 0:
+            return False
+        return True
     text = str(result or "").strip()
     if not text:
         return False
@@ -1326,6 +1341,10 @@ def _default_success(result):
         or "denied by the user" in lowered
         or "cancelled by the user" in lowered
     )
+
+
+def _default_success(result):
+    return tool_result_succeeded(result)
 
 
 def execute_plan(
@@ -1368,7 +1387,10 @@ def execute_plan(
                 # exception gets the one retry for a temporary error.
                 break
             except TimeoutError:
-                result = {"error": "The tool timed out."}
+                result = {
+                    "error": "The tool timed out.",
+                    "outcome_unknown": True,
+                }
                 success = False
                 if attempt + 1 >= attempts:
                     break

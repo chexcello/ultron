@@ -178,7 +178,8 @@ def record_tool_outcome(db, tool_name, result):
     """Record tool usage and failures from chat with no model calls."""
     if not isinstance(result, dict):
         return False
-    if result.get("error"):
+    error = result.get("error", None)
+    if error not in (None, False, "") or result.get("ok") is False or result.get("success") is False:
         detail = json.dumps(result, ensure_ascii=False, sort_keys=True)[:1200]
         return record_signal(db, "tool_failure", tool_name, detail, "chat")
     return record_signal(db, "tool_use", tool_name, "Tool completed and returned a result.", "chat")

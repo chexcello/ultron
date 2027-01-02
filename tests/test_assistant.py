@@ -23,6 +23,18 @@ from ultron.services.workspace_tools import (
 
 
 class PromptCompositionTests(unittest.TestCase):
+    def test_workspace_summary_does_not_confirm_unverified_results(self):
+        approval = chat_blueprint._verified_action_summary(
+            [("create_note", {"requires_user_approval": True})], ""
+        )
+        self.assertIn("requires your approval", approval)
+        self.assertNotIn("Created", approval)
+
+        failed_command = chat_blueprint._verified_action_summary(
+            [("edit_document", {"exit_code": 1})], ""
+        )
+        self.assertIn("failed with exit code 1", failed_command)
+
     def test_tool_prompt_categories_select_only_relevant_groups(self):
         self.assertEqual(chat_blueprint._tool_prompt_categories("Hello there"), set())
         self.assertEqual(chat_blueprint._tool_prompt_categories("Can you check this for me?"), set())

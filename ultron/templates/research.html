@@ -6,11 +6,11 @@
   <div>
     <span class="label label--muted">WORKSPACE / RESEARCH</span>
     <h1 class="page-head__title">Deep Research<span class="accent">.</span></h1>
-    <p class="page-head__desc">Ask a question. Ultron searches the web, reads sources, and prepares a cited Markdown report with {{ model }}.</p>
+    <p class="page-head__desc">Ask a question. {{ model }} researches sources, then builds a standalone website you can open.</p>
   </div>
 </section>
 
-<section class="research-page" id="research-app" data-model="{{ model }}">
+<section class="research-page" id="research-app" data-model="{{ model }}" data-preview="0">
   <aside class="research-library" aria-label="Saved research reports">
     <div class="research-library__head"><span class="label label--muted">SAVED RESEARCH</span><span id="research-count">0</span></div>
     <div class="research-library__list" id="research-list" role="list"></div>
@@ -21,24 +21,59 @@
       <label for="research-question">What do you want to research?</label>
       <textarea id="research-question" maxlength="20000" rows="5" required placeholder="Ask a focused question. For example: What are the current approaches to home battery recycling, and how do their tradeoffs compare?"></textarea>
       <div class="research-prompt__footer">
-        <span>Uses web search. Finished reports are saved here.</span>
+        <span>Uses web search. The report is saved first, then ULTRON builds a standalone website.</span>
         <button class="btn btn--primary" type="submit" id="research-submit">{{ icon('search', 15) }} Start research</button>
       </div>
     </form>
 
-    <section class="research-result" id="research-result" aria-label="Research report" hidden>
+    <section class="research-result research-result--compact" id="research-result" aria-label="Research status" hidden>
       <div class="research-result__head">
-        <div><span class="label label--muted">RESEARCH REPORT</span><h2 id="research-title">Working on your question</h2></div>
-        <div class="research-result__actions"><button class="btn btn--small" type="button" id="research-new" hidden>New research</button><button class="btn btn--small" type="button" id="research-delete" hidden>Delete</button><button class="btn btn--small" type="button" id="research-stop" hidden>Stop</button></div>
+        <div class="research-result__meta">
+          <span class="label label--muted">RESEARCH</span>
+          <h2 id="research-title">Working on your question</h2>
+          <p class="research-status" id="research-status" role="status" aria-live="polite">Preparing research…</p>
+        </div>
+        <div class="research-result__actions">
+          <a class="btn btn--primary btn--small" id="research-open-website" target="_blank" rel="noopener noreferrer" hidden>Open website</a>
+          <button class="btn btn--small" type="button" id="research-build-website" hidden>Build website</button>
+          <button class="btn btn--small" type="button" id="research-stop" hidden>Stop</button>
+          <details class="research-more" id="research-more" hidden>
+            <summary class="btn btn--small research-more__summary">More</summary>
+            <div class="research-more__menu">
+              <button class="research-more__item" type="button" id="research-edit-website" hidden>Edit website</button>
+              <a class="research-more__item" id="research-export-html" hidden>Export HTML</a>
+              <a class="research-more__item" id="research-export-md" hidden>Export Markdown</a>
+              <a class="research-more__item" id="research-export-docx" hidden>Export DOCX</a>
+              <button class="research-more__item" type="button" id="research-print" hidden>Print / PDF</button>
+              <button class="research-more__item" type="button" id="research-edit" hidden>Edit copy in Documents</button>
+              <button class="research-more__item" type="button" id="research-open-tab" hidden>Open report page</button>
+              <button class="research-more__item" type="button" id="research-new" hidden>New research</button>
+              <button class="research-more__item research-more__item--danger" type="button" id="research-delete" hidden>Delete report</button>
+            </div>
+          </details>
+        </div>
       </div>
-      <p class="research-status" id="research-status" role="status" aria-live="polite">Preparing research…</p>
-      <article class="research-report is-markdown" id="research-report"></article>
+      <!-- Hidden placeholders kept for JS compatibility on this page (no preview shown). -->
+      <div id="research-toc" hidden></div>
+      <article id="research-report" hidden></article>
     </section>
   </div>
 </section>
+
+<dialog class="research-site-editor" id="research-site-editor" aria-labelledby="research-site-editor-title">
+  <form method="dialog">
+    <h2 id="research-site-editor-title">Edit website HTML</h2>
+    <label for="research-site-source">Standalone website source</label>
+    <textarea id="research-site-source" spellcheck="false"></textarea>
+    <div class="research-site-editor__actions">
+      <button class="btn btn--small" type="submit">Cancel</button>
+      <button class="btn btn--primary" type="button" id="research-site-save">Save website</button>
+    </div>
+  </form>
+</dialog>
 {% endblock %}
 
 {% block scripts %}
-<script src="{{ url_for('static', filename='js/markdown.js', v=2) }}" defer></script>
-<script src="{{ url_for('static', filename='js/research.js', v=5) }}" defer></script>
+<script src="{{ url_for('static', filename='js/markdown.js', v=3) }}" defer></script>
+<script src="{{ url_for('static', filename='js/research.js', v=10) }}" defer></script>
 {% endblock %}

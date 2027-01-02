@@ -1,7 +1,7 @@
 /* Small, safe Markdown subset for locally generated assistant messages. */
 
 (() => {
-  const inlinePattern = /(`[^`]+`|\*\*[^*]+\*\*|__[^_]+__|\*[^*]+\*|_[^_]+_|~~[^~]+~~|\+\+[^+]+\+\+|\[[^\]]+\]\((?:https?:\/\/|\/)[^)\s]+\))/g;
+  const inlinePattern = /(`[^`]+`|\*\*[^*]+\*\*|__[^_]+__|\*[^*]+\*|_[^_]+_|~~[^~]+~~|\+\+[^+]+\+\+|!\[[^\]]*\]\((?:https?:\/\/|\/)[^)\s]+\)|\[[^\]]+\]\((?:https?:\/\/|\/)[^)\s]+\)|\[S\d+\])/g;
   const blockPattern = /^(#{1,6}\s|```|>\s?|(?:[-*+]\s|\d+\.\s)|(?:---+|___+|\*\*\*+)$|:::(?:left|center|right)$|\s*\|.*\|\s*$)/;
 
   const languageAliases = {
@@ -112,7 +112,7 @@
     return fragment;
   };
 
-  const appendInline = (parent, text) => {
+  const appendInline = (parent, text, options = {}) => {
     let cursor = 0;
     for (const match of text.matchAll(inlinePattern)) {
       if (match.index > cursor) {
@@ -135,6 +135,24 @@
       } else if (token.startsWith("++")) {
         node = document.createElement("u");
         node.textContent = token.slice(2, -2);
+      } else if (/^!\[/.test(token)) {
+        const parts = token.match(/^!\[([^\]]*)\]\(((?:https?:\/\/|\/)[^)\s]+)\)$/);
+        if (parts) {
+          const img = document.createElement("img");
+          img.src = parts[2];
+          img.alt = parts[1] || "";
+          img.loading = "lazy";
+          node = img;
+        } else {
+          node = document.createTextNode(token);
+        }
+      } else if (/^\[S\d+\]$/.test(token) && options.citations) {
+        node = document.createElement("a");
+        node.textContent = token;
+        node.href = `#source-${token.slice(1, -1).toLowerCase()}`;
+        node.className = "research-citation";
+      } else if (/^\[S\d+\]$/.test(token)) {
+        node = document.createTextNode(token);
       } else {
         const parts = token.match(/^\[([^\]]+)\]\(((?:https?:\/\/|\/)[^)\s]+)\)$/);
         if (parts) {
@@ -191,7 +209,7 @@
     parent.appendChild(frame);
   };
 
-  const render = (container, source) => {
+  const render = (container, source, options = {}) => {
     const lines = String(source || "").replace(/\r\n?/g, "\n").split("\n");
     container.replaceChildren();
     container.classList.add("is-markdown");
@@ -219,7 +237,7 @@
         }
         if (!closed && !codeLines.length) {
           const paragraph = document.createElement("p");
-          appendInline(paragraph, openingFence);
+          appendInline(paragraph, openingFence, options);
           container.appendChild(paragraph);
           continue;
         }
@@ -230,7 +248,7 @@
       const heading = line.match(/^(#{1,6})\s+(.+)$/);
       if (heading) {
         const element = document.createElement(`h${heading[1].length}`);
-        appendInline(element, heading[2]);
+        appendInline(element, heading[2], options);
         container.appendChild(element);
         index += 1;
         continue;
@@ -244,7 +262,7 @@
         while (index < lines.length && lines[index].trim() !== ":::") {
           if (lines[index].trim()) {
             const paragraph = document.createElement("p");
-            appendInline(paragraph, lines[index]);
+            appendInline(paragraph, lines[index], options);
             aligned.appendChild(paragraph);
           }
           index += 1;
@@ -267,7 +285,7 @@
             const tr = document.createElement("tr");
             row.forEach((cell) => {
               const td = document.createElement(rowIndex === 0 ? "th" : "td");
-              appendInline(td, cell);
+              appendInline(td, cell, options);
               tr.appendChild(td);
             });
             table.appendChild(tr);
@@ -287,7 +305,7 @@
         const quote = document.createElement("blockquote");
         while (index < lines.length && /^>\s?/.test(lines[index])) {
           const paragraph = document.createElement("p");
-          appendInline(paragraph, lines[index].replace(/^>\s?/, ""));
+          appendInline(paragraph, lines[index].replace(/^>\s?/, ""), options);
           quote.appendChild(paragraph);
           index += 1;
         }
@@ -303,7 +321,7 @@
           const item = lines[index].match(/^\s*([-*+]|\d+\.)\s+(.+)$/);
           if (!item || /\d+\./.test(item[1]) !== ordered) break;
           const element = document.createElement("li");
-          appendInline(element, item[2]);
+          appendInline(element, item[2], options);
           list.appendChild(element);
           index += 1;
         }
@@ -318,7 +336,7 @@
         paragraphLines.push(lines[index]);
         index += 1;
       }
-      appendInline(paragraph, paragraphLines.join(" "));
+      appendInline(paragraph, paragraphLines.join(" "), options);
       container.appendChild(paragraph);
     }
   };

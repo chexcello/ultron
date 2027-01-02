@@ -261,7 +261,15 @@ def _update_report(db, arguments):
     title = _text(args.get("title", row["title"]), "Report title", 240, required=True)
     prompt = _text(args.get("prompt", row["prompt"]), "Research question", 20000, required=True)
     content = _content(args.get("content", row["content"]), 500000)
-    db.execute("UPDATE research_reports SET title=?,prompt=?,content=? WHERE id=?", (title, prompt, content, args["id"]))
+    changed = any(
+        value != row[column]
+        for column, value in (("title", title), ("prompt", prompt), ("content", content))
+    )
+    website_html = "" if changed else row["website_html"]
+    db.execute(
+        "UPDATE research_reports SET title=?,prompt=?,content=?,website_html=? WHERE id=?",
+        (title, prompt, content, website_html, args["id"]),
+    )
     return {"report": _row_dict(db.execute("SELECT * FROM research_reports WHERE id=?", (args["id"],)).fetchone())}
 
 
@@ -1056,6 +1064,7 @@ def _web_search(db, arguments):
             "source": "web_search",
             "query": query,
             "results": [],
+            "ok": False,
             "error": "Web search is disabled in Settings.",
             "disabled": True,
             "offline": False,
@@ -1072,6 +1081,7 @@ def _web_search(db, arguments):
             "source": "web_search",
             "query": query,
             "results": [],
+            "ok": False,
             "error": res.get("error") or "Web search unavailable.",
             "offline": res.get("offline", False),
         }
@@ -1080,6 +1090,7 @@ def _web_search(db, arguments):
         "query": query,
         "results": res["results"],
         "count": len(res["results"]),
+        "ok": True,
     }
 
 
@@ -1088,8 +1099,8 @@ def _fetch_webpage(db, arguments):
     url = _text(args["url"], "URL", 1000, required=True)
     res = web_search.fetch_page_text(url)
     if not res["ok"]:
-        return {"source": "web_fetch", "url": url, "error": res.get("error")}
-    return {"source": "web_fetch", "url": url, "text": res["text"], "content": res["text"]}
+        return {"source": "web_fetch", "url": url, "ok": False, "error": res.get("error")}
+    return {"source": "web_fetch", "url": url, "ok": True, "text": res["text"], "content": res["text"]}
 
 
 def _safe_file_target(rel_path, workspace_root):
@@ -1606,8 +1617,14 @@ def remember_workspace_context(db, conversation_id, items):
 def remember_tool_result(db, conversation_id, tool_name, result):
     if tool_name not in _CONTEXT_RESULT_TOOLS:
         return None
-    if isinstance(result, dict) and result.get("error"):
-        return None
+    if isinstance(result, dict):
+        error = result.get("error", None)
+        # Treat only a non-empty, non-None error as a failure so successful
+        # results that include an "error" key set to null are not skipped.
+        if error not in (None, False, ""):
+            return None
+        if result.get("ok") is False or result.get("success") is False:
+            return None
     items = _workspace_result_items(tool_name, result)
     remember_workspace_context(db, conversation_id, items)
     return items

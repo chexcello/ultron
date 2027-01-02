@@ -56,7 +56,10 @@ def init_db():
         },
         "memories": {"approved": "INTEGER NOT NULL DEFAULT 1"},
         "events": {"archived": "INTEGER NOT NULL DEFAULT 0"},
-        "research_reports": {"archived": "INTEGER NOT NULL DEFAULT 0"},
+        "research_reports": {
+            "archived": "INTEGER NOT NULL DEFAULT 0",
+            "website_html": "TEXT NOT NULL DEFAULT ''",
+        },
     }
     for table, columns in migrations.items():
         existing = {

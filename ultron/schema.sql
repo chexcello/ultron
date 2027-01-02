@@ -57,6 +57,7 @@ CREATE TABLE IF NOT EXISTS research_reports (
     title TEXT NOT NULL,
     prompt TEXT NOT NULL,
     content TEXT NOT NULL,
+    website_html TEXT NOT NULL DEFAULT '',
     archived INTEGER NOT NULL DEFAULT 0 CHECK (archived IN (0, 1)),
     created_at TEXT NOT NULL
 );

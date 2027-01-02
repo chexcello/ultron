@@ -338,6 +338,27 @@ class ExecutionTests(unittest.TestCase):
         self.assertFalse(results[0]["success"])
         self.assertEqual(results[0]["result"], {"error": "not saved"})
 
+    def test_approval_needed_unknown_outcomes_and_nonzero_commands_are_not_success(self):
+        for result in (
+            {"requires_user_approval": True},
+            {"outcome_unknown": True},
+            {"exit_code": 2, "output": "command failed"},
+            {"ok": False},
+            {"success": False},
+        ):
+            with self.subTest(result=result):
+                self.assertFalse(tool_router.tool_result_succeeded(result))
+        self.assertTrue(tool_router.tool_result_succeeded({"document": {"id": 4}}))
+        self.assertTrue(tool_router.tool_result_succeeded({"ok": True, "error": None, "results": []}))
+
+    def test_successful_result_with_null_error_is_successful(self):
+        plan = self._plan({"name": "read_item", "arguments": {"id": 3}, "depends_on": ()})
+        results = tool_router.execute_plan(
+            self.registry, plan,
+            lambda _name, _args: {"ok": True, "error": None, "results": []},
+        )
+        self.assertTrue(results[0]["success"])
+
     def test_independent_read_only_calls_run_in_parallel(self):
         import threading
         read_registry = ToolRegistry("web", [
