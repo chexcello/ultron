@@ -89,7 +89,7 @@ ULTRON uses one main Ollama model for Chat, reasoning, tool calling, and visual 
 | `qwen3.5:4b` | ~3.3 GB | 16 GB RAM | `ollama pull qwen3.5:4b` |
 | `qwen3.5:9b` | ~6.6 GB | 32 GB RAM or a GPU with 8 GB+ VRAM | `ollama pull qwen3.5:9b` |
 
-Download sizes are from the [Ollama library](https://ollama.com/library/qwen3.5/tags). Memory figures are a rough guide for the default 8K context, not measurements; larger context sizes need more. All three read text and images.
+Download sizes are from the [Ollama library](https://ollama.com/library/qwen3.5/tags). Memory figures are a rough guide for the default 16K context, not measurements; larger context sizes need more. All three read text and images.
 
 ### Dedicated OCR model
 

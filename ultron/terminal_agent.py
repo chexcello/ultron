@@ -2692,7 +2692,7 @@ def main(argv=None):
     parser.add_argument(
         "--context", metavar="SIZE",
         help="Context size in tokens for this session, such as 16384 or 16k "
-             "(defaults to the Context size setting, 8192 unless changed).",
+             "(defaults to the Context size setting, 16K unless changed).",
     )
     parser.add_argument("--cwd", help="Change to this directory before starting.")
     parser.add_argument("-p", "--prompt", help="Run one prompt and exit.")

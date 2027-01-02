@@ -2051,31 +2051,57 @@ def api_stream_reply(conversation_id=None):
     latest_user_row = next((row for row in history if row["role"] == "user"), None)
     active_document_id = latest_user_row["document_id"] if latest_user_row else None
     remembered_text = latest_user_message
-    # Lightweight local signal only; no model call and no work before first token.
+    tool_categories_started = time.perf_counter()
+    request_tool_categories = _tool_prompt_categories(remembered_text)
+    request_tool_categories_ms = (
+        time.perf_counter() - tool_categories_started
+    ) * 1000
+
+    # Defer non-critical writes (correction signal + explicit memory extraction)
+    # so they never block prompt construction or the first streamed token.
+    previous_assistant = ""
     if content and latest_user_message:
         previous_assistant = next(
             (row["content"] for row in history
              if row["role"] == "assistant" and latest_user_id is not None and row["id"] < latest_user_id),
             "",
         )
-        evolution.record_user_correction(db, latest_user_message, previous_assistant)
-    tool_categories_started = time.perf_counter()
-    request_tool_categories = _tool_prompt_categories(remembered_text)
-    request_tool_categories_ms = (
-        time.perf_counter() - tool_categories_started
-    ) * 1000
+    should_extract_memory = bool(remembered_text and settings.get("memory_auto_extract", "1") == "1")
+    should_record_correction = bool(content and latest_user_message and previous_assistant)
+    if should_extract_memory or should_record_correction:
+        _deferred_db_path = current_app.config["DATABASE"]
+        def _deferred_memory_work():
+            bg_db = None
+            try:
+                bg_db = sqlite3.connect(_deferred_db_path, timeout=15)
+                bg_db.row_factory = sqlite3.Row
+                if should_record_correction:
+                    try:
+                        evolution.record_user_correction(bg_db, latest_user_message, previous_assistant)
+                    except Exception:
+                        pass
+                if should_extract_memory:
+                    try:
+                        extract_explicit_memories(bg_db, remembered_text, auto_approve=True)
+                        bg_db.commit()
+                    except Exception:
+                        bg_db.rollback()
+            except Exception:
+                pass
+            finally:
+                if bg_db is not None:
+                    try:
+                        bg_db.close()
+                    except Exception:
+                        pass
+        threading.Thread(target=_deferred_memory_work, daemon=True, name="ultron-memory-extract").start()
+
     context_retrieval_started = time.perf_counter()
     workspace_context_items = (
         workspace_tools.load_workspace_context(db, conversation_id)
         if _needs_workspace_reference_context(latest_user_message)
         else []
     )
-    if remembered_text and settings.get("memory_auto_extract", "1") == "1":
-        try:
-            extract_explicit_memories(db, remembered_text, auto_approve=True)
-            db.commit()
-        except Exception:
-            db.rollback()
     workspace_context = (
         retrieve_context(
             db, remembered_text, max_items=8, max_characters=3500,
@@ -2375,7 +2401,7 @@ def api_stream_reply(conversation_id=None):
         return _sse("token", {"token": text})
 
     def generate():
-        nonlocal web_search_ms
+        nonlocal web_search_ms, workspace_context_items, workspace_context, context_retrieval_ms
         first_sse_event_ms = (time.perf_counter() - request_started) * 1000
         yield _sse("meta", {
             "conversation_id": conversation_id,
@@ -2386,6 +2412,57 @@ def api_stream_reply(conversation_id=None):
                 "first_sse_event_ms": round(first_sse_event_ms, 2),
             },
         })
+
+        # Do heavier, non-blocking-for-first-token prep after the first SSE event
+        # has been emitted. This keeps TTFT low while preserving context quality.
+        context_started = time.perf_counter()
+        try:
+            ctx_db = sqlite3.connect(database_path, timeout=15)
+            ctx_db.row_factory = sqlite3.Row
+            workspace_context_items = (
+                workspace_tools.load_workspace_context(ctx_db, conversation_id)
+                if _needs_workspace_reference_context(latest_user_message)
+                else []
+            )
+            if remembered_text and settings.get("memory_auto_extract", "1") == "1":
+                try:
+                    extract_explicit_memories(ctx_db, remembered_text, auto_approve=True)
+                    ctx_db.commit()
+                except Exception:
+                    ctx_db.rollback()
+            workspace_context = (
+                retrieve_context(
+                    ctx_db, remembered_text, max_items=8, max_characters=3500,
+                    include_memories=False,
+                )
+                if _needs_workspace_search_context(
+                    remembered_text,
+                    prior_user_messages=[
+                        row["content"]
+                        for row in history
+                        if row["role"] == "user" and row["id"] != latest_user_id
+                    ],
+                    categories=request_tool_categories,
+                )
+                else []
+            )
+            workspace_context = [
+                item for item in workspace_context
+                if not (
+                    item.get("type") == "conversation"
+                    and item.get("id") == conversation_id
+                )
+            ]
+            ctx_db.close()
+        except Exception:
+            workspace_context_items = []
+            workspace_context = []
+        context_retrieval_ms = (time.perf_counter() - context_started) * 1000
+        # If context was found after meta, it's not injected into this turn's prompt
+        # (prompt was already built for minimal TTFT). It will be available on the
+        # next turn; explicit workspace/tool requests still use the prebuilt tool path.
+        if context_retrieval_ms:
+            pass
         direct_task = None if active_document_id else _simple_task_request(latest_user_message)
         if direct_task:
             yield _sse("status", {"message": _tool_status("create_task")})

@@ -160,7 +160,7 @@
       </div>
       <div class="field">
         <label>Main AI models</label>
-        <span class="field__hint">Download a model only when you click Install. Memory figures are a guide for the default 8K context; larger context sizes need more.</span>
+        <span class="field__hint">Download a model only when you click Install. Memory figures are a guide for the default 16K context; larger context sizes need more.</span>
         <div class="audio-models" id="ai-models">
           {% for row in ai_lineup %}
           <div class="audio-model" data-ai-model="{{ row.id }}" data-state="{{ 'installed' if row.installed else 'not_installed' }}">

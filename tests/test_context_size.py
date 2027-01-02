@@ -18,7 +18,7 @@ class ContextSizeParsingTests(unittest.TestCase):
 
     def test_invalid_or_out_of_range_falls_back(self):
         for value in (None, "", "abc", "1000", "999999"):
-            self.assertEqual(normalize_num_ctx(value), 8192)
+            self.assertEqual(normalize_num_ctx(value), 16384)
         self.assertIsNone(normalize_num_ctx("abc", default=None))
 
 
@@ -41,7 +41,7 @@ class WebContextSizeTests(unittest.TestCase):
         with patch.object(ollama, "list_models", return_value=[]):
             page = self.client.get("/settings").get_data(as_text=True)
         self.assertIn('name="num_ctx"', page)
-        self.assertIn('<option value="8192" selected>', page)
+        self.assertIn('<option value="16384" selected>', page)
         self.assertIn("16K tokens", page)
 
     def test_saving_context_size_is_used_for_requests(self):
@@ -108,8 +108,8 @@ class AgentContextSizeTests(unittest.TestCase):
         self.addCleanup(setattr, terminal_agent, "_SESSION_NUM_CTX", None)
         self.agent = terminal_agent.TerminalAgent("http://localhost:11434", "m")
 
-    def test_defaults_to_8192_and_follows_web_setting(self):
-        self.assertEqual(terminal_agent._num_ctx(), 8192)
+    def test_defaults_to_16384_and_follows_web_setting(self):
+        self.assertEqual(terminal_agent._num_ctx(), 16384)
         with sqlite3.connect(self.database) as db:
             db.execute("INSERT INTO settings VALUES ('num_ctx', '16384')")
         self.assertEqual(terminal_agent._num_ctx(), 16384)
@@ -126,7 +126,7 @@ class AgentContextSizeTests(unittest.TestCase):
     def test_context_command_shows_and_rejects(self):
         _, kind, message, _ = terminal_agent._handle_local_command(self.agent, "/context")
         self.assertEqual(kind, "status")
-        self.assertIn("8192", message)
+        self.assertIn("16384", message)
         _, kind, _, _ = terminal_agent._handle_local_command(self.agent, "/context tiny")
         self.assertEqual(kind, "error")
 

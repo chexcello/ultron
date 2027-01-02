@@ -76,7 +76,7 @@ TOOL_ROUTER_MODEL_ID = TOOL_ROUTER_MODEL["id"]
 
 # Model context window (Ollama num_ctx). One shared setting is used by the web
 # app and the terminal agent so both reuse the same loaded model.
-DEFAULT_NUM_CTX = 8192
+DEFAULT_NUM_CTX = 16384
 MIN_NUM_CTX = 2048
 MAX_NUM_CTX = 131072
 CONTEXT_SIZES = (2048, 4096, 8192, 16384, 32768, 65536, 131072)
@@ -134,7 +134,7 @@ DEFAULT_SETTINGS = {
     "automatic_learning": "1",
     "memory_auto_extract": "1",
     "temperature": "0.7",
-    "num_ctx": "8192",
+    "num_ctx": "16384",
     "theme": "dark",
     "accent": "cyan",
     "font": "jetbrains",
