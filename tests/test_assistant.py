@@ -190,8 +190,11 @@ class PromptCompositionTests(unittest.TestCase):
         self.assertTrue(chat_blueprint._tool_matches_workspace_mutation(
             "create_note", "Create a note titled Study plan"
         ))
-        self.assertFalse(chat_blueprint._tool_matches_workspace_mutation(
-            "create_task", "Create a note titled Study plan"
+        self.assertFalse(chat_blueprint._scheduled_task_action_matches(
+            "create_scheduled_task", "Every Friday, review my project progress."
+        ))
+        self.assertTrue(chat_blueprint._scheduled_task_action_matches(
+            "create_scheduled_task", "Every Friday at 9 AM, review my project progress."
         ))
         self.assertFalse(chat_blueprint._tool_matches_workspace_mutation(
             "delete_note", "Archive my note"
@@ -833,11 +836,11 @@ class WorkspaceToolTests(unittest.TestCase):
 
     def test_workspace_mutations_require_verified_backend_success(self):
         conversation = self.client.post(
-            "/api/conversations", json={"first_message": "Delete the task"}
+            "/api/conversations", json={"first_message": "Delete the scheduled task"}
         ).get_json()
         calls = iter((
-            '{"ultron_tool":"delete_task","arguments":{"id":999999}}',
-            "Deleted the task.",
+            '{"ultron_tool":"delete_scheduled_task","arguments":{"id":999999}}',
+            "Deleted the scheduled task.",
             "I cannot confirm that deletion.",
         ))
 
@@ -856,7 +859,7 @@ class WorkspaceToolTests(unittest.TestCase):
             if line.startswith("data: ") and '"token"' in line
         ]
         self.assertTrue(tokens, response.data.decode())
-        self.assertIn("couldn't complete", "".join(tokens).lower())
+        self.assertIn("couldn", "".join(tokens).lower())
         self.assertNotIn("deleted", "".join(tokens).lower())
 
     def test_workspace_file_search_is_bounded_and_skips_hidden_files(self):
@@ -1096,45 +1099,45 @@ class GlobalWorkspaceTests(unittest.TestCase):
         self.assertNotIn("Editor-only file", tasks_body)
 
     def test_follow_up_can_delete_the_second_item_from_a_real_workspace_list(self):
-        first = self.client.post(
-            "/api/tasks", json={"title": "First real task"}
-        ).get_json()["task"]
-        second = self.client.post(
-            "/api/tasks", json={"title": "Second real task"}
-        ).get_json()["task"]
-        conversation = self.client.post(
-            "/api/conversations", json={"first_message": "Show my recent tasks"}
-        ).get_json()
-        with patch.object(
-            chat_blueprint.ollama, "stream_chat",
-            side_effect=AssertionError("direct task listings should not call the model"),
-        ):
-            self.client.post(
-                f"/api/conversations/{conversation['id']}/stream",
-                json={}, buffered=True,
-            )
+        def create_scheduled(title):
+            return self.client.post("/api/scheduled-tasks", json={
+                "title": title,
+                "instruction": "Review project progress",
+                "schedule_type": "interval",
+                "schedule": {"interval_minutes": 60},
+            }).get_json()["task"]
 
+        first = create_scheduled("First real task")
+        second = create_scheduled("Second real task")
+        conversation = self.client.post(
+            "/api/conversations",
+            json={"first_message": "Delete the second scheduled task."},
+        ).get_json()
         calls = []
 
         def fake_stream_chat(**kwargs):
             calls.append(kwargs["messages"])
             if len(calls) == 1:
-                yield json.dumps({"ultron_tool": "delete_task", "arguments": {}})
+                yield json.dumps({"ultron_tool": "read_scheduled_tasks", "arguments": {}})
+            elif len(calls) == 2:
+                yield json.dumps({
+                    "ultron_tool": "delete_scheduled_task",
+                    "arguments": {"target": "Second real task"},
+                })
             else:
-                yield "Deleted the requested task."
+                yield "Deleted the requested scheduled task."
 
         with patch.object(chat_blueprint.ollama, "stream_chat", fake_stream_chat):
             response = self.client.post(
                 f"/api/conversations/{conversation['id']}/stream",
-                json={"content": "Delete the second one"},
+                json={},
                 buffered=True,
             )
 
         self.assertEqual(response.status_code, 200)
-        tasks = self.client.get("/api/tasks").get_json()["tasks"]
-        self.assertEqual([task["id"] for task in tasks], [second["id"]])
-        self.assertNotIn(first["id"], [task["id"] for task in tasks])
-        self.assertIn("id", calls[0][-1]["content"])
+        tasks = self.client.get("/api/scheduled-tasks").get_json()["tasks"]
+        self.assertEqual([task["id"] for task in tasks], [first["id"]])
+        self.assertIn("Deleted scheduled task “Second real task”.", response.get_data(as_text=True))
 
     def test_ambiguous_reference_does_not_modify_a_record(self):
         one = execute_tool(str(Path(self.temporary.name) / "global.db"), "create_task", {
@@ -1466,7 +1469,7 @@ class ChatBehaviorTests(unittest.TestCase):
             {title: start_at for _, title, start_at in scenarios},
         )
 
-    def test_plain_language_task_request_is_saved_without_model_tool_json(self):
+    def test_incomplete_task_schedule_is_clarified_without_creating_a_task(self):
         temporary = tempfile.TemporaryDirectory()
         self.addCleanup(temporary.cleanup)
         app = create_app(
@@ -1475,31 +1478,21 @@ class ChatBehaviorTests(unittest.TestCase):
         client = app.test_client()
         conversation = client.post(
             "/api/conversations",
-            json={"first_message": "Create a task as a reminder that at 20:00 I have to clean my room."},
+            json={"first_message": "Every Friday, review my project progress."},
         ).get_json()
 
-        with patch.object(chat_blueprint.ollama, "stream_chat", side_effect=AssertionError("model should not be needed")):
+        with patch.object(
+            chat_blueprint.ollama, "stream_chat",
+            return_value=iter(["What time should I schedule that review?"]),
+        ):
             response = client.post(
                 f"/api/conversations/{conversation['id']}/stream", json={}, buffered=True
             )
 
         body = response.get_data(as_text=True)
-        tasks = client.get("/api/tasks").get_json()["tasks"]
-        self.assertEqual(len(tasks), 1)
-        self.assertEqual(tasks[0]["title"], "Clean my room")
-        self.assertEqual(tasks[0]["due_date"], date.today().isoformat())
-        self.assertEqual(tasks[0]["due_time"], "20:00")
-        self.assertIn("Added “Clean my room” to your tasks.", body)
-
-    def test_task_list_phrasing_and_month_dates_are_understood(self):
-        parsed = chat_blueprint._simple_task_request(
-            "Could you add 'Call Sam' to my task list on December 12, 2026?"
-        )
-        self.assertEqual(parsed, {"title": "Call Sam", "due_date": "2026-12-12", "due_time": None})
-        self.assertEqual(
-            chat_blueprint._simple_task_request("I need to create a task to review the plan tomorrow."),
-            {"title": "Review the plan", "due_date": (date.today() + timedelta(days=1)).isoformat(), "due_time": None},
-        )
+        self.assertIn("What time should I schedule that review?", body)
+        self.assertEqual(client.get("/api/scheduled-tasks").get_json()["tasks"], [])
+        self.assertEqual(client.get("/api/tasks").get_json()["tasks"], [])
 
     def test_chat_wont_confirm_task_until_a_tool_saves_it(self):
         temporary = tempfile.TemporaryDirectory()
@@ -1510,21 +1503,30 @@ class ChatBehaviorTests(unittest.TestCase):
         client = app.test_client()
         conversation = client.post(
             "/api/conversations",
-            json={"first_message": "Can you put a reminder in my project tasks to review my notes tomorrow?"},
+            json={"first_message": "Schedule a reminder for tomorrow at 9 AM to review my notes."},
         ).get_json()
         calls = []
 
         def fake_stream_chat(**kwargs):
             calls.append(kwargs["messages"])
             if len(calls) == 1:
-                yield "Okay, added that to your tasks."
+                yield "Okay, I scheduled that reminder."
             elif len(calls) == 2:
                 yield "I'll save that now: " + json.dumps({
-                    "ultron_tool": "create_task",
-                    "arguments": {"title": "Review my notes", "due_date": "2026-11-08"},
+                    "ultron_tool": "create_scheduled_task",
+                    "arguments": {
+                        "title": "Review my notes",
+                        "instruction": "Remind me to review my notes.",
+                        "schedule_type": "once",
+                        "schedule": {
+                            "date": (date.today() + timedelta(days=1)).isoformat(),
+                            "time": "09:00",
+                        },
+                        "timezone": "Asia/Jakarta",
+                    },
                 })
             else:
-                yield "Added the task to your list."
+                yield "Scheduled the reminder."
 
         with patch.object(chat_blueprint.ollama, "stream_chat", fake_stream_chat):
             response = client.post(
@@ -1533,12 +1535,12 @@ class ChatBehaviorTests(unittest.TestCase):
 
         body = response.get_data(as_text=True)
         self.assertEqual(len(calls), 3)
+        self.assertIn("Scheduled “Review my notes”.", body)
+        self.assertNotIn("Okay, I scheduled that reminder.", body)
         self.assertEqual(
-            [task["title"] for task in client.get("/api/tasks").get_json()["tasks"]],
+            [task["title"] for task in client.get("/api/scheduled-tasks").get_json()["tasks"]],
             ["Review my notes"],
         )
-        self.assertIn("Added the “Review my notes” task to your task list.", body)
-        self.assertNotIn("Okay, added that to your tasks.", body)
         self.assertTrue(any(
             "The user directly requested a workspace change" in message["content"]
             for message in calls[1]
@@ -1856,7 +1858,7 @@ class ChatBehaviorTests(unittest.TestCase):
         conversation = client.post(
             "/api/conversations",
             json={
-                "first_message": "Create a kite design task",
+                "first_message": "Schedule a kite design review every Friday at 9 AM.",
                 "model": "gemma3:1b",
             },
         ).get_json()
@@ -1866,9 +1868,18 @@ class ChatBehaviorTests(unittest.TestCase):
             nonlocal call_count
             captured_messages.append(kwargs["messages"])
             if call_count == 0:
-                yield json.dumps({"ultron_tool": "create_task", "arguments": {"title": "Kite design"}})
+                yield json.dumps({
+                    "ultron_tool": "create_scheduled_task",
+                    "arguments": {
+                        "title": "Kite design review",
+                        "instruction": "Review the kite design.",
+                        "schedule_type": "weekly",
+                        "schedule": {"time": "09:00", "weekdays": [4]},
+                        "timezone": "Asia/Jakarta",
+                    },
+                })
             else:
-                yield "Added the Kite design task."
+                yield "Scheduled the kite design review."
             call_count += 1
 
         with patch.object(chat_blueprint.ollama, "stream_chat", fake_stream_chat):
@@ -1880,8 +1891,8 @@ class ChatBehaviorTests(unittest.TestCase):
 
         body = response.get_data(as_text=True)
         self.assertNotIn("event: tool", body)
-        self.assertIn("Adding the task", body)
-        self.assertIn("Added the “Kite design” task", body)
+        self.assertIn("Registering the scheduled task", body)
+        self.assertIn("Scheduled “Kite design review”.", body)
         self.assertIn("event: done", body)
         self.assertNotIn('"ultron_tool"', body)
         system_prompt = next(message["content"] for message in captured_messages[0] if message["role"] == "system")
@@ -1889,8 +1900,8 @@ class ChatBehaviorTests(unittest.TestCase):
         self.assertIn("do not ask the user to follow a template", system_prompt)
         self.assertIn("never show it to the user or ask them to repeat a date that way", system_prompt)
         self.assertIn("These tool instructions are internal", system_prompt)
-        tasks = client.get("/api/tasks").get_json()["tasks"]
-        self.assertEqual([task["title"] for task in tasks], ["Kite design"])
+        tasks = client.get("/api/scheduled-tasks").get_json()["tasks"]
+        self.assertEqual([task["title"] for task in tasks], ["Kite design review"])
 
         other_conversation = client.post(
             "/api/conversations",

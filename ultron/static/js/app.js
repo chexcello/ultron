@@ -194,8 +194,33 @@ const Ultron = (() => {
     const desktop = document.getElementById("notification-desktop");
     if (!center || !toggle || !panel || !list) return;
 
+    const notificationTarget = new URLSearchParams(window.location.search).get("notification");
+    let notificationTargetHandled = false;
     let loading = false;
-    const notified = new Set();
+    let refreshTimer = null;
+    let markdownLoadPromise = null;
+    let notified = new Set();
+    try {
+      const saved = JSON.parse(localStorage.getItem("ultron-notified-notifications") || "[]");
+      if (Array.isArray(saved)) notified = new Set(saved.filter((item) => typeof item === "string"));
+    } catch {
+      localStorage.removeItem("ultron-notified-notifications");
+    }
+    const ensureMarkdown = () => {
+      if (window.UltronMarkdown) return Promise.resolve();
+      if (markdownLoadPromise) return markdownLoadPromise;
+      markdownLoadPromise = new Promise((resolve, reject) => {
+        const script = document.createElement("script");
+        script.src = "/static/js/markdown.js?v=4";
+        script.onload = resolve;
+        script.onerror = () => reject(new Error("Markdown rendering could not be loaded."));
+        document.head.appendChild(script);
+      }).catch((error) => {
+        markdownLoadPromise = null;
+        throw error;
+      });
+      return markdownLoadPromise;
+    };
     const updateCount = (unread) => {
       count.textContent = unread > 99 ? "99+" : String(unread);
       count.hidden = unread < 1;
@@ -212,25 +237,31 @@ const Ultron = (() => {
         return;
       }
       notifications.forEach((item) => {
-        const link = document.createElement("a");
-        link.className = `notification-item${item.read_at ? "" : " is-unread"}`;
-        link.href = item.href;
+        const card = document.createElement("article");
+        card.className = `notification-item${item.read_at ? "" : " is-unread"}`;
+        card.dataset.notificationId = String(item.id);
+        const heading = document.createElement("div");
+        heading.className = "notification-item__head";
         const title = document.createElement("strong");
-        title.textContent = item.title;
-        const message = document.createElement("span");
-        message.textContent = item.message;
+        title.textContent = item.task_title || item.title;
+        const status = document.createElement("span");
+        status.className = "notification-item__status";
+        status.textContent = item.source_type === "task"
+          ? item.title.replace(/^Scheduled task\s*/i, "")
+          : "Reminder";
+        heading.append(title, status);
+        const message = document.createElement("div");
+        message.className = "notification-item__summary";
+        const summary = item.summary || item.message || "";
+        if (window.UltronMarkdown) {
+          window.UltronMarkdown.render(message, summary, { images: false });
+        } else {
+          message.textContent = summary;
+        }
         const meta = document.createElement("small");
         meta.textContent = `${item.source_type} · ${item.due_at}`;
-        link.append(title, message, meta);
-        link.addEventListener("click", async (event) => {
-          event.preventDefault();
-          try {
-            await api(item.read_url || `/api/notifications/${item.id}/read`, { method: "POST" });
-          } finally {
-            window.location.assign(link.href);
-          }
-        });
-        list.appendChild(link);
+        card.append(heading, message, meta);
+        list.appendChild(card);
       });
     };
 
@@ -238,17 +269,58 @@ const Ultron = (() => {
       if (loading) return;
       loading = true;
       try {
-        const result = await api("/api/notifications");
-        render(result.notifications || []);
+        const targetQuery = /^\d+$/.test(notificationTarget || "")
+          ? `?notification=${encodeURIComponent(notificationTarget)}`
+          : "";
+        const result = await api(`/api/notifications${targetQuery}`);
+        const notifications = result.notifications || [];
+        if (notifications.length && !window.UltronMarkdown) {
+          try {
+            await ensureMarkdown();
+          } catch (error) {
+            console.error(error);
+          }
+        }
+        render(notifications);
         updateCount(result.unread || 0);
+        if (notificationTarget && !notificationTargetHandled) {
+          panel.hidden = false;
+          toggle.setAttribute("aria-expanded", "true");
+          const targetCard = [...list.querySelectorAll(".notification-item")]
+            .find((card) => card.dataset.notificationId === notificationTarget);
+          if (targetCard) {
+            targetCard.classList.add("is-targeted");
+            targetCard.scrollIntoView({ block: "nearest" });
+          }
+          notificationTargetHandled = true;
+        }
         if (notify) {
           (result.new || []).forEach((item) => {
             const notificationKey = `${item.source_type}:${item.id}`;
             if (notified.has(notificationKey)) return;
             notified.add(notificationKey);
+            localStorage.setItem(
+              "ultron-notified-notifications",
+              JSON.stringify([...notified].slice(-100)),
+            );
             toast(`${item.title}: ${item.message}`, "success");
             if (window.Notification && Notification.permission === "granted" && localStorage.getItem("ultron-desktop-notifications") === "1") {
-              new Notification(item.title, { body: item.message, tag: `ultron-${notificationKey}` });
+              const logo = document.querySelector('link[rel="icon"]')?.href || "/static/img/favicon.svg";
+              const desktopNotification = new Notification(item.task_title || item.title, {
+                body: item.message,
+                tag: `ultron-${notificationKey}`,
+                icon: logo,
+                badge: logo,
+              });
+              desktopNotification.onclick = async () => {
+                window.focus();
+                desktopNotification.close();
+                try {
+                  await api(item.read_url || `/api/notifications/${item.id}/read`, { method: "POST" });
+                } finally {
+                  window.location.assign(item.href);
+                }
+              };
             }
           });
         }
@@ -300,8 +372,20 @@ const Ultron = (() => {
         desktop.textContent = "Desktop notifications enabled";
       }
     }
+    const scheduleRefresh = () => {
+      window.clearTimeout(refreshTimer);
+      refreshTimer = window.setTimeout(() => {
+        refresh(!notificationTarget);
+        scheduleRefresh();
+      }, document.hidden ? 30000 : 5000);
+    };
+    document.addEventListener("visibilitychange", () => {
+      if (!document.hidden) refresh();
+      scheduleRefresh();
+    });
+    window.addEventListener("focus", () => refresh());
     refresh();
-    window.setInterval(() => refresh(), 60000);
+    scheduleRefresh();
   }
 
   document.addEventListener("DOMContentLoaded", () => {

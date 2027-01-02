@@ -111,5 +111,7 @@ def create_app(test_config=None):
     # Periodic evolution analysis runs in its own thread and never in the chat path.
     from .services import evolution
     evolution.start_worker(app)
+    from .services import task_scheduler
+    task_scheduler.start_worker(app)
 
     return app

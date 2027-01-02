@@ -1,0 +1,158 @@
+{% extends "base.html" %}
+{% from "components/icons.html" import icon %}
+
+{% block head %}
+<link rel="stylesheet" href="{{ url_for('static', filename='css/tasks.css', v=7) }}">
+{% endblock %}
+
+{% block content %}
+{% set task_counts = namespace(active=0) %}
+{% for task in scheduled_tasks %}
+  {% if task.current_run_status in ['queued', 'running', 'retrying'] or task.state == 'active' %}
+    {% set task_counts.active = task_counts.active + 1 %}
+  {% endif %}
+{% endfor %}
+<section class="page-head tasks-head">
+  <div>
+    <span class="label label--muted">WORKSPACE / AUTOMATION</span>
+    <h1 class="page-head__title">Tasks<span class="accent">.</span></h1>
+    <p class="page-head__desc">Schedule background work, track its progress, and review results and execution history.</p>
+  </div>
+  <div class="page-head__actions"><span class="count-badge" id="task-count">{{ scheduled_tasks|length }} {{ 'TASK' if scheduled_tasks|length == 1 else 'TASKS' }} · {{ task_counts.active }} ACTIVE</span></div>
+</section>
+
+<section class="task-layout" id="scheduled-tasks-app">
+  <section class="panel task-create">
+      <header class="task-section-head">
+        <div><span class="label label--muted">TASK BUILDER</span><h2 id="task-form-title">Create scheduled task</h2></div>
+        <button class="btn btn--small" id="task-form-reset" type="button" hidden>Cancel edit</button>
+      </header>
+      <form id="scheduled-task-form" novalidate>
+        <div class="task-form-grid">
+          <label class="field"><span>Task title</span><input class="input" name="title" maxlength="160" placeholder="Morning AI briefing" required></label>
+          <label class="field"><span>Repeat</span><select class="select" name="schedule_type" id="task-frequency">
+            <option value="once">One time</option><option value="daily">Every day</option>
+            <option value="weekly">Every week</option><option value="monthly">Every month</option>
+            <option value="interval">Custom interval</option>
+          </select></label>
+          <label class="field task-date-field"><span>Run date</span>
+            <div class="task-picker-control">
+              <input class="input" type="text" name="date" value="{{ today_value }}" required readonly aria-haspopup="dialog" aria-expanded="false" aria-controls="task-date-picker">
+              <button class="task-picker-trigger" type="button" aria-label="Choose run date" data-picker-open="date">{{ icon('calendar', 15) }}</button>
+              <div class="task-picker task-date-picker" id="task-date-picker" role="dialog" aria-label="Choose run date" hidden>
+                <header class="task-picker__header">
+                  <button type="button" data-date-month="-1" aria-label="Previous month">‹</button>
+                  <strong data-date-month-label></strong>
+                  <button type="button" data-date-month="1" aria-label="Next month">›</button>
+                </header>
+                <div class="task-date-weekdays" aria-hidden="true">
+                  <span>M</span><span>T</span><span>W</span><span>T</span><span>F</span><span>S</span><span>S</span>
+                </div>
+                <div class="task-date-days" data-date-days></div>
+                <footer><button type="button" data-date-today>Today</button></footer>
+              </div>
+            </div>
+          </label>
+          <label class="field task-time-field"><span>Local time</span>
+            <div class="task-picker-control">
+              <input class="input" type="text" name="time" value="07:00" required readonly aria-haspopup="dialog" aria-expanded="false" aria-controls="task-time-picker">
+              <button class="task-picker-trigger" type="button" aria-label="Choose local time" data-picker-open="time">{{ icon('clock', 15) }}</button>
+              <div class="task-picker task-time-picker" id="task-time-picker" role="dialog" aria-label="Choose local time" hidden>
+                <header class="task-picker__header"><strong>Choose a time</strong><span>24-hour clock</span></header>
+                <div class="task-time-columns">
+                  <section><span>HOUR</span><div class="task-time-options" data-time-hours></div></section>
+                  <section><span>MINUTE</span><div class="task-time-options" data-time-minutes></div></section>
+                </div>
+                <footer><button type="button" data-time-done>Use time</button></footer>
+              </div>
+            </div>
+          </label>
+          <label class="field task-weekday-field" hidden><span>Weekdays</span><select class="select" name="weekdays" multiple size="4">
+            <option value="0">Monday</option><option value="1">Tuesday</option><option value="2">Wednesday</option>
+            <option value="3">Thursday</option><option value="4" selected>Friday</option>
+            <option value="5">Saturday</option><option value="6">Sunday</option>
+          </select></label>
+          <label class="field task-monthday-field" hidden><span>Day of month</span><input class="input" type="number" name="day" min="1" max="31" value="1"></label>
+          <label class="field task-interval-field" hidden><span>Interval in minutes (5–525600)</span><input class="input" type="number" name="interval_minutes" min="5" max="525600" value="60"></label>
+          <label class="field"><span>Timezone</span><select class="select" name="timezone">
+            <option value="Asia/Jakarta" selected>Asia/Jakarta</option><option value="UTC">UTC</option>
+            <option value="America/Los_Angeles">America/Los_Angeles</option>
+            <option value="America/New_York">America/New_York</option>
+            <option value="Europe/London">Europe/London</option><option value="Asia/Tokyo">Asia/Tokyo</option>
+          </select></label>
+        </div>
+        <label class="field task-instruction"><span>What should ULTRON do?</span><textarea class="input" name="instruction" rows="3" maxlength="4000" placeholder="Research the latest AI news and prepare a cited briefing." required></textarea></label>
+        <div class="task-form-foot"><span>Runs locally. External actions and destructive workspace changes are not performed automatically.</span><button class="btn btn--primary" type="submit" id="task-submit">{{ icon('plus', 14) }} Create task</button></div>
+      </form>
+  </section>
+
+  <section class="task-automations">
+      <header class="task-section-head">
+        <div><span class="label label--muted">BACKGROUND WORK</span><h2>Scheduled tasks</h2></div>
+        <span class="task-refresh" id="task-refresh-state" aria-live="polite">Live status</span>
+      </header>
+      <nav class="task-filters" aria-label="Filter scheduled tasks">
+        <button class="is-active" type="button" data-task-filter="all">All</button>
+        <button type="button" data-task-filter="active">Active</button>
+        <button type="button" data-task-filter="running">Running</button>
+        <button type="button" data-task-filter="paused">Paused</button>
+        <button type="button" data-task-filter="completed">Completed</button>
+        <button type="button" data-task-filter="failed">Failed</button>
+      </nav>
+      <div class="task-card-list" id="scheduled-task-list" aria-live="polite">
+        {% if scheduled_tasks %}
+          {% set weekday_names = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'] %}
+          {% for task in scheduled_tasks %}
+            {% set status = 'running' if task.current_run_status in ['queued', 'running', 'retrying'] else task.state %}
+            <article class="panel task-card" data-task-id="{{ task.id }}" data-status="{{ status }}">
+              <div class="task-card__head">
+                <div class="task-card__title"><h3>{{ task.title }}</h3><p>{{ task.instruction }}</p></div>
+                <span class="task-state task-state--{{ status }}">{{ 'In progress' if status == 'running' else status|capitalize }}</span>
+              </div>
+              <div class="task-card__meta">
+                <span>
+                  {% if task.schedule_type == 'once' %}One time
+                  {% elif task.schedule_type == 'daily' %}Daily at {{ task.schedule.time }}
+                  {% elif task.schedule_type == 'weekly' %}
+                    {% for day in task.schedule.weekdays %}{{ weekday_names[day] }}{% if not loop.last %}, {% endif %}{% endfor %} at {{ task.schedule.time }}
+                  {% elif task.schedule_type == 'monthly' %}Monthly on day {{ task.schedule.day }} at {{ task.schedule.time }}
+                  {% else %}Every {{ task.schedule.interval_minutes }} minutes{% endif %}
+                </span>
+                <span data-task-next="{{ task.next_run_at or '' }}">
+                  {% if task.next_run_at %}Next: {{ task.next_run_at|task_datetime(task.timezone) }}
+                  {% elif task.state == 'completed' %}No future runs
+                  {% else %}Next run is not set{% endif %}
+                </span>
+                <span>{{ task.timezone }}</span>
+                {% if task.last_run_at %}<span data-task-last-run>Last run: {{ task.last_run_at|task_datetime('UTC') }}</span>{% endif %}
+              </div>
+              {% if status == 'running' and task.current_progress %}<div class="task-card__progress">{{ task.current_progress }}</div>{% endif %}
+              <div class="task-card__actions">
+                <button class="btn btn--small" type="button" data-action="run-now">Run now</button>
+                {% if task.state == 'paused' %}
+                  <button class="btn btn--small" type="button" data-action="resume">Resume</button>
+                {% elif task.state == 'active' %}
+                  <button class="btn btn--small" type="button" data-action="pause">Pause</button>
+                {% endif %}
+                <button class="btn btn--small" type="button" data-action="edit">Edit</button>
+                {% if status == 'running' %}<button class="btn btn--small" type="button" data-action="cancel">Cancel run</button>{% endif %}
+                <button class="btn btn--small btn--danger" type="button" data-action="delete">Delete</button>
+              </div>
+              <details class="task-card__history">
+                <summary>Execution history</summary>
+                <div class="task-card__history-list"></div>
+              </details>
+            </article>
+          {% endfor %}
+        {% else %}
+          <div class="panel task-empty">No scheduled tasks yet.</div>
+        {% endif %}
+      </div>
+  </section>
+</section>
+{% endblock %}
+
+{% block scripts %}
+<script id="scheduled-tasks-initial" type="application/json">{{ scheduled_tasks|tojson }}</script>
+<script src="{{ url_for('static', filename='js/tasks.js', v=9) }}" defer></script>
+{% endblock %}

@@ -1,10 +1,14 @@
 """Validated, application-scoped tools exposed to the local assistant."""
 
 import json
+import logging
 import os
 import re
 import sqlite3
 import subprocess
+import tempfile
+import threading
+import time
 from datetime import datetime, timedelta
 from pathlib import Path
 
@@ -33,6 +37,32 @@ WORKSPACE_IGNORED_DIRECTORIES = frozenset(
     {".git", ".venv", "node_modules", "__pycache__", "instance", "build", "dist"}
 )
 DEFAULT_WORKSPACE_ROOT = Path(__file__).resolve().parents[2]
+
+FILESYSTEM_TOOLS = frozenset({
+    "search_workspace", "read_local_file", "create_local_file", "list_directory",
+    "find_files", "search_files", "read_file", "write_file", "edit_file",
+    "run_command", "git_status", "git_diff", "git_log", "git_show",
+    "git_branch", "git_stage", "git_commit",
+})
+READ_ONLY_TOOLS = frozenset({
+    "list_documents", "read_document", "read_tasks", "read_projects",
+    "read_settings", "read_reports", "read_calendar_events", "read_memory",
+    "read_memories", "read_notes", "read_note", "read_experiences",
+    "read_learning_history", "search_library", "read_scheduled_tasks",
+    "read_scheduled_task_runs", "search_workspace", "read_local_file",
+    "list_directory", "find_files", "search_files", "read_file",
+    "git_status", "git_diff", "git_log", "git_show", "web_search",
+    "fetch_webpage",
+})
+SCHEDULED_TASK_TOOLS = (
+    "read_scheduled_tasks", "read_scheduled_task_runs", "create_scheduled_task",
+    "update_scheduled_task", "pause_scheduled_task", "resume_scheduled_task",
+    "run_scheduled_task_now", "cancel_scheduled_task_run",
+    "retry_scheduled_task_run", "delete_scheduled_task",
+)
+_MAX_SQLITE_ATTEMPTS = 2
+
+logger = logging.getLogger(__name__)
 
 
 class ToolError(ValueError):
@@ -1103,6 +1133,50 @@ def _fetch_webpage(db, arguments):
     return {"source": "web_fetch", "url": url, "ok": True, "text": res["text"], "content": res["text"]}
 
 
+_file_locks_guard = threading.Lock()
+_file_locks = {}
+
+
+def _file_lock(target):
+    """Return one lock per canonical file so read-modify-write stays ordered."""
+    key = str(target)
+    with _file_locks_guard:
+        lock = _file_locks.get(key)
+        if lock is None:
+            lock = threading.Lock()
+            _file_locks[key] = lock
+        return lock
+
+
+def _atomic_write_text(target, content):
+    """Write a workspace file without leaving a half-written file on failure."""
+    target.parent.mkdir(parents=True, exist_ok=True)
+    handle = None
+    temporary = None
+    try:
+        handle = tempfile.NamedTemporaryFile(
+            "w", encoding="utf-8", dir=target.parent,
+            prefix=f".{target.name}.", suffix=".tmp", delete=False,
+        )
+        temporary = Path(handle.name)
+        handle.write(content)
+        handle.flush()
+        os.fsync(handle.fileno())
+        handle.close()
+        handle = None
+        os.replace(temporary, target)
+    except OSError as error:
+        raise ToolError(f"Could not write file: {error}") from error
+    finally:
+        if handle is not None:
+            handle.close()
+        if temporary is not None and temporary.exists():
+            try:
+                temporary.unlink()
+            except OSError:
+                pass
+
+
 def _safe_file_target(rel_path, workspace_root):
     root = Path(workspace_root or DEFAULT_WORKSPACE_ROOT).resolve()
     clean_path = (rel_path or "").strip().lstrip("/" + chr(92))
@@ -1147,19 +1221,16 @@ def _create_local_file(db, arguments, workspace_root):
     target, root = _safe_file_target(path_str, workspace_root)
     if target.suffix.lower() not in WORKSPACE_TEXT_EXTENSIONS:
         raise ToolError(f"Unsupported file extension '{target.suffix}'.")
-    if target.exists():
-        return {
-            "path": target.relative_to(root).as_posix(),
-            "exists": True,
-            "requires_user_approval": True,
-            "proposal": {"path": target.relative_to(root).as_posix(), "content": content},
-            "note": "File already exists. User confirmation required to overwrite.",
-        }
-    try:
-        target.parent.mkdir(parents=True, exist_ok=True)
-        target.write_text(content, encoding="utf-8")
-    except OSError as error:
-        raise ToolError(f"Could not create file: {error}")
+    with _file_lock(target):
+        if target.exists():
+            return {
+                "path": target.relative_to(root).as_posix(),
+                "exists": True,
+                "requires_user_approval": True,
+                "proposal": {"path": target.relative_to(root).as_posix(), "content": content},
+                "note": "File already exists. User confirmation required to overwrite.",
+            }
+        _atomic_write_text(target, content)
     return {
         "path": target.relative_to(root).as_posix(),
         "created": True,
@@ -1231,7 +1302,10 @@ def _find_files(db, arguments, workspace_root):
                 continue
             scanned += 1
             relative = (current / filename).relative_to(workspace)
-            if relative.match(pattern) or relative.name == pattern:
+            matches = relative.match(pattern) or relative.name == pattern
+            if not matches and pattern.startswith("**/"):
+                matches = relative.match(pattern[3:])
+            if matches:
                 files.append(relative.as_posix())
                 if len(files) >= 200:
                     return {"path": root.relative_to(workspace).as_posix() or ".", "files": files, "truncated": True}
@@ -1310,11 +1384,8 @@ def _write_project_file(db, arguments, workspace_root):
     target, root = _project_path(path_str, workspace_root)
     if target.suffix.lower() not in WORKSPACE_TEXT_EXTENSIONS:
         raise ToolError(f"Unsupported file extension '{target.suffix}'.")
-    try:
-        target.parent.mkdir(parents=True, exist_ok=True)
-        target.write_text(content, encoding="utf-8")
-    except OSError as error:
-        raise ToolError(f"Could not write file: {error}") from error
+    with _file_lock(target):
+        _atomic_write_text(target, content)
     return {"path": target.relative_to(root).as_posix(), "bytes_written": len(content.encode("utf-8"))}
 
 
@@ -1329,20 +1400,18 @@ def _edit_project_file(db, arguments, workspace_root):
     if not old_text:
         raise ToolError("Old text cannot be empty.")
     new_text = _content(args["new_text"], 200_000)
-    try:
-        content = target.read_text(encoding="utf-8", errors="replace")
-    except OSError as error:
-        raise ToolError(f"Could not read file: {error}") from error
-    count = content.count(old_text)
-    if not count:
-        raise ToolError("The exact old text was not found; the file was not changed.")
-    if count > 1 and args.get("replace_all") is not True:
-        raise ToolError(f"The text occurs {count} times; provide a more specific snippet or request replace_all.")
-    updated = content.replace(old_text, new_text) if args.get("replace_all") else content.replace(old_text, new_text, 1)
-    try:
-        target.write_text(updated, encoding="utf-8")
-    except OSError as error:
-        raise ToolError(f"Could not edit file: {error}") from error
+    with _file_lock(target):
+        try:
+            content = target.read_text(encoding="utf-8", errors="replace")
+        except OSError as error:
+            raise ToolError(f"Could not read file: {error}") from error
+        count = content.count(old_text)
+        if not count:
+            raise ToolError("The exact old text was not found; the file was not changed.")
+        if count > 1 and args.get("replace_all") is not True:
+            raise ToolError(f"The text occurs {count} times; provide a more specific snippet or request replace_all.")
+        updated = content.replace(old_text, new_text) if args.get("replace_all") else content.replace(old_text, new_text, 1)
+        _atomic_write_text(target, updated)
     return {"path": target.relative_to(root).as_posix(), "replacements": count if args.get("replace_all") else 1}
 
 
@@ -1650,9 +1719,11 @@ def _resolve_action_reference(db, name, arguments, context_items, user_text):
         return arguments
     item_type, table, label_column, condition = target
     args = dict(arguments) if isinstance(arguments, dict) else arguments
-    if name == "read_document" and isinstance(args, dict) and args.get("include_archived") is True:
+    if not isinstance(args, dict):
+        return arguments
+    if name == "read_document" and args.get("include_archived") is True:
         condition = None
-    has_id = isinstance(args, dict) and "id" in args
+    has_id = "id" in args
 
     selector_key = next(
         (key for key in ("target", "target_title", "record_title", "query") if key in args),
@@ -1725,6 +1796,20 @@ def _resolve_action_reference(db, name, arguments, context_items, user_text):
             if selected.get("type") != item_type:
                 raise ToolError(f"The referenced item is a {selected.get('type')}, not a {item_type}.")
             args["id"] = selected.get("id")
+    if "id" in args:
+        # The model may send an id together with a title/target selector. Once
+        # the record is known, drop selector keys that the handler would reject
+        # as unsupported arguments.
+        for key in ("target", "target_title", "record_title", "query"):
+            args.pop(key, None)
+        title_is_field = name in {
+            "update_note", "edit_document", "update_report", "update_task",
+            "update_calendar_event", "update_experience",
+        }
+        if not title_is_field:
+            args.pop("title", None)
+        if name in {"delete_project", "archive_project", "restore_project"}:
+            args.pop("name", None)
     return args
 
 
@@ -1806,6 +1891,148 @@ _TOOL_HANDLERS = {
 }
 
 
+_SCHEDULED_TASK_ARGUMENTS = {
+    "read_scheduled_tasks": ({"query", "state", "limit"}, ()),
+    "read_scheduled_task_runs": ({"id", "target", "query", "limit"}, ()),
+    "create_scheduled_task": (
+        {"title", "instruction", "schedule_type", "schedule", "timezone"},
+        ("title", "instruction", "schedule_type", "schedule"),
+    ),
+    "update_scheduled_task": (
+        {"id", "target", "query", "title", "instruction", "schedule_type", "schedule", "timezone"},
+        (),
+    ),
+    "pause_scheduled_task": ({"id", "target", "query"}, ()),
+    "resume_scheduled_task": ({"id", "target", "query"}, ()),
+    "run_scheduled_task_now": ({"id", "target", "query"}, ()),
+    "cancel_scheduled_task_run": ({"id", "target", "query"}, ()),
+    "retry_scheduled_task_run": ({"run_id", "id", "target", "query"}, ("run_id",)),
+    "delete_scheduled_task": ({"id", "target", "query"}, ()),
+}
+
+
+def _resolve_scheduled_task(arguments, database_path):
+    from . import task_scheduler
+
+    raw_id = arguments.get("id")
+    if raw_id is not None:
+        if isinstance(raw_id, bool):
+            raise ToolError("Task id must be a number.")
+        try:
+            task = task_scheduler.get_task(database_path, int(raw_id))
+        except (TypeError, ValueError) as error:
+            raise ToolError("Task id must be a number.") from error
+        if task is None:
+            raise ToolError("Scheduled task not found.")
+        return task
+    target = str(arguments.get("target") or arguments.get("query") or "").strip().casefold()
+    if not target:
+        raise ToolError("Specify a task title or id.")
+    matches = [
+        task for task in task_scheduler.list_tasks(database_path)
+        if target in task["title"].casefold()
+    ]
+    if len(matches) > 1:
+        raise ToolError("More than one task matches; use its full title.")
+    if not matches:
+        raise ToolError(f"No scheduled task matches “{target}”.")
+    return matches[0]
+
+
+def _execute_scheduled_task_engine(tool_name, arguments, database_path):
+    from . import task_scheduler
+
+    allowed, required = _SCHEDULED_TASK_ARGUMENTS[tool_name]
+    args = _arguments(arguments, allowed, required)
+    try:
+        if tool_name == "read_scheduled_tasks":
+            query = _text(args.get("query", ""), "Search query", 200).casefold()
+            state = _text(args.get("state", ""), "Task state", 40).casefold()
+            tasks = task_scheduler.list_tasks(database_path)
+            if state:
+                tasks = [
+                    task for task in tasks
+                    if task["state"] == state or task["current_run_status"] == state
+                ]
+            if query:
+                tasks = [
+                    task for task in tasks
+                    if query in task["title"].casefold()
+                    or query in task["instruction"].casefold()
+                ]
+            return {"tasks": tasks[: _limit(args, "limit", 20, 100)]}
+
+        if tool_name == "create_scheduled_task":
+            task = task_scheduler.create_task(
+                database_path,
+                args.get("title"),
+                args.get("instruction"),
+                args.get("schedule_type"),
+                args.get("schedule"),
+                args.get("timezone") or task_scheduler.DEFAULT_TIMEZONE,
+            )
+            return {"task": task}
+
+        if tool_name == "update_scheduled_task" and not any(
+            key in args
+            for key in ("title", "instruction", "schedule_type", "schedule", "timezone")
+        ):
+            raise ToolError("Provide at least one task field to update.")
+
+        task = _resolve_scheduled_task(args, database_path)
+        task_id = task["id"]
+        if tool_name == "read_scheduled_task_runs":
+            return {
+                "task": task,
+                "runs": task_scheduler.list_runs(
+                    database_path, task_id, _limit(args, "limit", 20, 100)
+                ),
+            }
+        if tool_name == "update_scheduled_task":
+            values = {
+                key: args[key]
+                for key in ("title", "instruction", "schedule_type", "schedule", "timezone")
+                if key in args
+            }
+            return {"task": task_scheduler.update_task(database_path, task_id, values)}
+        if tool_name == "pause_scheduled_task":
+            return {"task": task_scheduler.set_task_state(database_path, task_id, "paused")}
+        if tool_name == "resume_scheduled_task":
+            return {"task": task_scheduler.set_task_state(database_path, task_id, "active")}
+        if tool_name == "run_scheduled_task_now":
+            return {
+                "task": task,
+                "run": task_scheduler.run_now(database_path, task_id),
+            }
+        if tool_name == "cancel_scheduled_task_run":
+            updated = task_scheduler.cancel_current_run(database_path, task_id)
+            if updated is None:
+                raise ToolError("This task has no active run to cancel.")
+            return {"task": updated}
+        if tool_name == "delete_scheduled_task":
+            deleted = task_scheduler.delete_task(database_path, task_id)
+            if not deleted:
+                raise ToolError("Scheduled task not found.")
+            return {"deleted": True, "title": task["title"]}
+        if tool_name == "retry_scheduled_task_run":
+            run_id = args["run_id"]
+            if isinstance(run_id, bool):
+                raise ToolError("Run id must be an integer.")
+            try:
+                run_id = int(run_id)
+            except (TypeError, ValueError) as error:
+                raise ToolError("Run id must be an integer.") from error
+            updated = task_scheduler.retry_run(database_path, task_id, run_id)
+            if updated is None:
+                raise ToolError("Task run not found.")
+            return {"task": updated, "run": task_scheduler.get_run(database_path, task_id, run_id)}
+    except ToolError:
+        raise
+    except (ValueError, TypeError, KeyError) as error:
+        raise ToolError(str(error)) from error
+    raise ToolError("Scheduled-task tool is unavailable.")
+
+
 def _normalize_tool_name(raw_name):
     normalized = re.sub(r"[\s-]+", "_", (raw_name or "").strip().lower())
     aliases = {
@@ -1860,9 +2087,24 @@ def _normalize_tool_name(raw_name):
     return normalized
 
 
-def parse_tool_call(text, fallback_query=None):
+def parse_tool_call(text, fallback_query=None, allowed_names=None):
     """Parse a structured tool call, including common small-model variants."""
     candidate = (text or "").strip()
+    known_names = set(_TOOL_HANDLERS)
+    known_names.update(
+        name for name in (allowed_names or ()) if isinstance(name, str)
+    )
+
+    def normalize_allowed_name(raw_name):
+        normalized = _normalize_tool_name(raw_name)
+        if normalized in known_names:
+            return normalized
+        compact = normalized.replace("_", "").casefold()
+        return next(
+            (name for name in known_names if name.replace("_", "").casefold() == compact),
+            None,
+        )
+
     function_match = re.search(
         r"<function\s+name\s*=\s*([\"'])([^\"']+)\1\s*(?:>([\s\S]*?)</function\s*>|/\s*>)",
         candidate,
@@ -1900,14 +2142,14 @@ def parse_tool_call(text, fallback_query=None):
             re.IGNORECASE,
         )
         if function_match:
-            raw_name = _normalize_tool_name(function_match.group(1))
+            raw_name = normalize_allowed_name(function_match.group(1))
             arguments = _parse_function_args(function_match.group(2) or "")
-            if raw_name in _TOOL_HANDLERS:
+            if raw_name:
                 return raw_name, arguments
     if function_match and function_match.lastindex >= 3:
-        raw_name = _normalize_tool_name(function_match.group(2))
+        raw_name = normalize_allowed_name(function_match.group(2))
         arguments = _parse_function_args(function_match.group(3) or "")
-        if raw_name in _TOOL_HANDLERS:
+        if raw_name:
             return raw_name, arguments
     if candidate.startswith("```") and candidate.endswith("```"):
         lines = candidate.splitlines()
@@ -2032,7 +2274,9 @@ def parse_tool_call(text, fallback_query=None):
     )
     if not isinstance(raw_name, str):
         return None
-    name = _normalize_tool_name(raw_name)
+    name = normalize_allowed_name(raw_name)
+    if not name:
+        return None
     argument_key = next((key for key in ("arguments", "parameters", "args", "input") if key in payload), None)
     if argument_key is not None:
         arguments = payload[argument_key]
@@ -2041,7 +2285,7 @@ def parse_tool_call(text, fallback_query=None):
         arguments = {key: value for key, value in payload.items() if key not in name_keys}
     if name in {"web_search", "search_workspace"} and arguments == {} and fallback_query:
         return name, {"query": fallback_query.strip()}
-    if not isinstance(name, str) or name not in _TOOL_HANDLERS:
+    if not isinstance(name, str) or name not in known_names:
         return None
     if not isinstance(arguments, dict):
         return None
@@ -2052,39 +2296,73 @@ def execute_tool(
     database_path, name, arguments, workspace_root=None,
     context_items=None, user_text="",
 ):
-    """Execute one allow-listed tool on a private SQLite connection."""
-    handler = _TOOL_HANDLERS.get(name)
-    if handler is None:
+    """Run one allow-listed workspace tool through the shared engine.
+
+    Every tool gets the same argument check, reference resolution, transaction
+    handling, retry rule for read-only calls, and error reporting. Unknown or
+    unsafe arguments never reach a handler, and a failed call never leaves a
+    partial database change.
+    """
+    if not isinstance(name, str) or not name:
         raise ToolError("Unknown workspace tool.")
-    connection = sqlite3.connect(database_path, timeout=15)
-    connection.row_factory = sqlite3.Row
-    connection.execute("PRAGMA foreign_keys = ON")
-    try:
-        arguments = _resolve_action_reference(
-            connection, name, arguments, context_items, user_text
-        )
-        project_tools = {
-            "search_workspace", "read_local_file", "create_local_file", "list_directory", "find_files",
-            "search_files", "read_file", "write_file", "edit_file", "run_command", "git_status",
-            "git_diff", "git_log", "git_show", "git_branch", "git_stage", "git_commit",
-        }
-        if name in project_tools:
-            result = handler(connection, arguments, workspace_root)
-        else:
-            result = handler(connection, arguments)
-        connection.commit()
-        if name == "update_settings":
-            from ..helpers import clear_settings_cache
-            clear_settings_cache()
-        return result
-    except ToolError:
-        connection.rollback()
-        raise
-    except sqlite3.Error as error:
-        connection.rollback()
-        raise ToolError("The workspace database could not complete that action.") from error
-    finally:
-        connection.close()
+    scheduled = name in SCHEDULED_TASK_TOOLS
+    handler = None if scheduled else _TOOL_HANDLERS.get(name)
+    if not scheduled and handler is None:
+        raise ToolError("Unknown workspace tool.")
+    if arguments is None:
+        arguments = {}
+    if not isinstance(arguments, dict):
+        raise ToolError("Tool arguments must be a JSON object.")
+    attempts = _MAX_SQLITE_ATTEMPTS if name in READ_ONLY_TOOLS else 1
+    for attempt in range(attempts):
+        connection = None
+        try:
+            if scheduled:
+                return _execute_scheduled_task_engine(name, arguments, database_path)
+            connection = sqlite3.connect(database_path, timeout=15)
+            connection.row_factory = sqlite3.Row
+            connection.execute("PRAGMA foreign_keys = ON")
+            connection.execute("PRAGMA busy_timeout = 15000")
+            arguments = _resolve_action_reference(
+                connection, name, arguments, context_items, user_text
+            )
+            if not isinstance(arguments, dict):
+                raise ToolError("Tool arguments must be a JSON object.")
+            if name in FILESYSTEM_TOOLS:
+                result = handler(connection, arguments, workspace_root)
+            else:
+                result = handler(connection, arguments)
+            connection.commit()
+            if name == "update_settings":
+                from ..helpers import clear_settings_cache
+                clear_settings_cache()
+            return result
+        except ToolError:
+            if connection is not None:
+                connection.rollback()
+            raise
+        except sqlite3.OperationalError as error:
+            if connection is not None:
+                connection.rollback()
+            message = str(error).lower()
+            if attempt + 1 < attempts and ("locked" in message or "busy" in message):
+                time.sleep(0.1)
+                continue
+            raise ToolError("The workspace database could not complete that action.") from error
+        except sqlite3.Error as error:
+            if connection is not None:
+                connection.rollback()
+            raise ToolError("The workspace database could not complete that action.") from error
+        except Exception as error:
+            if connection is not None:
+                connection.rollback()
+            logger.exception("Workspace tool %s failed unexpectedly", name)
+            raise ToolError(
+                "The workspace tool failed unexpectedly. No change was confirmed."
+            ) from error
+        finally:
+            if connection is not None:
+                connection.close()
 
 
 def compact_tool_result(result):

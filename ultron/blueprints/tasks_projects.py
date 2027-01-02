@@ -1,21 +1,87 @@
 """Task and project workspace pages and APIs."""
 
+import re
 from datetime import datetime
+from zoneinfo import ZoneInfo
 
-from flask import Blueprint, jsonify, render_template, request
+from flask import Blueprint, abort, current_app, jsonify, redirect, render_template, request, url_for
 
 from ..db import get_db
 from ..helpers import now_str
+from ..services import task_scheduler
 
 bp = Blueprint("tasks_projects", __name__)
 
 
 @bp.get("/tasks")
 def tasks_page():
-    rows = get_db().execute(
-        "SELECT * FROM tasks WHERE archived=0 ORDER BY status, due_date, id DESC"
-    ).fetchall()
-    return render_template("workspace_list.html", page="tasks", page_title="Tasks", items=rows)
+    return render_template(
+        "scheduled_tasks.html", page="tasks", page_title="Tasks",
+        scheduled_tasks=task_scheduler.list_tasks(current_app.config["DATABASE"]),
+        today_value=datetime.now(ZoneInfo("Asia/Jakarta")).date().isoformat(),
+    )
+
+
+@bp.get("/tasks/<int:task_id>/runs/<int:run_id>/document")
+def open_task_run_document(task_id, run_id):
+    db = get_db()
+    db.execute("BEGIN IMMEDIATE")
+    run = db.execute(
+        """SELECT r.id,r.status,r.result,t.title
+           FROM scheduled_task_runs r
+           JOIN scheduled_tasks t ON t.id=r.task_id
+           WHERE r.task_id=? AND r.id=?""",
+        (task_id, run_id),
+    ).fetchone()
+    if run is None:
+        db.rollback()
+        abort(404)
+    if run["status"] != "completed":
+        db.commit()
+        return redirect(url_for("tasks_projects.tasks_page", task=task_id, run=run_id))
+
+    result = run["result"] or ""
+    document_match = re.search(r"Saved to Documents as document #(\d+)", result)
+    if document_match:
+        document = db.execute(
+            "SELECT id FROM documents WHERE id=?", (int(document_match.group(1)),)
+        ).fetchone()
+        if document:
+            db.commit()
+            return redirect(url_for("documents.editor", doc=document["id"]))
+
+    report_match = re.search(r"Saved to Research as report #(\d+)", result)
+    content = re.sub(
+        r"\n\nSaved to (?:Research as report|Documents as document) #\d+\.?$",
+        "", result,
+    )
+    if report_match:
+        report = db.execute(
+            "SELECT content FROM research_reports WHERE id=?",
+            (int(report_match.group(1)),),
+        ).fetchone()
+        if report:
+            content = report["content"]
+
+    if not content.strip():
+        db.rollback()
+        abort(404)
+    cursor = db.execute(
+        "INSERT INTO documents(title,content,created_at,updated_at) VALUES(?,?,?,?)",
+        (
+            f"{run['title']} — {datetime.now().strftime('%Y-%m-%d')} (run {run_id})",
+            content,
+            now_str(),
+            now_str(),
+        ),
+    )
+    document_id = cursor.lastrowid
+    db.execute(
+        "UPDATE scheduled_task_runs SET result=? WHERE id=?",
+        (f"{content}\n\nSaved to Documents as document #{document_id}.", run_id),
+    )
+    db.commit()
+    return redirect(url_for("documents.editor", doc=document_id))
 
 
 @bp.get("/projects")
@@ -91,6 +157,98 @@ def update_task(item_id):
 def delete_task(item_id):
     db=get_db(); cur=db.execute("DELETE FROM tasks WHERE id=?", (item_id,)); db.commit()
     return (jsonify(ok=True), 200) if cur.rowcount else (jsonify(error="Task not found."), 404)
+
+
+def _scheduled_task_response(task_id):
+    task = task_scheduler.get_task(current_app.config["DATABASE"], task_id)
+    if task is None:
+        return None
+    task["runs"] = task_scheduler.list_runs(current_app.config["DATABASE"], task_id)
+    return task
+
+
+@bp.get("/api/scheduled-tasks")
+def list_scheduled_tasks():
+    return jsonify(tasks=task_scheduler.list_tasks(current_app.config["DATABASE"]))
+
+
+@bp.post("/api/scheduled-tasks")
+def create_scheduled_task():
+    data = request.get_json(silent=True) or {}
+    try:
+        task = task_scheduler.create_task(
+            current_app.config["DATABASE"], data.get("title"), data.get("instruction"),
+            data.get("schedule_type"), data.get("schedule"),
+            data.get("timezone", task_scheduler.DEFAULT_TIMEZONE),
+        )
+    except (ValueError, TypeError) as error:
+        return jsonify(error=str(error)), 400
+    return jsonify(task=task), 201
+
+
+@bp.get("/api/scheduled-tasks/<int:task_id>")
+def get_scheduled_task(task_id):
+    task = _scheduled_task_response(task_id)
+    if task is None:
+        return jsonify(error="Scheduled task not found."), 404
+    requested_run = request.args.get("run", type=int)
+    if requested_run:
+        run = task_scheduler.get_run(current_app.config["DATABASE"], task_id, requested_run)
+        if run is None:
+            return jsonify(error="Task run not found."), 404
+        if all(item["id"] != run["id"] for item in task["runs"]):
+            task["runs"].insert(0, run)
+    return jsonify(task=task)
+
+
+@bp.patch("/api/scheduled-tasks/<int:task_id>")
+def update_scheduled_task(task_id):
+    data = request.get_json(silent=True) or {}
+    try:
+        task = task_scheduler.update_task(current_app.config["DATABASE"], task_id, data)
+    except (ValueError, TypeError) as error:
+        return jsonify(error=str(error)), 400
+    return (jsonify(task=task), 200) if task else (jsonify(error="Scheduled task not found."), 404)
+
+
+@bp.post("/api/scheduled-tasks/<int:task_id>/<action>")
+def scheduled_task_action(task_id, action):
+    database_path = current_app.config["DATABASE"]
+    try:
+        if action in {"pause", "resume"}:
+            task = task_scheduler.set_task_state(
+                database_path, task_id, "paused" if action == "pause" else "active"
+            )
+        elif action == "run-now":
+            run = task_scheduler.run_now(database_path, task_id)
+            task = _scheduled_task_response(task_id)
+            if task is not None:
+                task["queued_run"] = run
+        elif action == "cancel":
+            task = task_scheduler.cancel_current_run(database_path, task_id)
+        else:
+            return jsonify(error="Unknown scheduled-task action."), 404
+    except ValueError as error:
+        return jsonify(error=str(error)), 400
+    return (jsonify(task=task), 200) if task else (jsonify(error="Scheduled task not found or no run is active."), 404)
+
+
+@bp.post("/api/scheduled-tasks/<int:task_id>/runs/<int:run_id>/retry")
+def retry_scheduled_task(task_id, run_id):
+    try:
+        task = task_scheduler.retry_run(current_app.config["DATABASE"], task_id, run_id)
+    except ValueError as error:
+        return jsonify(error=str(error)), 400
+    return (jsonify(task=_scheduled_task_response(task_id)), 200) if task else (jsonify(error="Task run not found."), 404)
+
+
+@bp.delete("/api/scheduled-tasks/<int:task_id>")
+def delete_scheduled_task(task_id):
+    try:
+        deleted = task_scheduler.delete_task(current_app.config["DATABASE"], task_id)
+    except ValueError as error:
+        return jsonify(error=str(error)), 409
+    return (jsonify(ok=True), 200) if deleted else (jsonify(error="Scheduled task not found."), 404)
 
 
 @bp.get("/api/projects")

@@ -4,13 +4,16 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="dark">
   <meta name="theme-color" content="#07070b">
   <meta name="description" content="ultron — a local-first AI workspace for low-end machines.">
+  <style>html,body{background:#07070b;color:#ececf4}html[data-theme="light"],html[data-theme="light"] body{background:#f3f4f8;color:#17181d}html[data-theme="nord"],html[data-theme="nord"] body{background:#2e3440;color:#eceff4}html[data-theme="oled"],html[data-theme="oled"] body{background:#000;color:#ececf4}</style>
+  <script>document.documentElement.classList.add("js")</script>
   <title>{% block title %}{{ page_title }} · ULTRON{% endblock %}</title>
   <link rel="icon" type="image/svg+xml" href="{{ url_for('static', filename='img/favicon.svg', v=3) }}">
   <link rel="stylesheet" href="{{ url_for('static', filename='css/tokens.css') }}">
   <link rel="stylesheet" href="{{ url_for('static', filename='css/layout.css') }}">
-  <link rel="stylesheet" href="{{ url_for('static', filename='css/components.css') }}">
+  <link rel="stylesheet" href="{{ url_for('static', filename='css/components.css', v=7) }}">
   <link rel="stylesheet" href="{{ url_for('static', filename='css/pages.css', v=15) }}">
   {% block head %}{% endblock %}
 </head>
@@ -49,8 +52,8 @@
 
   <div class="toasts" id="toasts" aria-live="polite" aria-atomic="false"></div>
 
-  <script src="{{ url_for('static', filename='js/app.js') }}" defer></script>
-  <script src="{{ url_for('static', filename='js/selects.js') }}" defer></script>
+  <script src="{{ url_for('static', filename='js/app.js', v=6) }}" defer></script>
+  <script src="{{ url_for('static', filename='js/selects.js', v=2) }}" defer></script>
   {% block scripts %}{% endblock %}
 </body>
 </html>

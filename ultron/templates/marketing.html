@@ -8,7 +8,7 @@
   <meta name="description" content="ULTRON is a local-first AI workspace for chat, Deep Research, Vision, Audio, Image Gen, Document Editor with OCR, Library, Notes, Calendar, Memory, Evolution, and a terminal coding agent.">
   <title>ultron — your own kind of intelligence</title>
   <link rel="icon" type="image/svg+xml" href="{{ url_for('static', filename='img/favicon.svg', v=3) }}">
-  <link rel="stylesheet" href="{{ url_for('static', filename='css/marketing.css', v=6) }}">
+  <link rel="stylesheet" href="{{ url_for('static', filename='css/marketing.css', v=8) }}">
 </head>
 <body>
   <header class="top" id="top">
@@ -22,42 +22,42 @@
   <main>
     <section class="hero">
       <div class="hero__copy">
-        <div class="eyebrow"><span class="live-dot"></span> YOUR SPACE. YOUR RULES.</div>
+        <div class="eyebrow"><span class="live-dot"></span> YOUR LOCAL AI SANDBOX</div>
         <h1>A little more<br>you. A little less<br><span>cloud.</span></h1>
-        <p class="hero__lead">Meet ultron. A personal AI workspace for local chat, deep research, vision, audio transcription, image generation, documents with OCR, notes, and calendar. Keep your workspace on your machine.</p>
+        <p class="hero__lead">A local-first space to test ideas, build a workspace, and put repeatable work on autopilot. Chat, research, create, and schedule tasks—then keep your models and your work on your machine.</p>
         <div class="hero__actions">
           <a class="button button--dark" href="{{ url_for('home.index') }}">Step inside <span>↗</span></a>
           <a class="button button--line" href="https://github.com/chexcello/ultron" target="_blank" rel="noopener noreferrer">View on GitHub <span>↗</span></a>
         </div>
-        <div class="hero__note"><span>✳</span> Runs locally with Ollama <i>·</i> Lightweight by design</div>
+        <div class="hero__note"><span>✳</span> Try things <i>·</i> Keep what works <i>·</i> Stay local</div>
       </div>
 
       <div class="hero-art" aria-label="Illustration of the ultron workspace">
         <div class="orbit orbit--one"></div><div class="orbit orbit--two"></div>
         <div class="sun"></div>
-        <div class="sticker sticker--top">BUILT FOR<br>YOUR FLOW <span>↘</span></div>
-        <div class="sticker sticker--side">NO CLOUD<br>NEEDED</div>
+        <div class="sticker sticker--top">LOCAL<br>SANDBOX <span>✳</span></div>
+        <div class="sticker sticker--side">TASKS<br>RUN WHILE<br>YOU'RE AWAY</div>
         <div class="app-window">
-          <div class="app-window__bar"><span class="window-dots"><i></i><i></i><i></i></span><span>ULTRON / HOME</span><span class="window-status"><b></b> LOCAL NODE</span></div>
+          <div class="app-window__bar"><span class="window-dots"><i></i><i></i><i></i></span><span>ULTRON / SANDBOX</span><span class="window-status"><b></b> LOCAL NODE</span></div>
           <div class="app-window__body">
-            <div class="mini-sidebar"><div class="mini-mark">{{ mark(18) }}</div><span class="mini-active">⌂</span><span>◉</span><span>▤</span><span>▦</span><span>☷</span></div>
+            <div class="mini-sidebar"><div class="mini-mark">{{ mark(18) }}</div><span class="mini-active">⌂</span><span>◉</span><span>▤</span><span>▦</span><span>☷</span><span>✓</span></div>
             <div class="mini-content">
-              <div class="mini-kicker">MONDAY / 09:41</div>
-              <div class="mini-title">Good morning,<br><strong>operator.</strong></div>
-              <div class="mini-sub">Your workspace is ready when you are.</div>
+              <div class="mini-kicker">LOCAL SPACE / EXPERIMENT 01</div>
+              <div class="mini-title">Try a thought.<br><strong>See where it goes.</strong></div>
+              <div class="mini-sub">Keep the useful bits. Let the routine run.</div>
               <div class="mini-prompt"><span>Ask ultron anything…</span><b>↑</b></div>
-              <div class="mini-cards"><div><small>RECENT NOTE</small><b>Ideas for later</b><span>Edited just now</span></div><div><small>UP NEXT</small><b>Keep the day open</b><span>Nothing scheduled</span></div></div>
+              <div class="mini-cards"><div><small>SCRATCHPAD</small><b>Ideas for later</b><span>Saved locally</span></div><div><small>AUTOPILOT</small><b>AI news briefing</b><span>Every day · 07:00</span></div></div>
             </div>
           </div>
         </div>
-        <div class="art-caption"><span>01 —</span> A calmer place to think</div>
+        <div class="art-caption"><span>01 —</span> A little room to experiment</div>
       </div>
       <div class="hero__index">PERSONAL INTELLIGENCE <span>№ 001</span></div>
     </section>
 
     <section class="manifesto" id="local">
       <div class="manifesto__label">A TOOL THAT FEELS LIKE YOURS <span>✳</span></div>
-      <div class="manifesto__body"><h2>Think bigger.<br><em>Keep it yours.</em></h2><p>ultron brings local AI chat, deep research, vision, audio, image generation, OCR documents, notes, calendar, and personal memory into one focused workspace.</p></div>
+      <div class="manifesto__body"><h2>Try things.<br><em>Keep what works.</em></h2><p>ultron brings local AI chat, deep research, vision, audio, image generation, OCR documents, notes, calendar, memory, and scheduled tasks into one flexible workspace.</p></div>
       <div class="manifesto__footer"><span>LOCAL MODEL INFERENCE</span><span>YOUR WORKSPACE, ON DEVICE</span><span>OPEN SOURCE <b>↗</b></span></div>
     </section>
 
@@ -70,10 +70,11 @@
         <article class="feature feature--plan"><div class="feature__art plan-art"><div class="plan-card"><small>TODAY, AT YOUR PACE</small><div><b>09:30</b><span>Planning</span><i>●</i></div><div><b>11:00</b><span>Project check-in</span><i>●</i></div><div><b>14:15</b><span>Time to reset</span><i>○</i></div></div><span class="plan-spark">↗</span></div><div class="feature__text"><span>04 / FIND YOUR FLOW</span><h3>Calendar views that fit your day.</h3><p>Add events and review your schedule by month, week, or day, all in your local workspace.</p></div></article>
         <article class="feature"><div class="feature__art memory-art"><div class="memory-preview"><small>VISION + AUDIO + IMAGE / LOCAL</small><span>✳</span><strong>See it. Hear it.<br>Ask about it.</strong><i>Loaded only when needed</i></div></div><div class="feature__text"><span>05 / LOOK AND LISTEN</span><h3>Vision, audio, and images, when you need them.</h3><p>Ask the main <code>qwen3.5:2b</code> model you chat with about an image, or a larger <code>qwen3.5:4b</code> or <code>qwen3.5:9b</code> model, or use the dedicated <code>openbmb/minicpm-ocr1.0</code> OCR model for screenshot text, document recognition, tables, and structured text extraction. Transcribe a recording with faster-whisper, or generate an image with stable-diffusion.cpp, all on your own GPU or CPU. Models load only when needed, so other tabs stay light.</p></div></article>
         <article class="feature"><div class="feature__art evolution-art"><div class="experience-preview"><small>EVOLUTION / CONFIRMED</small><strong>Calendar update</strong><span>Reusable steps saved</span><b>SUCCESSFUL USES <i>03</i></b></div></div><div class="feature__text"><span>06 / IMPROVE WITH EVIDENCE</span><h3>Reusable experience, with your oversight.</h3><p>Evolution reviews local evidence, proposes improvements for approval, verifies safe changes, and keeps rollback history. Code changes stay manual.</p></div></article>
+        <article class="feature"><div class="feature__art sandbox-art"><div class="sandbox-stack"><small>BACKGROUND TASK / ACTIVE</small><strong>AI news briefing</strong><span>Next run <b>07:00 · ASIA/JAKARTA</b></span><i>RESEARCH <em>→</em> CITE <em>→</em> DELIVER</i></div><span class="sandbox-spark">✳</span></div><div class="feature__text"><span>07 / PUT ROUTINE WORK ON AUTOPILOT</span><h3>Tasks that show up and do the work.</h3><p>Schedule one-time or recurring instructions in chat or the Tasks dashboard. Track progress, results, retries, and history while ULTRON runs in the background.</p></div></article>
       </div>
     </section>
 
-    <section class="local-band"><div class="local-band__glyph">{{ mark(104) }}</div><div><div class="eyebrow">YOUR MACHINE, YOUR CALL</div><h2>Private by nature.<br><em>Light on its feet.</em></h2></div><div class="local-band__copy"><p>Built with Flask, SQLite, and Ollama. Models and workspace data stay on your machine. Main intelligence for chat, reasoning, tool calling, and visual understanding: <code>qwen3.5:2b</code> (recommended default), <code>qwen3.5:4b</code>, or <code>qwen3.5:9b</code>. Dedicated tool routing: optional <code>qwen3.5:0.8b</code>, used only when tools are needed. Dedicated OCR and text extraction: <code>openbmb/minicpm-ocr1.0</code>, loaded only when OCR is used. Audio transcription: faster-whisper <code>base</code>. Image generation: stable-diffusion.cpp <code>SDXS 512</code>. Each model downloads separately when you ask for it.</p><a href="https://github.com/chexcello/ultron" target="_blank" rel="noopener noreferrer">See how it works <span>↗</span></a></div></section>
+    <section class="local-band"><div class="local-band__glyph">{{ mark(104) }}</div><div><div class="eyebrow">YOUR MACHINE, YOUR CALL</div><h2>Private by nature.<br><em>Light on its feet.</em></h2></div><div class="local-band__copy"><p>Built with Flask, SQLite, and Ollama. Models and workspace data stay on your machine. Scheduled runs use the selected main model and existing web/workspace services; results stay in task history and notifications, which open the specific summary with citations for web research. Sensitive external actions are not performed automatically. Main intelligence for chat, reasoning, tool calling, and visual understanding: <code>qwen3.5:2b</code> (recommended default), <code>qwen3.5:4b</code>, or <code>qwen3.5:9b</code>. Dedicated tool routing: optional <code>qwen3.5:0.8b</code>, used only when tools are needed. Dedicated OCR and text extraction: <code>openbmb/minicpm-ocr1.0</code>, loaded only when OCR is used. Audio transcription: faster-whisper <code>base</code>. Image generation: stable-diffusion.cpp <code>SDXS 512</code>. Each model downloads separately when you ask for it.</p><a href="https://github.com/chexcello/ultron" target="_blank" rel="noopener noreferrer">See how it works <span>↗</span></a></div></section>
 
     <section class="closing"><div class="eyebrow">READY WHEN YOU ARE</div><h2>Your next good idea<br>could start <em>right here.</em></h2><a class="button button--dark" href="{{ url_for('home.index') }}">Open ultron <span>↗</span></a><div class="closing-orbit"></div></section>
   </main>

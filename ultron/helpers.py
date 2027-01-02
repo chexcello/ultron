@@ -1,6 +1,7 @@
 """Shared template helpers, formatting, and navigation context."""
 
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
+from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from flask import current_app, g, request, url_for
 
@@ -66,6 +67,7 @@ def nav_items():
         ("Document Editor", "documents.editor", "document-editor", "doc"),
         ("Library", "search.index", "search", "search"),
         ("Notes", "notes.index", "notes", "notes"),
+        ("Tasks", "tasks_projects.tasks_page", "tasks_projects", "task"),
         ("Calendar", "calendar.index", "calendar", "calendar"),
         ("Memory", "memory.index", "memory", "memory"),
         ("Evolution", "evolution.index", "evolution", "evolution"),
@@ -107,6 +109,21 @@ def format_time(value):
     if not parsed:
         return value or ""
     return parsed.strftime("%H:%M")
+
+
+def format_task_datetime(value, timezone_name="UTC"):
+    if not value:
+        return ""
+    parsed = parse_datetime(value)
+    if not parsed:
+        return str(value)
+    try:
+        zone = ZoneInfo(str(timezone_name or "UTC"))
+    except (ZoneInfoNotFoundError, ValueError):
+        zone = timezone.utc
+    if parsed.tzinfo is None:
+        parsed = parsed.replace(tzinfo=timezone.utc)
+    return parsed.astimezone(zone).strftime("%d %b %Y · %H:%M")
 
 
 def format_month_day(value):
@@ -159,6 +176,7 @@ def register_helpers(app):
     app.jinja_env.filters["date"] = format_date
     app.jinja_env.filters["datetime"] = format_datetime
     app.jinja_env.filters["time"] = format_time
+    app.jinja_env.filters["task_datetime"] = format_task_datetime
     app.jinja_env.filters["humanize"] = humanize
     app.jinja_env.filters["month_day"] = format_month_day
     app.jinja_env.filters["wordcount"] = word_count

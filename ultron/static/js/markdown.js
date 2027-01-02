@@ -137,7 +137,7 @@
         node.textContent = token.slice(2, -2);
       } else if (/^!\[/.test(token)) {
         const parts = token.match(/^!\[([^\]]*)\]\(((?:https?:\/\/|\/)[^)\s]+)\)$/);
-        if (parts) {
+        if (parts && options.images !== false) {
           const img = document.createElement("img");
           img.src = parts[2];
           img.alt = parts[1] || "";
@@ -156,11 +156,15 @@
       } else {
         const parts = token.match(/^\[([^\]]+)\]\(((?:https?:\/\/|\/)[^)\s]+)\)$/);
         if (parts) {
-          node = document.createElement("a");
-          node.textContent = parts[1];
-          node.href = parts[2];
-          node.target = "_blank";
-          node.rel = "noopener noreferrer";
+          if (options.links === false) {
+            node = document.createTextNode(parts[1]);
+          } else {
+            node = document.createElement("a");
+            node.textContent = parts[1];
+            node.href = parts[2];
+            node.target = "_blank";
+            node.rel = "noopener noreferrer";
+          }
         } else {
           node = document.createTextNode(token);
         }

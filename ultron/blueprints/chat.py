@@ -25,7 +25,7 @@ from flask import (
 from ..constants import DEFAULT_MODEL, MAX_CHAT_ATTACHMENT_LENGTH, normalize_num_ctx
 from ..db import get_db
 from ..helpers import clear_settings_cache, get_settings, now_str
-from ..services import ai_models, evolution, ollama, tool_router, web_search, workspace_tools
+from ..services import ai_models, evolution, ollama, task_scheduler, tool_router, web_search, workspace_tools
 from ..services.document_files import DOCX_MIME, make_docx
 from ..services.learning import retrieve_experiences, retrieve_failures, record_success
 from ..services.memory import memory_context
@@ -55,9 +55,18 @@ CHAT_TOOLS = AUTOMATIC_CALENDAR_TOOLS | {
     "read_memory", "read_memories", "save_memory", "update_memory",
     "archive_memory", "restore_memory", "delete_memory",
 }
-CHAT_TOOLS |= {"create_task", "read_tasks", "update_task", "delete_task", "archive_task", "restore_task"}
 CHAT_TOOLS |= {"read_projects", "create_project", "update_project", "delete_project", "archive_project", "restore_project"}
 CHAT_TOOLS |= {"search_library", "list_documents", "read_document", "create_document", "edit_document", "delete_document", "archive_document", "restore_document", "read_reports", "create_report", "update_report", "delete_report", "archive_report", "restore_report"}
+SCHEDULED_TASK_TOOLS = {
+    "read_scheduled_tasks", "read_scheduled_task_runs", "create_scheduled_task",
+    "update_scheduled_task", "pause_scheduled_task", "resume_scheduled_task",
+    "run_scheduled_task_now", "cancel_scheduled_task_run",
+    "retry_scheduled_task_run", "delete_scheduled_task",
+}
+SCHEDULED_TASK_MUTATION_TOOLS = SCHEDULED_TASK_TOOLS - {
+    "read_scheduled_tasks", "read_scheduled_task_runs",
+}
+CHAT_TOOLS |= SCHEDULED_TASK_TOOLS
 CHAT_TOOLS |= {"archive_calendar_event", "restore_calendar_event"}
 CHAT_TOOLS |= {"read_settings", "update_settings"}
 CHAT_TOOLS |= {"read_notes", "read_note", "create_note", "update_note", "delete_note", "restore_note", "archive_note"}
@@ -70,7 +79,7 @@ CHAT_TOOLS |= {"web_search", "fetch_webpage"}
 WORKSPACE_MUTATION_TOOLS = {
     "create_calendar_event", "update_calendar_event", "delete_calendar_event",
     "archive_calendar_event", "restore_calendar_event",
-    "create_task", "update_task", "delete_task", "archive_task", "restore_task",
+    *SCHEDULED_TASK_MUTATION_TOOLS,
     "create_project", "update_project", "delete_project", "archive_project", "restore_project",
     "create_note", "update_note", "delete_note", "restore_note", "archive_note",
     "create_document", "edit_document", "delete_document", "archive_document", "restore_document",
@@ -90,7 +99,8 @@ _WEB_TOOL_ARG_TYPES = {
     "include_archived": "boolean", "include_inactive": "boolean",
     "active": "boolean", "approved": "boolean", "pinned": "boolean",
     "permanent": "boolean", "archived": "boolean", "labels": "array",
-    "types": "array", "id": "integer", "limit": "integer",
+    "types": "array", "weekdays": "array", "schedule": "object",
+    "id": "integer", "run_id": "integer", "limit": "integer",
     "max_results": "integer", "project_id": "integer",
     "event_reminder_minutes": "integer", "temperature": "number",
 }
@@ -128,12 +138,16 @@ _WEB_TOOL_SPECS = (
     _web_tool_spec("archive_memory", "Archive a saved memory", "target?, query?, title?, id?", True),
     _web_tool_spec("restore_memory", "Restore an archived memory", "target?, query?, title?, id?", True),
     _web_tool_spec("delete_memory", "Delete a saved memory", "target?, query?, title?, id?", True),
-    _web_tool_spec("create_task", "Add a task", "title*, due_date?, due_time?, priority?, notes?, project_id?", True),
-    _web_tool_spec("read_tasks", "List or search tasks", "status?, query?, limit?, include_archived?"),
-    _web_tool_spec("update_task", "Change a task", "target?, query?, title?, notes?, status?, priority?, category?, due_date?, due_time?, project_id?, id?", True),
-    _web_tool_spec("delete_task", "Delete a task", "target?, query?, title?, id?", True),
-    _web_tool_spec("archive_task", "Archive a task", "target?, query?, title?, id?", True),
-    _web_tool_spec("restore_task", "Restore an archived task", "target?, query?, title?, id?", True),
+    _web_tool_spec("read_scheduled_tasks", "List or search scheduled tasks", "query?, state?, limit?"),
+    _web_tool_spec("read_scheduled_task_runs", "Read execution history for a scheduled task", "id?, target?, limit?"),
+    _web_tool_spec("create_scheduled_task", "Create a recurring or one-time background task", "title*, instruction*, schedule_type*, schedule*, timezone?", True),
+    _web_tool_spec("update_scheduled_task", "Edit a scheduled task", "id?, target?, title?, instruction?, schedule_type?, schedule?, timezone?", True),
+    _web_tool_spec("pause_scheduled_task", "Pause a scheduled task", "id?, target?", True),
+    _web_tool_spec("resume_scheduled_task", "Resume a paused scheduled task", "id?, target?", True),
+    _web_tool_spec("run_scheduled_task_now", "Queue a scheduled task immediately", "id?, target?", True),
+    _web_tool_spec("cancel_scheduled_task_run", "Cancel a scheduled task's current run", "id?, target?", True),
+    _web_tool_spec("retry_scheduled_task_run", "Retry a failed scheduled task run", "run_id*, id?, target?", True),
+    _web_tool_spec("delete_scheduled_task", "Delete a scheduled task and its history", "id?, target?", True),
     _web_tool_spec("read_projects", "List or search projects", "status?, query?"),
     _web_tool_spec("create_project", "Create a project", "name*, description?, notes?, deadline?", True),
     _web_tool_spec("update_project", "Change a project", "target?, query?, name?, description?, notes?, status?, deadline?, id?", True),
@@ -235,12 +249,7 @@ def _execute_checked_workspace_tool(
             "error": "Permanent note deletion requires an explicit request.",
             "instruction": "Move the note to trash instead. The rejected action was not saved.",
         }
-    elif tool_name == "create_task" and not _tool_matches_productivity_request(tool_name, latest_user_message):
-        result = {
-            "error": "This task action does not match the kind of change the user requested.",
-            "instruction": "The rejected action was not saved.",
-        }
-    elif tool_name in WORKSPACE_MUTATION_TOOLS and not _tool_matches_workspace_mutation(
+    elif tool_name in WORKSPACE_MUTATION_TOOLS - SCHEDULED_TASK_MUTATION_TOOLS and not _tool_matches_workspace_mutation(
         tool_name, latest_user_message, context_items
     ):
         result = {
@@ -317,12 +326,16 @@ def _tool_status(name):
         "archive_memory": "Archiving saved memory…",
         "restore_memory": "Restoring saved memory…",
         "delete_memory": "Deleting saved memory…",
-        "create_task": "Adding the task…",
-        "read_tasks": "Checking your tasks…",
-        "update_task": "Updating the task…",
-        "delete_task": "Removing the task…",
-        "archive_task": "Archiving the task…",
-        "restore_task": "Restoring the task…",
+        "read_scheduled_tasks": "Checking scheduled tasks…",
+        "read_scheduled_task_runs": "Loading task history…",
+        "create_scheduled_task": "Registering the scheduled task…",
+        "update_scheduled_task": "Updating the scheduled task…",
+        "pause_scheduled_task": "Pausing the scheduled task…",
+        "resume_scheduled_task": "Resuming the scheduled task…",
+        "run_scheduled_task_now": "Queueing the task…",
+        "cancel_scheduled_task_run": "Cancelling the task run…",
+        "retry_scheduled_task_run": "Retrying the task run…",
+        "delete_scheduled_task": "Deleting the scheduled task…",
         "read_projects": "Checking your projects…",
         "create_project": "Creating the project…",
         "update_project": "Updating the project…",
@@ -465,6 +478,12 @@ def _tool_retry_instruction(name):
             "Use the event title as target/title when the user names an event, or a numeric id from an "
             "earlier calendar read. Never invent an id. Match the action to the request."
         )
+    if name in SCHEDULED_TASK_TOOLS:
+        return (
+            "Use read_scheduled_tasks to identify the task before changing it, and use its title or id. "
+            "Do not guess a schedule, timezone, run id, or task title. Ask for the missing schedule "
+            "detail in ordinary language."
+        )
     if name in {"read_notes", "read_note", "create_note", "update_note", "delete_note", "restore_note"}:
         return (
             "Use the user's note title, text, or explicit action to correct the note request. "
@@ -502,11 +521,14 @@ def _verified_action_summary(actions, fallback):
         "delete_calendar_event": ("Deleted", "from your calendar"),
         "archive_calendar_event": ("Archived", ""),
         "restore_calendar_event": ("Restored", ""),
-        "create_task": ("Added", "to your task list"),
-        "update_task": ("Updated", "in your task list"),
-        "delete_task": ("Deleted", "from your task list"),
-        "archive_task": ("Archived", ""),
-        "restore_task": ("Restored", ""),
+        "create_scheduled_task": ("Scheduled", ""),
+        "update_scheduled_task": ("Updated scheduled task", ""),
+        "pause_scheduled_task": ("Paused scheduled task", ""),
+        "resume_scheduled_task": ("Resumed scheduled task", ""),
+        "run_scheduled_task_now": ("Queued scheduled task", ""),
+        "cancel_scheduled_task_run": ("Cancelled scheduled task run", ""),
+        "retry_scheduled_task_run": ("Retried scheduled task run", ""),
+        "delete_scheduled_task": ("Deleted scheduled task", ""),
         "create_project": ("Created", ""),
         "update_project": ("Updated", ""),
         "delete_project": ("Deleted", ""),
@@ -575,12 +597,13 @@ def _verified_action_summary(actions, fallback):
         title = ""
         if entity:
             title = entity.get("title") or entity.get("name") or entity.get("content") or ""
+        if not title:
+            title = result.get("title") or ""
         title = title.strip() if isinstance(title, str) else ""
         label, suffix = action_labels.get(name, ("Completed workspace action", ""))
         entity_name = f" “{title}”" if title else ""
-        if name in {"create_task", "update_task", "delete_task"}:
-            article = "Added the" if name == "create_task" else f"{label} the"
-            completed.append(f"{article}{entity_name} task {suffix}.")
+        if name in SCHEDULED_TASK_MUTATION_TOOLS:
+            completed.append(f"{label}{entity_name}.")
         elif suffix:
             completed.append(f"{label}{entity_name} {suffix}.")
         else:
@@ -751,7 +774,8 @@ def _requests_productivity_mutation(text):
         return False
     target = re.search(r"\b(?:calendar|events?|appointments?|meetings?|agenda|reminders?|tasks?)\b|\bremind me to\b", normalized)
     action = re.search(
-        r"\b(add|create|make|put|schedule|set|set up|remove|delete|complete|finish|mark|update|edit|change|move|reschedule|remind)\b",
+        r"\b(add|create|make|put|schedule|set|set up|remove|delete|complete|finish|mark|update|edit|change|move|reschedule|remind|"
+        r"pause|resume|unpause|run|execute|start|stop|retry|rerun|cancel|suspend|enable|disable)\b",
         normalized,
     )
     return bool(target and action)
@@ -786,6 +810,11 @@ def _workspace_mutation_requested(text, context_items=None):
     if re.match(r"^(?:how|what|why|when|where|should)\b", normalized):
         return False
     if _requests_productivity_mutation(normalized):
+        return True
+    if any(
+        _scheduled_task_action_matches(tool_name, normalized)
+        for tool_name in SCHEDULED_TASK_MUTATION_TOOLS
+    ):
         return True
     target = re.search(
         r"\b(?:projects?|notes?|documents?|docs?|docx|pdfs?|reports?|settings?|theme|"
@@ -871,12 +900,99 @@ def _tool_matches_workspace_mutation(tool_name, text, context_items=None):
 def _tool_matches_productivity_request(tool_name, text):
     """Ensure calendar actions match the user's request."""
     normalized = (text or "").casefold()
-    if tool_name in {"create_task", "read_tasks"}:
-        return bool(re.search(r"\b(?:task|to-do|reminder|remind me)\b", normalized)) and not bool(re.search(r"\bcalendar\b", normalized))
     calendar_tool = tool_name in {
         "read_calendar_events", "create_calendar_event", "update_calendar_event", "delete_calendar_event"
     }
     return calendar_tool and bool(re.search(r"\b(calendar|events?|appointment|meeting|reminder)\b", normalized))
+
+
+def _scheduled_task_intent(text):
+    normalized = (text or "").casefold()
+    explicit_task = bool(re.search(
+        r"\b(?:tasks?|automation|scheduled|reminder|remind me)\b", normalized
+    ))
+    recurrence = bool(re.search(
+        r"\b(?:every\s+(?:day|morning|evening|night|week|month|weekday|weekend|"
+        r"monday|tuesday|wednesday|thursday|friday|saturday|sunday|\d+)|daily|weekly|monthly|"
+        r"tomorrow|today|(?:this|next)\s+(?:monday|tuesday|wednesday|thursday|friday|saturday|sunday))\b",
+        normalized,
+    ))
+    action = bool(re.search(
+        r"\b(?:create|add|make|schedule|set up|remind|research|prepare|review|"
+        r"check|monitor|summarize|summarise|track|draft|write)\b",
+        normalized,
+    ))
+    if not explicit_task and re.search(
+        r"\b(?:calendar|event|appointment|meeting)\b", normalized
+    ):
+        return False
+    return action and (explicit_task or recurrence)
+
+
+def _scheduled_schedule_is_complete(text):
+    normalized = (text or "").casefold()
+    has_time = bool(re.search(
+        r"\bat\s+\d{1,2}(?::[0-5]\d)?\s*(?:am|pm)\b|"
+        r"\bat\s+(?:[01]?\d|2[0-3]):[0-5]\d\b",
+        normalized,
+    ))
+    if re.search(r"\bevery\s+\d+\s+(?:minutes?|hours?|days?|weeks?)\b", normalized):
+        return True
+    if not has_time:
+        return False
+    if re.search(r"\b(?:daily|every\s+(?:day|morning|evening|night))\b", normalized):
+        return True
+    if re.search(
+        r"\b(?:weekly|every\s+(?:weekday|weekend|monday|tuesday|wednesday|thursday|"
+        r"friday|saturday|sunday))\b",
+        normalized,
+    ):
+        return True
+    if re.search(r"\bmonthly\b", normalized):
+        return bool(re.search(r"\bon\s+(?:the\s+)?\d{1,2}(?:st|nd|rd|th)?\b", normalized))
+    if re.search(
+        r"\b(?:today|tomorrow|(?:this|next)\s+(?:monday|tuesday|wednesday|thursday|"
+        r"friday|saturday|sunday)|\d{4}-\d{2}-\d{2}|"
+        r"(?:on\s+)?(?:jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|"
+        r"jun(?:e)?|jul(?:y)?|aug(?:ust)?|sep(?:tember)?|oct(?:ober)?|"
+        r"nov(?:ember)?|dec(?:ember)?)\s+\d{1,2})\b",
+        normalized,
+    ):
+        return True
+    return False
+
+
+def _scheduled_task_action_matches(tool_name, text):
+    normalized = (text or "").casefold()
+    has_task_context = bool(re.search(
+        r"\b(?:tasks?|automation|scheduled|schedule|reminder|remind me)\b", normalized
+    ))
+    if tool_name in {"create_scheduled_task"}:
+        return (
+            _scheduled_task_intent(normalized)
+            and _scheduled_schedule_is_complete(normalized)
+        )
+    if not has_task_context:
+        return False
+    actions = {
+        "update_scheduled_task": r"\b(?:update|edit|change|reschedule|rename)\b",
+        "pause_scheduled_task": r"\b(?:pause|stop)\b",
+        "resume_scheduled_task": r"\b(?:resume|restart|unpause)\b",
+        "run_scheduled_task_now": r"\b(?:run|execute|start)\b.{0,30}\b(?:now|immediately|once)\b",
+        "cancel_scheduled_task_run": r"\b(?:cancel|stop)\b.{0,35}\b(?:run|execution|task)\b",
+        "retry_scheduled_task_run": r"\b(?:retry|rerun|try again)\b",
+        "delete_scheduled_task": r"\b(?:delete|remove|cancel)\b",
+    }
+    return bool(re.search(actions.get(tool_name, r"(?!)"), normalized))
+
+
+def _resolve_scheduled_task(database_path, arguments):
+    return workspace_tools._resolve_scheduled_task(arguments, database_path)
+
+
+def _execute_scheduled_task_tool(database_path, tool_name, arguments):
+    """Run one scheduled-task tool through the shared workspace engine."""
+    return workspace_tools.execute_tool(database_path, tool_name, arguments)
 
 
 def _experience_mutation_requested(tool_name, text, context_items=None):
@@ -1540,47 +1656,6 @@ def _create_conversation(first_message="", title="", model=None, document_id=Non
     }
 
 
-def _simple_task_request(text):
-    """Parse a direct, unambiguous task request into a validated tool payload."""
-    raw = (text or "").strip()
-    match = re.match(r"^(?:please\s+)?(?:(?:could|can|would)\s+you\s+)?(?:add|create|make|put)\s+(?:a\s+)?(?:task|reminder)\s+(?:to\s+|that\s+)?(.+)$", raw, re.I)
-    if not match:
-        match = re.match(r"^(?:please\s+)?(?:(?:could|can|would)\s+you\s+)?add\s+(.+?)\s+to\s+my\s+(?:task|to-do)\s+list(?:\s+(.+))?\??$", raw, re.I)
-        if match:
-            title = match.group(1).strip(" '\".")
-            tail = match.group(2) or ""
-        else:
-            match = re.match(r"^I\s+need\s+to\s+create\s+a\s+task\s+to\s+(.+)$", raw, re.I)
-            if not match: return None
-            title, tail = match.group(1), ""
-    else:
-        title, tail = match.group(1), ""
-    title = re.sub(r"^(?:as\s+a\s+reminder\s+that\s+|to\s+)", "", title, flags=re.I).strip(" '\".")
-    due_date = None; due_time = None
-    today = date.today()
-    if re.search(r"\btomorrow\b", title + " " + tail, re.I): due_date=(today+timedelta(days=1)).isoformat()
-    elif re.search(r"\btoday\b", title + " " + tail, re.I): due_date=today.isoformat()
-    else:
-        date_match=re.search(r"\b(?:on\s+)?(\w+\s+\d{1,2},?\s+\d{4})\b", title+" "+tail)
-        if date_match:
-            try: due_date=datetime.strptime(date_match.group(1).replace(",", ""), "%B %d %Y").date().isoformat()
-            except ValueError: return None
-    time_match=re.search(r"\b(?:at\s+)?(\d{1,2})(?::([0-5]\d))\s*(am|pm)?\b", title, re.I)
-    if time_match:
-        hour=int(time_match.group(1)); minute=int(time_match.group(2)); meridiem=(time_match.group(3) or "").casefold()
-        if meridiem: hour=hour%12+(12 if meridiem=="pm" else 0)
-        due_time=f"{hour:02d}:{minute:02d}"
-        if not due_date: due_date=today.isoformat()
-        title=title[:time_match.start()]+" "+title[time_match.end():]
-    if due_date:
-        title=re.sub(r"\s+(?:on\s+)?(?:tomorrow|today|\w+\s+\d{1,2},?\s+\d{4})\b", "", title, flags=re.I)
-    title=re.sub(r"^(?:that\s+)?(?:I\s+)?(?:have\s+to|need\s+to)\s+", "", title.strip(), flags=re.I)
-    title=re.sub(r"\s+to\s+my\s+(?:project\s+)?tasks?$", "", title, flags=re.I).strip(" '\".,")
-    if re.match(r"^in\s+my\s+.*\btasks?\b", title, re.I): return None
-    if len(title)<2: return None
-    return {"title": title[0].upper()+title[1:], "due_date": due_date, "due_time": due_time}
-
-
 @bp.post("/chat/new")
 def new_from_form():
     first_message = (request.form.get("first_message") or "").strip()
@@ -1684,7 +1759,9 @@ def _tool_prompt_categories(query, context_items=None):
         ),
         "task_tools": (
             r"\b(?:tasks?|to[\s-]?dos?|projects?|deadlines?|priorit(?:y|ies)|"
-            r"assignments?)\b"
+            r"assignments?|automations?|scheduled)\b|"
+            r"\b(?:every\s+(?:day|morning|evening|night|week|month|weekday|weekend|"
+            r"monday|tuesday|wednesday|thursday|friday|saturday|sunday|\d+)|daily|weekly|monthly)\b"
         ),
         "notes_tools": r"\bnotes?\b|\b(?:jot|write) (?:this )?down\b|\bsave a note\b",
         "documents_and_library_tools": (
@@ -2007,8 +2084,17 @@ def _filter_tool_prompt_sections(
             continue
         if name == "workspace_truthfulness" and has_workspace_intent:
             continue
-        if name == "local_clock" and "calendar_tools" in categories:
-            continue
+        if name == "local_clock":
+            needs_date_clock = bool(re.search(
+                r"\b(?:tomorrow|today|tonight|next\s+week|next\s+month|"
+                r"every\s+(?:day|morning|evening|night|week|month|weekday|weekend|"
+                r"monday|tuesday|wednesday|thursday|friday|saturday|sunday|\d+)|daily|weekly|monthly)\b",
+                query or "", re.I,
+            ))
+            if "calendar_tools" in categories or (
+                "task_tools" in categories and needs_date_clock
+            ):
+                continue
         end = positions[index + 1][0] if index + 1 < len(positions) else len(prompt)
         prompt = prompt[:start] + prompt[end:]
     return prompt
@@ -2103,7 +2189,29 @@ def _system_prompt(
         "The application may also capture clear durable facts automatically, and saving is deduplicated. After a save, answer the user's full message naturally; "
         "for example, greet them when they introduce themselves. Never show tool or function syntax to the user."
     )
-    prompt += "\nTask tools: create_task(title, due_date?, due_time?, priority?, notes?, project_id?), read_tasks(status?, query?, limit?, include_archived?), update_task(id or target/query, title?, notes?, status?, priority?, category?, due_date?, due_time?, project_id?), delete_task(id or target/query/title), archive_task(id or target/query/title), restore_task(id or target/query/title). Project tools: read_projects(status?, query?), create_project(name, description?, notes?, deadline?), update_project(id or target/query, name?, description?, notes?, status?, deadline?), delete_project(id or target/query/name), archive_project(id or target/query/name), restore_project(id or target/query/name). Use these only when the user asks to manage tasks or projects. Understand ordinary language; do not ask the user to follow a template or request a rigid template. Convert dates to YYYY-MM-DD; never show it to the user or ask them to repeat a date that way."
+    prompt += (
+        "\nTask tools: read_scheduled_tasks(query?, state?, limit?), "
+        "read_scheduled_task_runs(id or target?, limit?), "
+        "create_scheduled_task(title, instruction, schedule_type, schedule, timezone?), "
+        "update_scheduled_task(id or target, title?, instruction?, schedule_type?, schedule?, timezone?), "
+        "pause_scheduled_task(id or target), resume_scheduled_task(id or target), "
+        "run_scheduled_task_now(id or target), cancel_scheduled_task_run(id or target), "
+        "retry_scheduled_task_run(run_id, id or target), delete_scheduled_task(id or target). "
+        "This is the single task system; do not create old checklist tasks. You have full access to the user's Tasks tab (scheduled tasks); "
+        "use these tools to list, read, create, edit, pause, resume, run now, cancel, retry, and delete scheduled tasks whenever the user asks. "
+        "Do not create a task merely because the user mentions tasks. If a schedule is unclear, ask one concise clarification instead of guessing. "
+        "Never claim a task change succeeded unless the tool result confirms it, and never invent a task id. "
+        "The default timezone is Asia/Jakarta. For create_scheduled_task, schedule_type must be once, daily, weekly, monthly, or interval. "
+        "Use schedule objects: once={date:YYYY-MM-DD,time:HH:MM}, daily={time:HH:MM}, "
+        "weekly={time:HH:MM,weekdays:[0..6 where Monday=0]}, monthly={time:HH:MM,day:1..31}, "
+        "interval={interval_minutes:integer}. Resolve relative dates using the local date in the system context. "
+        "Read scheduled tasks before changing a task if its id/title is not clear. "
+        "Understand ordinary language; do not ask the user to follow a template. Convert dates to YYYY-MM-DD; never show it to the user or ask them to repeat a date that way. "
+        "Project tools: read_projects(status?, query?), create_project(name, description?, notes?, deadline?), "
+        "update_project(id or target/query, name?, description?, notes?, status?, deadline?), "
+        "delete_project(id or target/query/name), archive_project(id or target/query/name), "
+        "restore_project(id or target/query/name). Use project tools only when asked to manage projects."
+    )
     prompt += (
         "\nNotes tools: read_notes(query?, view?, limit?), read_note(id or title), create_note(title?, content, color?, labels?, pinned?), "
         "update_note(id or target/query, title?, content?, color?, labels?, pinned?, archived?), "
@@ -2506,6 +2614,13 @@ def api_stream_reply(conversation_id=None):
             and item.get("id") == conversation_id
         )
     ]
+    if _scheduled_task_intent(latest_user_message):
+        workspace_context_items = [
+            item for item in workspace_context_items if item.get("type") != "task"
+        ]
+        workspace_context = [
+            item for item in workspace_context if item.get("type") != "task"
+        ]
     context_retrieval_ms = (time.perf_counter() - context_retrieval_started) * 1000
     # Simple workspace listing/recent questions are answered from database rows
     # directly, so a small local model cannot fabricate titles or contents.
@@ -2612,6 +2727,9 @@ def api_stream_reply(conversation_id=None):
         tool_categories_ms += (
             time.perf_counter() - tool_categories_started
         ) * 1000
+    scheduled_task_request = _scheduled_task_intent(latest_user_message)
+    if scheduled_task_request and prompt_categories is not None:
+        prompt_categories = set(prompt_categories) - {"web_search"}
     prior_user_messages = [
         row["content"]
         for row in history
@@ -2620,11 +2738,17 @@ def api_stream_reply(conversation_id=None):
     web_search_detection_started = time.perf_counter()
     direct_query = _explicit_web_search_query(latest_user_message)
     explicit_search_requested = bool(direct_query)
+    current_search_requested = bool(re.search(
+        r"\b(?:now|right now|immediately)\b", latest_user_message, re.I
+    ))
+    if scheduled_task_request and not current_search_requested:
+        direct_query = None
+        explicit_search_requested = False
     if direct_query:
         direct_query = _expand_web_search_followup(
             direct_query, latest_user_message, prior_user_messages
         )
-    elif settings.get("web_search_enabled", "1") == "1":
+    elif settings.get("web_search_enabled", "1") == "1" and not scheduled_task_request:
         direct_query = _proactive_web_search_query(
             latest_user_message,
             prior_user_messages=prior_user_messages,
@@ -2796,20 +2920,7 @@ def api_stream_reply(conversation_id=None):
             },
         })
 
-        direct_task = None if active_document_id else _simple_task_request(latest_user_message)
-        if direct_task:
-            yield _sse("status", {"message": _tool_status("create_task")})
-            try:
-                result = workspace_tools.execute_tool(database_path, "create_task", direct_task)
-                reply = f"Added “{result['task']['title']}” to your tasks."
-            except workspace_tools.ToolError as error:
-                reply = f"I couldn't add that task: {error}"
-            yield text_event(reply)
-            finished_at = now_str()
-            message_id = _persist_reply(database_path, conversation_id, reply, finished_at, requested_document_id)
-            yield _sse("done", {"id": message_id, "content": reply, "created_at": finished_at, "title": title, "document_id": requested_document_id, "file_type": attachment_meta["file_type"] if attachment_meta else ""})
-            return
-
+        database_path = current_app.config["DATABASE"]
         web_search_context = None
         search_result = None
         if direct_query:
@@ -2888,6 +2999,14 @@ def api_stream_reply(conversation_id=None):
             ):
                 router_started = time.perf_counter()
                 registry = _web_tool_registry(settings)
+                if scheduled_task_request and not current_search_requested:
+                    registry = tool_router.ToolRegistry(
+                        "web-scheduled-tasks",
+                        [
+                            spec for spec in registry.specs()
+                            if spec.name in SCHEDULED_TASK_TOOLS
+                        ],
+                    )
                 router_context = [
                     {"role": row["role"], "content": row["content"]}
                     for row in reversed(history)
@@ -3173,7 +3292,9 @@ def api_stream_reply(conversation_id=None):
                 # Parse the complete response even when the model starts with prose.
                 # Small local models often preface their JSON tool call despite the
                 # instruction to return JSON only.
-                tool_call = workspace_tools.parse_tool_call(round_text)
+                tool_call = workspace_tools.parse_tool_call(
+                    round_text, allowed_names=CHAT_TOOLS
+                )
                 if tool_call and tool_call[0] in CHAT_TOOLS:
                     if tool_calls >= workspace_tools.MAX_TOOL_CALLS:
                         reply = "I reached the action limit for this request. Ask me to continue."
@@ -3207,9 +3328,7 @@ def api_stream_reply(conversation_id=None):
                             "error": "Permanent note deletion requires an explicit request.",
                             "instruction": "Move the note to trash instead; only permanently delete it if the user clearly asked for permanent deletion.",
                         }
-                    elif tool_name == "create_task" and not _tool_matches_productivity_request(tool_name, latest_user_message):
-                        result = {"error": "This task action does not match the kind of change the user requested.", "instruction": "Use the matching tool for the user's original request. The rejected action was not saved."}
-                    elif tool_name in WORKSPACE_MUTATION_TOOLS and not _tool_matches_workspace_mutation(
+                    elif tool_name in WORKSPACE_MUTATION_TOOLS - SCHEDULED_TASK_MUTATION_TOOLS and not _tool_matches_workspace_mutation(
                         tool_name, latest_user_message, current_workspace_items
                     ):
                         result = {
@@ -3323,7 +3442,9 @@ def api_stream_reply(conversation_id=None):
                                 '{"ultron_tool":"tool_name","arguments":{...}}. Use one of these exact tool names: '
                                 "read_calendar_events, create_calendar_event, update_calendar_event, delete_calendar_event, archive_calendar_event, restore_calendar_event, "
                                 "read_memory, read_memories, save_memory, update_memory, archive_memory, restore_memory, delete_memory, "
-                                "create_task, read_tasks, update_task, delete_task, archive_task, restore_task, "
+                                "read_scheduled_tasks, read_scheduled_task_runs, create_scheduled_task, update_scheduled_task, "
+                                "pause_scheduled_task, resume_scheduled_task, run_scheduled_task_now, "
+                                "cancel_scheduled_task_run, retry_scheduled_task_run, delete_scheduled_task, "
                                 "read_notes, read_note, create_note, update_note, delete_note, archive_note, restore_note, "
                                 "read_projects, create_project, update_project, delete_project, archive_project, restore_project, "
                                 "search_library, list_documents, read_document, create_document, edit_document, delete_document, archive_document, restore_document, "

@@ -4,14 +4,14 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="theme-color" content="#06090b">
-  <meta name="description" content="ULTRON is a local-first AI workspace for chat, Deep Research, Vision, Audio, Image Gen, Document Editor with OCR, Library, Notes, Calendar, Memory, Evolution, and a terminal coding agent.">
+  <meta name="description" content="ULTRON is a local-first AI workspace for chat, scheduled tasks, Deep Research, Vision, Audio, Image Gen, documents with OCR, Library, Notes, Calendar, Memory, Evolution, and a terminal coding agent.">
   <meta property="og:title" content="ULTRON — Keep the thread">
-  <meta property="og:description" content="A local-first AI workspace. Chat, research, OCR, audio transcription, image generation, notes, calendar, and more on your own machine.">
+  <meta property="og:description" content="A local-first AI sandbox. Chat, schedule background tasks, research, create, and keep it on your own machine.">
   <meta property="og:type" content="website">
   <meta name="twitter:card" content="summary">
   <title>ULTRON — Keep the thread</title>
   <link rel="icon" type="image/svg+xml" href="assets/favicon.svg?v=3">
-  <link rel="stylesheet" href="assets/marketing.css?v=14">
+  <link rel="stylesheet" href="assets/marketing.css?v=15">
   <script src="assets/marketing.js?v=3" defer></script>
 </head>
 <body>
@@ -37,9 +37,9 @@
   <main>
     <section class="hero">
       <div class="hero__copy">
-        <div class="eyebrow"><span class="live-dot"></span> LOCAL-FIRST AI WORKSPACE</div>
+        <div class="eyebrow"><span class="live-dot"></span> YOUR LOCAL AI SANDBOX</div>
         <h1>Keep the<br><span>thread.</span></h1>
-        <p class="hero__lead">For the note you meant to finish, the plan that shifted, and the code that needs a second set of eyes. One personal AI desk running quietly on your own machine.</p>
+        <p class="hero__lead">A hands-on space to try ideas, build a workspace, and put recurring work on autopilot. Chat, research, create, and schedule tasks with local AI—then keep it all on your machine.</p>
         <div class="hero__actions">
           <a class="button button--primary" href="#install">Install locally <span>↓</span></a>
           <a class="button button--ghost" href="https://github.com/chexcello/ultron">Explore source <span>↗</span></a>
@@ -67,13 +67,14 @@
               <button type="button" data-demo-view="vision" aria-label="Preview Vision" aria-pressed="false" title="Vision">◈</button>
               <button type="button" data-demo-view="notes" aria-label="Preview Notes" aria-pressed="false" title="Notes">✎</button>
               <button type="button" data-demo-view="imagegen" aria-label="Preview Image Gen" aria-pressed="false" title="Image Gen">▦</button>
+              <button type="button" data-demo-view="tasks" aria-label="Preview Tasks" aria-pressed="false" title="Tasks">✓</button>
               <button type="button" data-demo-view="agent" aria-label="Preview ultron-agent" aria-pressed="false" title="ultron-agent">&gt;_</button>
             </nav>
 
             <div class="desk-panel" data-demo-panel="chat">
               <div class="desk-kicker">01 / CHAT · LOCAL MODEL</div>
               <h2 class="desk-title">A thought, <em>untangled.</em></h2>
-              <p class="desk-sub">Bring the messy first draft. Search notes, documents, conversations, calendar events, and Deep Research reports—or enable web search when you need fresh sources.</p>
+              <p class="desk-sub">Bring the messy first draft. Search notes, documents, conversations, calendar events, tasks, and Deep Research reports—or enable web search when you need fresh sources.</p>
               <div class="desk-prompt"><span>“Help me pull the next steps from yesterday’s notes…”</span><b>↑</b></div>
               <div class="desk-cards">
                 <div><small>WORKSPACE</small><b>Notes, docs, calendar</b><span>Indexed in SQLite</span></div>
@@ -127,6 +128,17 @@
               </div>
             </div>
 
+            <div class="desk-panel" data-demo-panel="tasks" hidden>
+              <div class="desk-kicker">07 / TASKS · BACKGROUND AUTOMATION</div>
+              <h2 class="desk-title">Small routines,<br><em>off your plate.</em></h2>
+              <p class="desk-sub">Schedule a research briefing, project review, or one-time task in chat. ULTRON runs it in the background and saves its result locally.</p>
+              <div class="task-demo">
+                <small>ACTIVE · EVERY DAY · ASIA/JAKARTA</small>
+                <b>AI news briefing</b>
+                <span>Next run 07:00 <i>●</i></span>
+              </div>
+            </div>
+
             <div class="desk-panel" data-demo-panel="agent" hidden>
               <div class="desk-kicker">06 / TERMINAL · ULTRON-AGENT</div>
               <h2 class="desk-title">Code, with <em>your go-ahead.</em></h2>
@@ -147,7 +159,7 @@
       <div class="spec-item"><span>01 / ENGINE</span><b>Ollama on your machine</b></div>
       <div class="spec-item"><span>02 / STORAGE</span><b>Local SQLite workspace</b></div>
       <div class="spec-item"><span>03 / MEDIA</span><b>Vulkan Image Gen · CPU Audio</b></div>
-      <div class="spec-item"><span>04 / PRIVACY</span><b>No cloud account required</b></div>
+      <div class="spec-item"><span>04 / AUTOMATION</span><b>Persistent SQLite scheduler</b></div>
     </section>
 
     <section class="manifesto" id="why-local">
@@ -155,7 +167,7 @@
       <div class="manifesto__grid">
         <h2>Pick up<br><em>where you left off.</em></h2>
         <div class="manifesto__copy">
-          <p>Ideas rarely arrive in neat folders. ULTRON keeps chat, notes, documents, calendar, Deep Research, vision, audio transcription, image generation, and code tools close enough to share context—without sending your workspace to a third-party server.</p>
+          <p>Ideas rarely arrive in neat folders. ULTRON keeps chat, scheduled tasks, notes, documents, calendar, Deep Research, vision, audio transcription, image generation, and code tools close enough to share context—without sending your workspace to a third-party server.</p>
           <div class="manifesto__tags">
             <span>FLASK + SQLITE</span>
             <span>LOCAL INFERENCE</span>
@@ -168,7 +180,7 @@
     <section class="workspace-map" id="workspace">
       <div class="workspace-map__head">
         <div class="eyebrow">INSIDE THE WORKSPACE</div>
-        <h2>Thirteen tabs.<br><em>One quiet desk.</em></h2>
+        <h2>Fourteen tabs.<br><em>One roomy sandbox.</em></h2>
         <p>Every tool sits in the sidebar and shares the same local workspace. No hidden tabs, no separate logins, no cloud account.</p>
       </div>
       <div class="workspace-map__grid">
@@ -181,17 +193,18 @@
         <div class="map-item"><span>07</span><b>Document Editor</b><small>Write, import, export, and run OCR on images and scanned PDFs.</small></div>
         <div class="map-item"><span>08</span><b>Library</b><small>Search notes, documents, chats, reports, events, tasks, projects, and memories.</small></div>
         <div class="map-item"><span>09</span><b>Notes</b><small>Capture quick notes with labels, color, and pinning.</small></div>
-        <div class="map-item"><span>10</span><b>Calendar</b><small>Plan events by month, week, or day.</small></div>
-        <div class="map-item"><span>11</span><b>Memory</b><small>Review and edit facts and preferences saved for chat.</small></div>
-        <div class="map-item"><span>12</span><b>Evolution</b><small>Review evidence-backed proposals, apply safe changes, and roll back when needed.</small></div>
-        <div class="map-item"><span>13</span><b>Settings</b><small>Pick models, manage downloads, and control GPU and memory options.</small></div>
+        <div class="map-item"><span>10</span><b>Tasks</b><small>Schedule persistent background work, review results, and manage retries.</small></div>
+        <div class="map-item"><span>11</span><b>Calendar</b><small>Plan events by month, week, or day.</small></div>
+        <div class="map-item"><span>12</span><b>Memory</b><small>Review and edit facts and preferences saved for chat.</small></div>
+        <div class="map-item"><span>13</span><b>Evolution</b><small>Review evidence-backed proposals, apply safe changes, and roll back when needed.</small></div>
+        <div class="map-item"><span>14</span><b>Settings</b><small>Pick models, manage downloads, and control GPU and memory options.</small></div>
       </div>
-      <p class="workspace-map__note">Tasks and projects have no separate tabs. Add, update, and find them through <b>Chat</b> and <b>Library</b>.</p>
+      <p class="workspace-map__note">Scheduled tasks run from the backend, not a browser timer. Manual checklist tasks and projects remain available in <b>Chat</b> and <b>Library</b>.</p>
     </section>
 
     <section class="features" id="features">
       <div class="section-head">
-        <div class="eyebrow">01 — 11 / CAPABILITIES</div>
+        <div class="eyebrow">01 — 12 / CAPABILITIES</div>
         <h2>Less tab-hopping.<br><span>More getting back to it.</span></h2>
         <p>Every tool lives under one roof at <code>localhost:5000</code>, with models downloaded only when you ask for them.</p>
       </div>
@@ -255,6 +268,22 @@
         </article>
 
         <article class="card">
+          <div class="card__art art-tasks">
+            <div class="task-preview">
+              <small>ACTIVE · EVERY DAY · ASIA/JAKARTA</small>
+              <strong>AI news briefing</strong>
+              <span>Research <i>→</i> Cite <i>→</i> Save</span>
+              <b>NEXT RUN <em>07:00</em></b>
+            </div>
+          </div>
+          <div class="card__body">
+            <span>05 / TASKS</span>
+            <h3>Put recurring work on autopilot</h3>
+            <p>Create tasks in chat or the dashboard, then track background execution, results, notifications, retries, and history. The SQLite scheduler persists across restarts and uses Asia/Jakarta by default.</p>
+          </div>
+        </article>
+
+        <article class="card">
           <div class="card__art art-memory">
             <div class="mem-pill">
               <small>ACTIVE MEMORY</small>
@@ -263,7 +292,7 @@
             </div>
           </div>
           <div class="card__body">
-            <span>05 / MEMORY</span>
+            <span>06 / MEMORY</span>
             <h3>Memory you control</h3>
             <p>Keep helpful facts and preferences available to chat—and inspect, edit, pause, or delete them anytime.</p>
           </div>
@@ -278,7 +307,7 @@
             </div>
           </div>
           <div class="card__body">
-            <span>06 / EVOLUTION</span>
+            <span>07 / EVOLUTION</span>
             <h3>Get better with evidence</h3>
             <p>Evolution reviews local evidence, proposes improvements for approval, verifies safe changes, and keeps rollback history. Code changes stay manual.</p>
           </div>
@@ -294,7 +323,7 @@
             </div>
           </div>
           <div class="card__body">
-            <span>07 / DEEP RESEARCH</span>
+            <span>08 / DEEP RESEARCH</span>
             <h3>From cited report to website</h3>
             <p>Search and read web sources, stream and save a cited report, then build a standalone HTML site with source links. Reopen, edit, and export the saved site.</p>
           </div>
@@ -309,7 +338,7 @@
             </div>
           </div>
           <div class="card__body">
-            <span>08 / VISION</span>
+            <span>09 / VISION</span>
             <h3>Look closer at any image</h3>
             <p>Drop or paste photos, charts, or screenshots to describe, extract text, or ask follow-up questions with your main <code>qwen3.5:2b</code> model (or a larger tier). Dedicated <code>openbmb/minicpm-ocr1.0</code> handles document and table text extraction.</p>
           </div>
@@ -324,7 +353,7 @@
             </div>
           </div>
           <div class="card__body">
-            <span>09 / AUDIO</span>
+            <span>10 / AUDIO</span>
             <h3>Recordings, turned into timestamped text</h3>
             <p>Transcribe meetings and voice memos locally with <code>faster-whisper</code>. Click any line to jump to that moment, search, or export TXT, SRT, and VTT.</p>
           </div>
@@ -339,7 +368,7 @@
             </div>
           </div>
           <div class="card__body">
-            <span>10 / IMAGE GEN</span>
+            <span>11 / IMAGE GEN</span>
             <h3>Generate images on your own hardware</h3>
             <p>Run <code>stable-diffusion.cpp</code> over Vulkan (~40 MB build for NVIDIA, AMD, and Intel), ROCm, Metal, or CPU with live step progress and a local gallery.</p>
           </div>
@@ -355,7 +384,7 @@
             </div>
           </div>
           <div class="card__body">
-            <span>11 / TERMINAL AGENT</span>
+            <span>12 / TERMINAL AGENT</span>
             <h3>When the work lives in code</h3>
             <p>Launch <code>ultron-agent</code> in any project directory to read and edit files, inspect Git state, and run commands. It always asks before running shell commands or changing Git state, and includes <code>/undo</code>, <code>/context</code>, and <code>/think</code>.</p>
           </div>
