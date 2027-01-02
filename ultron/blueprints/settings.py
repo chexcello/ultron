@@ -119,7 +119,7 @@ def index():
         ai_lineup=ai_models.lineup_status(installed, default_model),
         ai_model_installed=any(ollama.same_model(name, default_model) for name in installed),
         ocr_model=ai_models.ocr_model(settings),
-        ocr_status=ai_models.ocr_status(installed),
+        ocr_status=ai_models.ocr_status(installed, ai_models.ocr_model(settings)),
         router_status=ai_models.router_status(installed),
         image_problem=ai_models.image_model_problem(base_url, default_model) if status["available"] else None,
         context_sizes=_context_size_options(settings.get("num_ctx")),
@@ -289,7 +289,7 @@ def save():
 def reset_everything():
     """Delete all workspace records and restore the default settings."""
     db = get_db()
-    # Defaults include qwen3.5:2b and glm-ocr:q8_0; nothing downloads.
+    # Defaults include qwen3.5:2b and openbmb/minicpm-ocr1.0; nothing downloads.
     reset_settings = dict(DEFAULT_SETTINGS)
     try:
         for table in reversed(TABLES):
@@ -317,7 +317,7 @@ def ollama_status():
     current = ai_models.ai_model(get_settings())
     result["ai_options"] = ai_models.selector_options(result["models"], current)
     result["lineup"] = ai_models.lineup_status(result["models"], current)
-    result["ocr"] = ai_models.ocr_status(result["models"])
+    result["ocr"] = ai_models.ocr_status(result["models"], ai_models.ocr_model(get_settings()))
     result["router"] = ai_models.router_status(result["models"])
     result["checked_at"] = datetime.now().strftime("%H:%M:%S")
     return jsonify(result)
@@ -345,7 +345,7 @@ def ollama_pull():
             pass
     if not ollama.valid_model_name(model) or ollama.canonical_model(model) not in permitted:
         return jsonify(
-            error="Only qwen3.5:2b, qwen3.5:4b, qwen3.5:9b, the configured AI model, glm-ocr:q8_0, or qwen3.5:0.8b can be installed here."
+            error="Only qwen3.5:2b, qwen3.5:4b, qwen3.5:9b, the configured AI model, openbmb/minicpm-ocr1.0, or qwen3.5:0.8b can be installed here."
         ), 400
 
     def generate():
@@ -377,7 +377,7 @@ def ollama_remove():
     is_router = ollama.same_model(model, ai_models.router_model(settings))
     if not is_ocr and not is_router and not ai_models.lineup_entry(model):
         return jsonify(
-            error="Only qwen3.5:2b, qwen3.5:4b, qwen3.5:9b, glm-ocr:q8_0, or qwen3.5:0.8b can be removed here."
+            error="Only qwen3.5:2b, qwen3.5:4b, qwen3.5:9b, openbmb/minicpm-ocr1.0, or qwen3.5:0.8b can be removed here."
         ), 400
     if not is_ocr and ollama.same_model(model, ai_models.ai_model(settings)):
         return jsonify(error="This is your main AI model. Pick another model and save before removing it."), 400

@@ -572,7 +572,7 @@ def _proactive_web_search_query(
         r"cryptography|"
         r"gene editing|crispr|machine learning|neural networks?|"
         r"programming languages?|software frameworks?|trump phone|trump mobile|"
-        r"iphone|galaxy phone|pixel phone|ollama|qwen|glm-ocr|"
+        r"iphone|galaxy phone|pixel phone|ollama|qwen|minicpm|"
         r"python|linux|android|docker|react|sqlite|kubernetes)\b",
         normalized,
     )
@@ -2231,10 +2231,24 @@ def api_stream_reply(conversation_id=None):
         "calendar_tools", "memory_tools", "task_tools", "notes_tools",
         "documents_and_library_tools", "settings_tools", "evolution_tools",
     }
+    normalized_latest = (latest_user_message or "").casefold()
+    arithmetic_question = bool(
+        re.search(
+            r"\b\d+\s*(?:[+\-*/^]|\bplus\b|\bminus\b|\btimes\b|"
+            r"\bmultiplied by\b|\bdivided by\b)\s*\d+\b",
+            normalized_latest,
+        )
+        and not re.search(
+            r"\b(?:web|online|news|latest|current|recent|today|yesterday|"
+            r"weather|price|stock|research)\b",
+            normalized_latest,
+        )
+    )
     web_search_probe = (
         settings.get("web_search_enabled", "1") == "1"
         and prompt_categories is not None
         and "web_search" in prompt_categories
+        and not arithmetic_question
         and (
             not prompt_categories & workspace_tool_categories
             or explicit_search_requested
@@ -2514,6 +2528,15 @@ def api_stream_reply(conversation_id=None):
                                 json.dumps(result["arguments"], sort_keys=True, ensure_ascii=False),
                             )
                             completed_tool_signatures[signature] = result["result"]
+                            if result.get("duplicate") and result["name"] in WORKSPACE_MUTATION_TOOLS:
+                                # A cached/duplicate mutation was verified earlier in this
+                                # window and did not run again. Treat that result as the
+                                # completed action so the verified summary can be returned
+                                # without another main-model call.
+                                workspace_action_results.append(
+                                    (result["name"], result["result"])
+                                )
+                                workspace_mutation_succeeded = True
                         verified_lines.append(
                             f"{result['name']}: {workspace_tools.compact_tool_result(result['result'])}"
                         )

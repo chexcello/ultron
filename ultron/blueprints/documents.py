@@ -463,7 +463,7 @@ def api_export_all():
 
 
 def _ocr(settings, image, mime):
-    """Read the text in one image with the dedicated OCR model (glm-ocr:q8_0)."""
+    """Read the text in one image with the dedicated OCR model."""
     base_url = settings.get("ollama_url")
     model = ai_models.task_model(settings, "ocr")
     problem = ai_models.ocr_model_problem(base_url, model)

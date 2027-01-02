@@ -3,8 +3,8 @@
 The main AI model (one of the qwen3.5 tiers, or any installed Ollama model on
 older setups) powers chat, reasoning, tool calling and visual understanding
 (the Vision tab). OCR (image and scanned-PDF import) uses the dedicated
-``glm-ocr:q8_0`` model, managed separately so it loads only when OCR is used
-and never depends on the main model choice.
+``openbmb/minicpm-ocr1.0`` model, managed separately so it loads only when OCR
+is used and never depends on the main model choice.
 
 Settings store the main model in ``default_model`` and the OCR model in
 ``ocr_model``. Model metadata lives in :mod:`ultron.constants`; this module
@@ -15,6 +15,10 @@ from ..constants import AI_MODEL_LINEUP, DEFAULT_MODEL, OCR_MODEL, OCR_MODEL_ID,
 from . import ollama
 
 TASK_LABELS = {"chat": "Chat", "vision": "Vision", "ocr": "OCR"}
+# The previous release always stored this fixed OCR default. Migration moves
+# it to the new default; any other valid saved OCR model is kept as an
+# explicit user preference.
+LEGACY_OCR_MODEL_IDS = ("glm-ocr:q8_0",)
 
 
 def lineup():
@@ -32,8 +36,13 @@ def ai_model(settings):
 
 
 def ocr_model(settings=None):
-    """The dedicated OCR model. It is always independent of the main AI model."""
-    return OCR_MODEL_ID
+    """The dedicated OCR model, independent of the main AI model.
+
+    A valid saved ``ocr_model`` choice is preserved. Missing or invalid values
+    use the current default, ``openbmb/minicpm-ocr1.0``.
+    """
+    value = ((settings or {}).get("ocr_model") or "").strip()
+    return value if ollama.valid_model_name(value) else OCR_MODEL_ID
 
 
 def task_model(settings, task):
@@ -151,11 +160,26 @@ def lineup_status(installed_names, current):
     return rows
 
 
-def ocr_status(installed_names):
+def ocr_status(installed_names, selected=None):
     """The dedicated OCR model row for Settings and the status API."""
     installed = {ollama.canonical_model(name) for name in installed_names}
+    model = (selected or OCR_MODEL_ID).strip()
     row = dict(OCR_MODEL)
-    row["installed"] = ollama.canonical_model(OCR_MODEL_ID) in installed
+    if not ollama.same_model(model, OCR_MODEL_ID):
+        row.update({
+            "id": model,
+            "purpose": "Dedicated OCR and text extraction",
+            "description": (
+                "Saved OCR model. Runs separately from the main AI model and "
+                "loads only when OCR is used."
+            ),
+            "download": "Selected model",
+            "memory": "Loaded only while OCR runs",
+            "context": "Configured context",
+        })
+    else:
+        row["id"] = model
+    row["installed"] = ollama.canonical_model(model) in installed
     return row
 
 
@@ -178,8 +202,9 @@ def migrate_settings(db):
     * A missing or invalid main model is set to ``qwen3.5:2b``. A valid saved
       main model (including old MiniCPM or custom choices) is kept, so nothing
       the user selected changes silently.
-    * The OCR model becomes ``glm-ocr:q8_0``; older separate OCR choices are
-      migrated to it. No model is downloaded.
+    * The OCR default is ``openbmb/minicpm-ocr1.0``. The previous fixed
+      default (``glm-ocr:q8_0``) is migrated to it. Any other valid saved OCR
+      model is kept as an explicit user preference. No model is downloaded.
     * Any legacy ``vision_model`` value is cleared because Vision now uses the
       main AI model. Old model files on disk are left alone.
 
@@ -199,7 +224,10 @@ def migrate_settings(db):
     current = (rows.get("default_model") or "").strip()
     if not ollama.valid_model_name(current):
         upsert("default_model", DEFAULT_MODEL)
-    if (rows.get("ocr_model") or "").strip() != OCR_MODEL_ID:
-        upsert("ocr_model", OCR_MODEL_ID)
+    saved_ocr = (rows.get("ocr_model") or "").strip()
+    legacy_ocr = any(ollama.same_model(saved_ocr, model) for model in LEGACY_OCR_MODEL_IDS)
+    if not ollama.valid_model_name(saved_ocr) or legacy_ocr:
+        if not ollama.same_model(saved_ocr, OCR_MODEL_ID):
+            upsert("ocr_model", OCR_MODEL_ID)
     if (rows.get("vision_model") or "").strip():
         upsert("vision_model", "")

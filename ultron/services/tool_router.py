@@ -18,6 +18,7 @@ Performance rules:
 """
 
 from collections import OrderedDict
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
 from datetime import datetime
 import json
@@ -60,6 +61,7 @@ class ToolRegistry:
         self._tools = {spec.name: spec for spec in specs}
         self._cache_key = None
         self._prompt_cache = None
+        self._schema_cache = None
 
     def __len__(self):
         return len(self._tools)
@@ -387,8 +389,11 @@ def _trim_text(value, limit):
 
 
 def _router_schema(registry):
+    cached = getattr(registry, "_schema_cache", None)
+    if cached is not None:
+        return cached
     names = list(registry.names())
-    return {
+    schema = {
         "type": "object",
         "properties": {
             "tools": {
@@ -398,9 +403,7 @@ def _router_schema(registry):
                     "properties": {
                         "name": {"type": "string", "enum": names},
                         "arguments": {"type": "object"},
-                        "depends_on": {
-                            "type": "array", "items": {"type": "integer"},
-                        },
+                        "depends_on": {"type": "array"},
                     },
                     "required": ["name", "arguments"],
                 },
@@ -409,6 +412,8 @@ def _router_schema(registry):
         },
         "required": ["tools", "clarify"],
     }
+    registry._schema_cache = schema
+    return schema
 
 
 def _context_lines(context):
@@ -636,7 +641,21 @@ def _candidate_registry(registry, request, context):
     if not categories:
         return registry
     intents = _request_intents(request, context)
-    key = (registry.cache_key(), categories, intents)
+    raw_text = " ".join([_strip_title_clauses(request)] + _context_lines(context))
+    url_only = bool(
+        registry.name == "web" and "web" in categories
+        and re.search(r"https?://\S+|www\.\S+", raw_text, re.IGNORECASE)
+        and not re.search(r"\b(?:search|google|look up)\b", raw_text, re.IGNORECASE)
+    )
+    library_search = bool(
+        registry.name == "web" and re.search(
+            r"\b(?:search|find|look up)\b[^.!?\n]{0,60}"
+            r"\b(?:library|workspace|documents?|notes?|everything)\b"
+            r"|\b(?:library|workspace)\b[^.!?\n]{0,40}\b(?:search|find)\b",
+            raw_text, re.IGNORECASE,
+        )
+    )
+    key = (registry.cache_key(), categories, intents, url_only, library_search)
     with _caches_lock:
         cached = _candidate_cache.get(key)
         if cached is not None:
@@ -648,18 +667,12 @@ def _candidate_registry(registry, request, context):
         else {}
     )
     names = set()
-    if registry.name == "web" and registry.get("search_library") is not None:
-        names.add("search_library")
     for category in categories:
         names.update(mapping.get(category, ()))
-    raw_text = " ".join([_strip_title_clauses(request)] + _context_lines(context))
-    url_only = bool(
-        registry.name == "web" and "web" in categories
-        and re.search(r"https?://\S+|www\.\S+", raw_text, re.IGNORECASE)
-        and not re.search(r"\b(?:search|google|look up)\b", raw_text, re.IGNORECASE)
-    )
     if url_only and registry.get("fetch_webpage") is not None:
         names = {"fetch_webpage"}
+    elif library_search and registry.get("search_library") is not None:
+        names = {"search_library"}
     elif intents:
         narrowed = {
             name for name in names
@@ -702,17 +715,14 @@ def _registry_prompt(registry):
 
 def _router_messages(registry, request, context, today):
     system = (
-        'Route tools. Return only compact JSON: {"tools":[{"name":"...","arguments":{},'
+        'Return only compact JSON: {"tools":[{"name":"...","arguments":{},'
         '"depends_on":[]}],"clarify":""}\n'
-        "Rules: use only listed tools; compact arguments; no prose; never invent ids, "
-        "paths, or values; use title/target/query when the tool has one; for update/edit "
-        "use target for the existing item and title only for a new title; only include "
-        "arguments the request needs, omit other optional arguments, and never send "
-        "empty strings; match the verb (remember/save -> save; forget/delete -> delete; "
-        "show/list/read -> read); max "
-        f"{MAX_ROUTED_TOOLS} calls; depends_on lists earlier 0-based indexes; "
-        "if information is missing or ambiguous set clarify to one short question and "
-        "use no tools; if no tool is needed return empty tools and empty clarify.\n"
+        "Rules: only listed tools; compact args; no prose; never invent ids/paths/values; "
+        "use title/target/query; for update/edit use target for the existing item and "
+        "title only for a new title; omit unneeded or empty args; remember/save->save, "
+        "forget/delete->delete, show/list/read->read; max "
+        f"{MAX_ROUTED_TOOLS} calls; depends_on=[earlier 0-based]; "
+        "missing/ambiguous->clarify and no tools; no tool->empty tools and clarify.\n"
         "Tools:\n" + _registry_prompt(registry)
     )
     user_payload = {"request": _trim_text(request, 1200)}
@@ -1327,53 +1337,24 @@ def execute_plan(
     before_execute=None,
     timeout=None,
 ):
-    """Execute a validated plan in order with duplicate protection.
+    """Execute a validated plan with duplicate protection and safe parallelism.
 
-    Returns a list of result dicts. Each dict has ``name``, ``arguments``,
-    ``success``, ``result``, ``duplicate`` and ``skipped``. A dependent call is
-    skipped when an earlier call it depends on did not succeed. A read-only
-    tool is retried once only when execution raises an exception. A successful
-    mutation with the same arguments is not executed twice in a short window.
+    Independent read-only calls run in parallel. Mutations and dependent calls
+    stay in order. Each result has ``name``, ``arguments``, ``success``,
+    ``result``, ``duplicate`` and ``skipped``. A dependent call is skipped when
+    an earlier call it depends on did not succeed. A read-only tool retries once
+    only when execution raises. A successful mutation with the same arguments is
+    not executed twice in a short window.
     """
     success_check = success_check or _default_success
     now = time.monotonic()
     results = []
     if plan.status != "plan":
         return results
-    for index, call in enumerate(plan.calls):
-        name = call["name"]
-        arguments = call["arguments"]
-        spec = registry.get(name)
-        if spec is None:
-            results.append({
-                "name": name, "arguments": arguments, "success": False,
-                "result": {"error": "Tool is not available."}, "duplicate": False, "skipped": True,
-            })
-            continue
-        failed_dependency = [
-            dependency for dependency in call.get("depends_on", ())
-            if dependency >= len(results) or not results[dependency]["success"]
-        ]
-        if failed_dependency:
-            results.append({
-                "name": name, "arguments": arguments, "success": False,
-                "result": {"error": "Skipped because an earlier tool call failed."},
-                "duplicate": False, "skipped": True,
-            })
-            continue
+    calls = list(plan.calls)
 
-        key = _call_key(name, arguments)
-        if spec.mutating:
-            prior = _recent_mutation(registry, key, now)
-            if prior is not None:
-                _count("duplicate_mutations_blocked")
-                results.append({
-                    "name": name, "arguments": arguments, "success": True,
-                    "result": prior, "duplicate": True, "skipped": False,
-                })
-                continue
-
-        if callable(before_execute):
+    def run_attempts(index, name, arguments, spec, notify=True):
+        if notify and callable(before_execute):
             before_execute(index, name, arguments)
         _count("executions")
         attempts = 2 if spec.read_only and not spec.mutating else 1
@@ -1383,14 +1364,9 @@ def execute_plan(
             try:
                 result = executor(name, arguments)
                 success = bool(success_check(result))
-                if success or not spec.read_only or not spec.mutating:
-                    if success:
-                        break
-                    if not (spec.read_only and not spec.mutating):
-                        break
-                    # For a read-only call, a reported failure is usually a real
-                    # answer (for example: file not found). Do not repeat it.
-                    break
+                # A reported read-only failure is a real answer; only an
+                # exception gets the one retry for a temporary error.
+                break
             except TimeoutError:
                 result = {"error": "The tool timed out."}
                 success = False
@@ -1401,15 +1377,124 @@ def execute_plan(
                 success = False
                 if attempt + 1 >= attempts:
                     break
-
-        if spec.mutating and success:
-            _store_recent_mutation(registry, key, result, now)
         if success:
             _count("successful_executions")
         else:
             _count("failed_executions")
-        results.append({
-            "name": name, "arguments": arguments, "success": success,
-            "result": result, "duplicate": False, "skipped": False,
-        })
+        return success, result
+
+    index = 0
+    while index < len(calls):
+        call = calls[index]
+        name = call["name"]
+        arguments = call["arguments"]
+        spec = registry.get(name)
+        if spec is None:
+            results.append({
+                "name": name, "arguments": arguments, "success": False,
+                "result": {"error": "Tool is not available."}, "duplicate": False, "skipped": True,
+            })
+            index += 1
+            continue
+        failed_dependency = [
+            dependency for dependency in call.get("depends_on", ())
+            if dependency >= index or dependency >= len(results)
+            or not results[dependency]["success"]
+        ]
+        if failed_dependency:
+            results.append({
+                "name": name, "arguments": arguments, "success": False,
+                "result": {"error": "Skipped because an earlier tool call failed."},
+                "duplicate": False, "skipped": True,
+            })
+            index += 1
+            continue
+        key = _call_key(name, arguments)
+        if spec.mutating:
+            prior = _recent_mutation(registry, key, now)
+            if prior is not None:
+                _count("duplicate_mutations_blocked")
+                results.append({
+                    "name": name, "arguments": arguments, "success": True,
+                    "result": prior, "duplicate": True, "skipped": False,
+                })
+                index += 1
+                continue
+            success, result = run_attempts(index, name, arguments, spec)
+            if success:
+                _store_recent_mutation(registry, key, result, now)
+            results.append({
+                "name": name, "arguments": arguments, "success": success,
+                "result": result, "duplicate": False, "skipped": False,
+            })
+            index += 1
+            continue
+
+        if not spec.read_only:
+            success, result = run_attempts(index, name, arguments, spec)
+            results.append({
+                "name": name, "arguments": arguments, "success": success,
+                "result": result, "duplicate": False, "skipped": False,
+            })
+            index += 1
+            continue
+
+        # Collect independent read-only calls that are ready now. A later call
+        # that depends on a call in this batch waits for the next pass.
+        batch = [index]
+        next_index = index + 1
+        while next_index < len(calls):
+            next_call = calls[next_index]
+            next_spec = registry.get(next_call["name"])
+            if next_spec is None or not next_spec.read_only or next_spec.mutating:
+                break
+            next_deps = next_call.get("depends_on", ())
+            if any(dep >= index for dep in next_deps):
+                break
+            if any(
+                dep >= len(results) or not results[dep]["success"]
+                for dep in next_deps
+            ):
+                break
+            batch.append(next_index)
+            next_index += 1
+
+        if len(batch) == 1:
+            success, result = run_attempts(index, name, arguments, spec)
+            results.append({
+                "name": name, "arguments": arguments, "success": success,
+                "result": result, "duplicate": False, "skipped": False,
+            })
+            index += 1
+            continue
+
+        if callable(before_execute):
+            for batch_index in batch:
+                batch_call = calls[batch_index]
+                before_execute(
+                    batch_index, batch_call["name"], batch_call["arguments"]
+                )
+        workers = min(4, len(batch))
+        with ThreadPoolExecutor(max_workers=workers) as pool:
+            outcomes = dict(pool.map(
+                lambda batch_index: (
+                    batch_index,
+                    run_attempts(
+                        batch_index, calls[batch_index]["name"],
+                        calls[batch_index]["arguments"],
+                        registry.get(calls[batch_index]["name"]),
+                        notify=False,
+                    ),
+                ),
+                batch,
+            ))
+        for batch_index in batch:
+            batch_call = calls[batch_index]
+            success, result = outcomes[batch_index]
+            results.append({
+                "name": batch_call["name"], "arguments": batch_call["arguments"],
+                "success": success, "result": result,
+                "duplicate": False, "skipped": False,
+            })
+        index = batch[-1] + 1
     return results

@@ -44,16 +44,16 @@ DEFAULT_MODEL = AI_MODEL_LINEUP[0]["id"]
 # only when OCR (image or scanned-PDF import) is requested. The id is the
 # exact official Ollama identifier and is also the displayed model name.
 OCR_MODEL = {
-    "id": "glm-ocr:q8_0",
+    "id": "openbmb/minicpm-ocr1.0",
     "purpose": "Dedicated OCR and text extraction",
     "description": (
         "Extracts text from screenshots, photographs, scanned documents, PDF pages, "
         "tables, forms, charts, and small print. Runs separately from the main AI model "
         "and loads only when OCR is used."
     ),
-    "download": "1.8 GB",
+    "download": "1.4 GB",
     "memory": "Loaded only while OCR runs",
-    "context": "128K tokens",
+    "context": "16K context",
 }
 OCR_MODEL_ID = OCR_MODEL["id"]
 

@@ -13,7 +13,7 @@ from ultron import create_app, terminal_agent
 from ultron.blueprints import chat as chat_blueprint
 from ultron.constants import DEFAULT_SETTINGS, TOOL_ROUTER_MODEL, TOOL_ROUTER_MODEL_ID
 from ultron.services import ai_models, ollama, tool_router
-from ultron.services.tool_router import RoutePlan, ToolRegistry, ToolSpec
+from ultron.services.tool_router import RoutePlan, ToolRegistry, ToolSpec, execute_plan
 from ultron.terminal_tools import TOOL_NAMES
 
 
@@ -337,6 +337,27 @@ class ExecutionTests(unittest.TestCase):
         )
         self.assertFalse(results[0]["success"])
         self.assertEqual(results[0]["result"], {"error": "not saved"})
+
+    def test_independent_read_only_calls_run_in_parallel(self):
+        import threading
+        read_registry = ToolRegistry("web", [
+            ToolSpec("read_a", "Read A", (("id", "integer"),), ("id",), read_only=True),
+            ToolSpec("read_b", "Read B", (("id", "integer"),), ("id",), read_only=True),
+        ])
+        plan = self._plan(
+            {"name": "read_a", "arguments": {"id": 1}, "depends_on": ()},
+            {"name": "read_b", "arguments": {"id": 2}, "depends_on": ()},
+        )
+        barrier = threading.Barrier(2)
+
+        def executor(name, args):
+            # Both workers must overlap; a sequential run would time out here.
+            barrier.wait(timeout=1)
+            return {"tool": name}
+
+        results = execute_plan(read_registry, plan, executor)
+        self.assertEqual([result["name"] for result in results], ["read_a", "read_b"])
+        self.assertTrue(all(result["success"] for result in results))
 
 
 class WebIntegrationTests(unittest.TestCase):

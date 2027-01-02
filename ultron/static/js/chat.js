@@ -466,11 +466,11 @@
               target.cursor.hidden = false;
             }
             received += event.data.token || "";
-            if (!target.renderScheduled) {
-              target.renderScheduled = true;
-              window.requestAnimationFrame(() => {
-                target.renderScheduled = false;
-                if (!target.wrap.classList.contains("is-streaming")) return;
+            if (!target.hasRenderedToken && received) {
+              // Paint the first token immediately. Waiting for a frame adds up
+              // to one screen refresh of delay to the visible first token.
+              target.hasRenderedToken = true;
+              if (target.wrap.classList.contains("is-streaming")) {
                 renderStreamingText(target, received);
                 streamMetrics.renderFrames += 1;
                 streamMetrics.lastRenderAt = Math.round((performance.now() - streamStartedAt) * 100) / 100;
@@ -479,6 +479,16 @@
                   "firstRenderFrameMs",
                   true,
                 );
+                scrollBottom();
+              }
+            } else if (!target.renderScheduled) {
+              target.renderScheduled = true;
+              window.requestAnimationFrame(() => {
+                target.renderScheduled = false;
+                if (!target.wrap.classList.contains("is-streaming")) return;
+                renderStreamingText(target, received);
+                streamMetrics.renderFrames += 1;
+                streamMetrics.lastRenderAt = Math.round((performance.now() - streamStartedAt) * 100) / 100;
                 scrollBottom();
               });
             }
