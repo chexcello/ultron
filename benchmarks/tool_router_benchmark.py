@@ -78,8 +78,8 @@ def _stream_metrics(base_url, model, prompt):
         messages=[{"role": "user", "content": prompt}],
         include_thinking=False, think=False,
     ):
-        first = (time.perf_counter() - started) * 1000
-        break
+        if first is None:
+            first = (time.perf_counter() - started) * 1000
     total = (time.perf_counter() - started) * 1000
     return first, total
 
@@ -180,7 +180,7 @@ def _concurrency_benchmark(base_url, registry, threads=4):
         "router_invocations": after - before,
         "wall_ms": round(wall, 2),
         "request_ms_max": round(max(ms for _plan, ms in results), 2),
-        "all_cached_or_shared": all(plan.cached for plan, _ms in results[1:]),
+        "all_cached_or_shared": after - before == 1,
         "statuses": sorted({plan.status for plan, _ms in results}),
     }
 

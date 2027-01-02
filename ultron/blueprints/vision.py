@@ -7,7 +7,7 @@ from flask import Blueprint, Response, jsonify, render_template, request, stream
 
 from ..helpers import get_settings
 from ..services import ai_models, ollama
-from ..services.image_prep import prepare_image
+from ..services.image_prep import MAX_IMAGE_SIDE, prepare_image
 
 bp = Blueprint("vision", __name__)
 
@@ -31,7 +31,29 @@ def index():
         vision_model=vision_model,
         image_problem=ai_models.image_model_problem(settings.get("ollama_url"), vision_model),
         thinking_supported=thinking_supported,
+        max_image_side=MAX_IMAGE_SIDE,
     )
+
+
+@bp.post("/api/vision/warm")
+def warm_model():
+    settings = get_settings()
+    model = ai_models.task_model(settings, "vision")
+    base_url = settings.get("ollama_url", "http://localhost:11434")
+    problem = ai_models.image_model_problem(base_url, model)
+    if problem:
+        return jsonify(error=problem), 400
+    try:
+        with ollama.image_slot():
+            ollama.preload_model(
+                base_url,
+                model,
+                num_ctx=settings.get("num_ctx"),
+                keep_alive=ai_models.keep_alive(settings, "vision"),
+            )
+    except ollama.OllamaError as error:
+        return jsonify(error=str(error)), 503
+    return jsonify(ready=True, model=model)
 
 
 def _parse_history(raw):

@@ -30,11 +30,15 @@ from ..services.document_files import DOCX_MIME, make_docx
 from ..services.learning import retrieve_experiences, retrieve_failures, record_success
 from ..services.memory import memory_context
 from ..services.memory_extraction import extract_explicit_memories
-from ..services.research_site import MAX_WEBSITE_LENGTH, validate_research_website
+from ..services.research_site import (
+    MAX_WEBSITE_LENGTH,
+    ensure_research_site_spacing,
+    validate_research_website,
+)
 from ..services.workspace_search import (
+    format_workspace_listing_reply,
     retrieve_context,
     workspace_listing_items,
-    workspace_listing_reply,
 )
 from ..services.research_titles import split_report_title
 from .settings import _upsert
@@ -1092,7 +1096,7 @@ def api_get_research_website(report_id):
         return jsonify(error="Research report not found."), 404
     if not row["website_html"]:
         return jsonify(error="This report does not have a generated website yet."), 404
-    return jsonify(website_html=row["website_html"])
+    return jsonify(website_html=ensure_research_site_spacing(row["website_html"]))
 
 
 @bp.get("/api/research-reports/<int:report_id>/export")
@@ -1112,7 +1116,7 @@ def api_export_research_report(report_id):
     if format_name == "html":
         if not row["website_html"]:
             return jsonify(error="This report does not have a generated website yet."), 404
-        response = Response(row["website_html"], mimetype="text/html")
+        response = Response(ensure_research_site_spacing(row["website_html"]), mimetype="text/html")
         extension = ".html"
     elif format_name == "docx":
         response = Response(make_docx(row["content"] or ""), mimetype=DOCX_MIME)
@@ -1181,7 +1185,7 @@ def research_website(report_id):
         abort(404)
     if not row["website_html"]:
         abort(404)
-    response = Response(row["website_html"], mimetype="text/html")
+    response = Response(ensure_research_site_spacing(row["website_html"]), mimetype="text/html")
     response.headers["Content-Security-Policy"] = (
         "sandbox allow-scripts allow-top-navigation-by-user-activation; "
         "default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; "
@@ -2553,11 +2557,13 @@ def api_stream_reply(conversation_id=None):
         return response
 
     if not active_document_id:
-        direct_workspace_reply = workspace_listing_reply(db, remembered_text, limit=8)
+        listed_items = workspace_listing_items(db, remembered_text, limit=8)
+        direct_workspace_reply = format_workspace_listing_reply(
+            remembered_text, listed_items
+        )
         if direct_workspace_reply is not None:
-            listed_items = workspace_listing_items(db, remembered_text, limit=8) or []
             workspace_tools.remember_workspace_context(
-                db, conversation_id, listed_items
+                db, conversation_id, listed_items or []
             )
             database_path = current_app.config["DATABASE"]
 
@@ -2778,7 +2784,7 @@ def api_stream_reply(conversation_id=None):
         return _sse("token", {"token": text})
 
     def generate():
-        nonlocal web_search_ms, workspace_context_items, workspace_context, context_retrieval_ms
+        nonlocal web_search_ms
         first_sse_event_ms = (time.perf_counter() - request_started) * 1000
         yield _sse("meta", {
             "conversation_id": conversation_id,
@@ -2790,50 +2796,6 @@ def api_stream_reply(conversation_id=None):
             },
         })
 
-        # Do heavier, non-blocking-for-first-token prep after the first SSE event
-        # has been emitted. This keeps TTFT low while preserving context quality.
-        context_started = time.perf_counter()
-        try:
-            ctx_db = sqlite3.connect(database_path, timeout=15)
-            ctx_db.row_factory = sqlite3.Row
-            workspace_context_items = (
-                workspace_tools.load_workspace_context(ctx_db, conversation_id)
-                if _needs_workspace_reference_context(latest_user_message)
-                else []
-            )
-            workspace_context = (
-                retrieve_context(
-                    ctx_db, remembered_text, max_items=8, max_characters=3500,
-                    include_memories=False,
-                )
-                if _needs_workspace_search_context(
-                    remembered_text,
-                    prior_user_messages=[
-                        row["content"]
-                        for row in history
-                        if row["role"] == "user" and row["id"] != latest_user_id
-                    ],
-                    categories=request_tool_categories,
-                )
-                else []
-            )
-            workspace_context = [
-                item for item in workspace_context
-                if not (
-                    item.get("type") == "conversation"
-                    and item.get("id") == conversation_id
-                )
-            ]
-            ctx_db.close()
-        except Exception:
-            workspace_context_items = []
-            workspace_context = []
-        context_retrieval_ms = (time.perf_counter() - context_started) * 1000
-        # If context was found after meta, it's not injected into this turn's prompt
-        # (prompt was already built for minimal TTFT). It will be available on the
-        # next turn; explicit workspace/tool requests still use the prebuilt tool path.
-        if context_retrieval_ms:
-            pass
         direct_task = None if active_document_id else _simple_task_request(latest_user_message)
         if direct_task:
             yield _sse("status", {"message": _tool_status("create_task")})

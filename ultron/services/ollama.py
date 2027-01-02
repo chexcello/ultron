@@ -230,6 +230,40 @@ def unload_models_except(base_url, keep, timeout=10):
     return released
 
 
+def preload_model(base_url, model, num_ctx=None, keep_alive=DEFAULT_KEEP_ALIVE, timeout=300):
+    """Load a model runner without generating text, so interactive work can reuse it."""
+    payload = {
+        "model": model,
+        "keep_alive": keep_alive,
+        "stream": False,
+        "options": {"num_ctx": normalize_num_ctx(num_ctx or DEFAULT_NUM_CTX)},
+    }
+    request = urlrequest.Request(
+        f"{normalize_base_url(base_url)}/api/generate",
+        data=json.dumps(payload).encode("utf-8"),
+        headers={"Content-Type": "application/json", "Accept": "application/json"},
+        method="POST",
+    )
+    try:
+        with urlrequest.urlopen(request, timeout=timeout) as response:
+            result = json.loads(response.read().decode("utf-8"))
+    except HTTPError as error:
+        detail = error.read().decode("utf-8", "replace")
+        try:
+            detail = json.loads(detail).get("error", detail)
+        except ValueError:
+            pass
+        raise OllamaError(_friendly_error(str(detail or f"Ollama HTTP {error.code}."), model)) from error
+    except (URLError, TimeoutError, OSError) as error:
+        raise OllamaError(f"Cannot reach Ollama at {normalize_base_url(base_url)}. Make sure it is running.") from error
+    except (UnicodeDecodeError, ValueError) as error:
+        raise OllamaError("Ollama returned an invalid model warm-up response.") from error
+    if not isinstance(result, dict):
+        raise OllamaError("Ollama returned an invalid model warm-up response.")
+    if result.get("error"):
+        raise OllamaError(_friendly_error(str(result["error"]), model))
+
+
 def delete_model(base_url, model, timeout=30):
     """Remove an installed model from Ollama's disk."""
     if not valid_model_name(model or ""):

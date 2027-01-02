@@ -448,6 +448,47 @@ class WorkspaceToolTests(unittest.TestCase):
             captured["messages"][-1]["content"],
         )
 
+    def test_chat_stream_reuses_prepared_workspace_context(self):
+        conversation = self.client.post(
+            "/api/conversations",
+            json={"first_message": "What do my notes say about router design?"},
+        ).get_json()
+
+        def fake_stream(**_kwargs):
+            yield "I couldn't find a matching note."
+
+        with (
+            patch.object(chat_blueprint, "retrieve_context", wraps=retrieve_context) as retrieve,
+            patch.object(chat_blueprint.ollama, "stream_chat", fake_stream),
+        ):
+            response = self.client.post(
+                f"/api/conversations/{conversation['id']}/stream",
+                json={},
+                buffered=True,
+            )
+
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(retrieve.call_count, 1)
+
+    def test_chat_workspace_listing_fetches_rows_once(self):
+        conversation = self.client.post(
+            "/api/conversations",
+            json={"first_message": "Show me my notes"},
+        ).get_json()
+
+        with patch.object(
+            chat_blueprint, "workspace_listing_items",
+            wraps=chat_blueprint.workspace_listing_items,
+        ) as listing:
+            response = self.client.post(
+                f"/api/conversations/{conversation['id']}/stream",
+                json={},
+                buffered=True,
+            )
+
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(listing.call_count, 1)
+
     def test_uncertainty_prefix_is_flushed_on_first_safe_mismatch(self):
         conversation = self.client.post(
             "/api/conversations", json={"first_message": "What is gravity?"}

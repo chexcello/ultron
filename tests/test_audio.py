@@ -322,7 +322,7 @@ class TranscriptionTests(AudioTestCase):
             self.transcribe()
             self.transcribe()
             self.assertEqual(len(FakeWhisperModel.instances), 1)
-            self.assertEqual(self.unload_specialists.call_count, 1)
+            self.assertEqual(self.unload_specialists.call_count, 2)
             self.transcribe(model="tiny")
         self.assertEqual(len(FakeWhisperModel.instances), 2)
         self.assertEqual(audio.runtime.loaded_model_id, "tiny")
@@ -330,11 +330,18 @@ class TranscriptionTests(AudioTestCase):
         gc.collect()
         self.assertEqual(FakeWhisperModel.alive, 1)
 
-    def test_unloads_immediately_by_default(self):
+    def test_default_keepalive_is_limited_to_tiny_and_base_models(self):
         install_model(self.root, "base")
+        install_model(self.root, "small")
         with mock.patch.dict(os.environ, {}, clear=True):
             self.transcribe()
-            self.assertEqual(audio._keep_alive_seconds(), 0)
+            self.assertEqual(audio._keep_alive_seconds("tiny"), 60)
+            self.assertEqual(audio._keep_alive_seconds("base"), 60)
+            self.assertEqual(audio._keep_alive_seconds("small"), 0)
+        self.assertEqual(audio.runtime.loaded_model_id, "base")
+        audio.runtime.unload()
+        with mock.patch.dict(os.environ, {}, clear=True):
+            self.transcribe(model="small")
         self.assertIsNone(audio.runtime.loaded_model_id)
 
     def test_unloads_after_idle_timeout(self):

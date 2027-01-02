@@ -578,6 +578,12 @@
       xhr.open("POST", "/api/documents/import");
       xhr.setRequestHeader("Accept", "application/json");
 
+      if (/\.(?:png|jpe?g|webp)$/i.test(file.name)) {
+        Ultron.api("/api/documents/ocr/warm", { method: "POST", body: {} }).catch((error) => {
+          Ultron.toast(`OCR pre-load failed; import will load it on demand: ${error.message}`, "error");
+        });
+      }
+
       xhr.upload.addEventListener("progress", (event) => {
         if (event.lengthComputable && event.total > 0) {
           const pct = Math.min(100, Math.round((event.loaded / event.total) * 100));

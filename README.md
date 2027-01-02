@@ -75,7 +75,7 @@ This clones ULTRON into `~/ultron`, installs the local image engine (pass `ULTRO
 
 ### Main AI model (Chat and Vision)
 
-ULTRON uses one main Ollama model for Chat, reasoning, tool calling, and visual understanding in the Vision tab. The default is `qwen3.5:2b`. Choose another size in **Settings → AI engine → AI model** and Chat and Vision switch together. Because both use the same model and settings, Ollama keeps one copy in memory, and switching between Chat and Vision does not reload it.
+ULTRON uses one main Ollama model for Chat, reasoning, tool calling, and visual understanding in the Vision tab. The default is `qwen3.5:2b`. Choose another size in **Settings → AI engine → AI model** and Chat and Vision switch together. Because both use the same model and settings, Ollama keeps one copy in memory; selecting an image starts a background warm-up if the model is not resident yet.
 
 | Official Ollama identifier | Recommendation |
 | --- | --- |
@@ -93,7 +93,7 @@ Download sizes are from the [Ollama library](https://ollama.com/library/qwen3.5/
 
 ### Dedicated OCR model
 
-OCR for image and scanned-PDF imports uses its own Ollama model, separate from the main AI model. OCR keeps working when you switch the main model, and choosing a different main AI model never changes OCR.
+OCR for image and scanned-PDF imports uses its own Ollama model, separate from the main AI model. Selecting an image starts warming the OCR model while the file uploads; it remains loaded for five minutes for reuse. OCR keeps working when you switch the main model, and choosing a different main AI model never changes OCR.
 
 | Official Ollama identifier | Purpose |
 | --- | --- |
@@ -166,7 +166,7 @@ Whisper models download from Hugging Face into `instance/models/audio/` when you
 | **Medium** | ~1.5 GB | Slow on CPU; needs several GB of free RAM. |
 | **Large (v3)** | ~3.1 GB | Very slow on CPU; best on strong hardware. |
 
-Transcription runs on CPU with `INT8` by default (or on an NVIDIA GPU with `FLOAT16` if CUDA 12 cuBLAS/cuDNN libraries are already installed). The Whisper model unloads immediately after each transcription by default; set `ULTRON_AUDIO_KEEP_ALIVE` (seconds) to keep it loaded for reuse. The main AI model stays loaded; the dedicated OCR model (`openbmb/minicpm-ocr1.0`) is released before Whisper loads and reloads on demand later.
+Transcription runs on CPU with `INT8` by default (or on an NVIDIA GPU with `FLOAT16` if CUDA 12 cuBLAS/cuDNN libraries are already installed). Tiny and base Whisper models stay loaded for 60 seconds after transcription by default; larger models unload immediately to limit memory use. Set `ULTRON_AUDIO_KEEP_ALIVE` (seconds) to override this policy (`0` unloads every model immediately). The main AI model stays loaded; specialist OCR/vision models are released before each Whisper transcription and reload on demand later.
 
 ### GPU acceleration
 
@@ -207,7 +207,7 @@ If GPU inference fails (missing drivers/libraries or insufficient VRAM), image g
 | `ULTRON_IMAGES_DIR` | Directory for generated images | `instance/images` |
 | `ULTRON_ENGINE_THREADS` | CPU threads for image generation | Up to `4` |
 | `ULTRON_AUDIO_MODELS_DIR` | Directory for Whisper models | `instance/models/audio` |
-| `ULTRON_AUDIO_KEEP_ALIVE` | Seconds to keep Whisper loaded after transcription (`0` unloads immediately) | `0` |
+| `ULTRON_AUDIO_KEEP_ALIVE` | Seconds to keep Whisper loaded (`0` unloads immediately); without an override, tiny/base use 60 seconds and larger models unload immediately | model-dependent |
 | `ULTRON_AUDIO_DEVICE` | Override Whisper device (e.g. `cpu`, `cuda`) | Auto |
 | `ULTRON_AUDIO_COMPUTE_TYPE` | Override Whisper compute type (e.g. `int8`, `float16`) | Auto |
 | `ULTRON_MODEL` | Initial model for `ultron-agent` | Settings default |

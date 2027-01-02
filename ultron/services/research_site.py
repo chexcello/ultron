@@ -183,6 +183,31 @@ small,.muted,figcaption{color:var(--muted);}
 hr{border:0;border-top:1px solid var(--line);}
 """
 
+_SPACING_CSS = """
+body{margin:0!important;line-height:1.65!important;}
+main :is(h1,h2,h3,h4,h5,h6){margin-block:1.35em .55em!important;line-height:1.3!important;}
+main :is(p,ul,ol,blockquote,figure,table,pre){margin-block:0 1rem!important;}
+main > section + section{margin-block-start:clamp(1rem,3vw,2rem)!important;}
+main :is(section,article) > :first-child{margin-block-start:0!important;}
+main :is(section,article) > :last-child{margin-block-end:0!important;}
+main li + li{margin-block-start:.35em!important;}
+"""
+
+
+def ensure_research_site_spacing(website):
+    """Apply a stable vertical rhythm to generated and previously saved sites."""
+    if not isinstance(website, str) or re.search(
+        r'<style\b[^>]*\bid\s*=\s*(["\'])ultron-research-spacing\1',
+        website,
+        flags=re.IGNORECASE,
+    ):
+        return website
+    style_tag = '<style id="ultron-research-spacing">' + _SPACING_CSS + "</style>"
+    head_close = re.search(r"</head\s*>", website, flags=re.IGNORECASE)
+    if head_close:
+        return website[:head_close.start()] + style_tag + website[head_close.start():]
+    return style_tag + website
+
 
 def _inject_dark_theme(website):
     """Ensure generated sites have a readable dark baseline (model may omit colors)."""
@@ -261,4 +286,4 @@ def validate_research_website(value, report_content=""):
     if not parser.has_viewport:
         raise ValueError("The generated website is missing responsive viewport settings.")
 
-    return website
+    return ensure_research_site_spacing(website)

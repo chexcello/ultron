@@ -14,7 +14,7 @@
   </div>
 </div>
 
-<div class="vision-layout vision-layout--chat" id="vision-app" data-model="{{ vision_model }}">
+<div class="vision-layout vision-layout--chat" id="vision-app" data-model="{{ vision_model }}" data-max-image-side="{{ max_image_side }}">
   <section class="panel vision-panel">
     <div class="vision-panel__head">
       <div>
@@ -114,5 +114,5 @@
 
 {% block scripts %}
 <script src="{{ url_for('static', filename='js/markdown.js', v=2) }}" defer></script>
-<script src="{{ url_for('static', filename='js/vision.js', v=2) }}" defer></script>
+<script src="{{ url_for('static', filename='js/vision.js', v=4) }}" defer></script>
 {% endblock %}

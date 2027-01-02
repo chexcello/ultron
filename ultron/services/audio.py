@@ -381,9 +381,10 @@ def uninstall(root, model_id):
 # Model lifecycle and transcription
 # ---------------------------------------------------------------------------
 
-def _keep_alive_seconds():
+def _keep_alive_seconds(model_id=None):
+    default = 60.0 if model_id in ("tiny", "base") else 0.0
     try:
-        return max(0.0, float(os.environ.get("ULTRON_AUDIO_KEEP_ALIVE", "0")))
+        return max(0.0, float(os.environ.get("ULTRON_AUDIO_KEEP_ALIVE", str(default))))
     except ValueError:
         return 0.0
 
@@ -423,7 +424,7 @@ class WhisperRuntime:
         return had_model
 
     def _schedule_unload(self):
-        seconds = _keep_alive_seconds()
+        seconds = _keep_alive_seconds(self.loaded_model_id)
         with self._lock:
             self._cancel_timer()
             if seconds <= 0:
@@ -500,7 +501,7 @@ class WhisperRuntime:
             raise AudioError("Another transcription is already running. Wait for it to finish.")
         self.busy = True
         try:
-            if before_load is not None and self.loaded_model_id != model_id:
+            if before_load is not None:
                 before_load()
             model = self._load(root, model_id, use_gpu)
             emitted = False      # a segment was sent

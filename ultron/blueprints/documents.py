@@ -479,6 +479,27 @@ def _ocr(settings, image, mime):
         )
 
 
+@bp.post("/api/documents/ocr/warm")
+def warm_ocr_model():
+    settings = get_settings()
+    base_url = settings.get("ollama_url")
+    model = ai_models.task_model(settings, "ocr")
+    problem = ai_models.ocr_model_problem(base_url, model)
+    if problem:
+        return jsonify(error=problem), 400
+    try:
+        with ollama.image_slot():
+            ollama.preload_model(
+                base_url,
+                model,
+                num_ctx=settings.get("num_ctx"),
+                keep_alive=ai_models.keep_alive(settings, "ocr"),
+            )
+    except ollama.OllamaError as error:
+        return jsonify(error=str(error)), 503
+    return jsonify(ready=True, model=model)
+
+
 @bp.post("/api/documents/import")
 def api_import():
     db = get_db()

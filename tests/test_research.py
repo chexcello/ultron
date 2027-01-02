@@ -168,6 +168,27 @@ class ResearchReportTests(unittest.TestCase):
         self.assertFalse(report["website_ready"])
         self.assertEqual(self.client.get(f"/research/website/{report_id}").status_code, 404)
 
+    def test_legacy_saved_websites_get_spacing_normalized_when_opened_or_exported(self):
+        report = execute_tool(
+            self.app.config["DATABASE"],
+            "create_report",
+            {"title": "Topic", "prompt": "Question", "content": "Finding"},
+        )["report"]
+        website = """<!doctype html><html><head><title>Topic</title></head>
+<body style="margin:24px"><nav></nav><main><section><p>Finding.</p></section></main></body></html>"""
+        with self.app.app_context():
+            from ultron.db import get_db
+            db = get_db()
+            db.execute("UPDATE research_reports SET website_html = ? WHERE id = ?", (website, report["id"]))
+            db.commit()
+
+        opened = self.client.get(f"/research/website/{report['id']}")
+        api = self.client.get(f"/api/research-reports/{report['id']}/website").get_json()
+        exported = self.client.get(f"/api/research-reports/{report['id']}/export?format=html")
+        for html in (opened.get_data(as_text=True), api["website_html"], exported.get_data(as_text=True)):
+            self.assertIn('id="ultron-research-spacing"', html)
+            self.assertIn("body{margin:0!important", html)
+
     def test_searches_run_concurrently_and_tracking_variants_are_deduplicated(self):
         barrier = threading.Barrier(2)
         search_calls = []
@@ -230,6 +251,21 @@ class ResearchSourceDeduplicationTests(unittest.TestCase):
 
 
 class ResearchWebsiteValidationTests(unittest.TestCase):
+    def test_spacing_is_normalized_even_when_a_site_defines_its_own_theme(self):
+        website = """<!doctype html><html lang="en"><head><meta name="viewport" content="width=device-width">
+<title>Topic</title><style>body{background:#121212;margin:28px}main p{margin:2rem 0}</style></head>
+<body><nav><a href="#summary">Summary</a></nav><main><section id="summary"><h1>Topic</h1>
+<p>First paragraph.</p><p>Second paragraph.</p></section><section><h2>Sources</h2></section></main></body></html>"""
+
+        validated = chat_blueprint.validate_research_website(website)
+        self.assertIn("id=\"ultron-research-spacing\"", validated)
+        self.assertIn("body{margin:0!important;line-height:1.65!important;}", validated)
+        self.assertNotIn("id=\"ultron-dark-base\"", validated)
+        self.assertEqual(
+            chat_blueprint.validate_research_website(validated).count("id=\"ultron-research-spacing\""),
+            1,
+        )
+
     def test_missing_main_wrapper_is_repaired_without_changing_citations(self):
         source_url = "https://example.com/source"
         report = f"Finding [S1].\n\n## Sources\n\n- [S1]({source_url}) — Source"

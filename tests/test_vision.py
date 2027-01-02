@@ -98,6 +98,35 @@ class DescribeImageTests(unittest.TestCase):
         self.assertNotIn("images", payload["messages"][2])
         self.assertEqual(payload["messages"][2]["content"], "What now?")
 
+    def test_preload_model_uses_an_empty_request_with_matching_context(self):
+        captured = {}
+
+        class FakeJsonResponse:
+            def read(self):
+                return b'{"done":true,"done_reason":"load"}'
+
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *exc):
+                return False
+
+        def fake_urlopen(req, timeout=None):
+            captured["url"] = req.full_url
+            captured["payload"] = json.loads(req.data)
+            captured["timeout"] = timeout
+            return FakeJsonResponse()
+
+        with mock.patch.object(ollama.urlrequest, "urlopen", fake_urlopen):
+            ollama.preload_model("http://x", "qwen3.5:2b", num_ctx="16384", keep_alive="30m")
+
+        self.assertEqual(captured["url"], "http://x/api/generate")
+        self.assertEqual(captured["payload"]["model"], "qwen3.5:2b")
+        self.assertEqual(captured["payload"]["keep_alive"], "30m")
+        self.assertFalse(captured["payload"]["stream"])
+        self.assertEqual(captured["payload"]["options"]["num_ctx"], 16384)
+        self.assertNotIn("prompt", captured["payload"])
+
 
 class ParseHistoryTests(unittest.TestCase):
     def test_empty(self):
@@ -155,6 +184,7 @@ class VisionRouteTests(unittest.TestCase):
     def test_page_renders_conversation_ui(self):
         with mock.patch.object(ollama, "supports_thinking", return_value=False):
             html_off = self.client.get("/vision").get_data(as_text=True)
+        self.assertIn('data-max-image-side="1568"', html_off)
         for marker in ('id="vision-thread"', 'id="vision-quick"', 'id="vision-lightbox"', "data-prompt="):
             self.assertIn(marker, html_off)
         self.assertNotIn('id="vision-thinking"', html_off)
@@ -163,6 +193,16 @@ class VisionRouteTests(unittest.TestCase):
             html_on = self.client.get("/vision").get_data(as_text=True)
         self.assertIn('id="vision-thinking"', html_on)
         self.assertIn('aria-pressed="false"', html_on)
+
+    def test_model_warmup_uses_the_selected_vision_model_and_context(self):
+        with mock.patch.object(vision_bp.ai_models, "image_model_problem", return_value=None), \
+             mock.patch.object(vision_bp.ollama, "preload_model") as preload:
+            response = self.client.post("/api/vision/warm")
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.get_json()["model"], "qwen3.5:2b")
+        preload.assert_called_once()
+        self.assertEqual(preload.call_args.args[1], "qwen3.5:2b")
+        self.assertEqual(preload.call_args.kwargs["num_ctx"], "16384")
 
     def test_supports_thinking_checks_ollama_capabilities(self):
         class FakeShowResponse:

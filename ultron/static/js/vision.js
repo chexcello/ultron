@@ -33,7 +33,7 @@
   const lightboxImg = $("vision-lightbox-img");
 
   const MAX_BYTES = 12 * 1024 * 1024;
-  const MAX_SIDE = 2560;
+  const MAX_SIDE = Number(app.dataset.maxImageSide) || 1568;
   const SENDABLE = new Set(["image/png", "image/jpeg", "image/webp"]);
   const DEFAULT_PROMPT = "Describe this image clearly and accurately. If there is text, transcribe it.";
 
@@ -45,6 +45,9 @@
     busy: false,
     controller: null,
     timer: 0,
+    modelWarmup: null,
+    modelWarmupPending: false,
+    modelWarmupError: "",
     savedDocId: null,
   };
 
@@ -90,6 +93,20 @@
     img.src = url;
   });
 
+  const warmVisionModel = () => {
+    if (state.modelWarmupPending) return state.modelWarmup;
+    state.modelWarmupError = "";
+    state.modelWarmupPending = true;
+    state.modelWarmup = Ultron.api("/api/vision/warm", { method: "POST", body: {} })
+      .then(() => true)
+      .catch((error) => {
+        state.modelWarmupError = error.message;
+        return false;
+      })
+      .finally(() => { state.modelWarmupPending = false; });
+    return state.modelWarmup;
+  };
+
   // Re-encode images the model cannot take as they are: unsupported formats,
   // files over 12 MB, or very large dimensions that only slow a local model down.
   const prepareUpload = async (file, img) => {
@@ -109,7 +126,9 @@
     ctx.fillStyle = "#ffffff";
     ctx.fillRect(0, 0, w, h);
     ctx.drawImage(img, 0, 0, w, h);
-    const blob = await new Promise((resolve) => canvas.toBlob(resolve, "image/jpeg", 0.9));
+    const outputType = longest > MAX_SIDE && SENDABLE.has(file.type) ? file.type : "image/jpeg";
+    const quality = outputType === "image/jpeg" ? 0.9 : undefined;
+    const blob = await new Promise((resolve) => canvas.toBlob(resolve, outputType, quality));
     if (!blob) throw new Error("This image could not be prepared for the model.");
     return { blob, width: w, height: h, resized: true };
   };
@@ -120,6 +139,7 @@
       setStatus("That file isn't an image.", "error");
       return;
     }
+    const warmup = warmVisionModel();
     const url = URL.createObjectURL(file);
     let img;
     let prepared;
@@ -146,7 +166,14 @@
     viewer.hidden = false;
     drop.hidden = true;
     resetThread();
-    setStatus(hadTurns ? "New image. Conversation cleared." : "Ready. Choose a quick action or ask a question.", "");
+    setStatus("Preparing the AI model while you compose your question…", "");
+    warmup.then((ready) => {
+      if (state.upload !== prepared || state.busy) return;
+      setStatus(ready
+        ? (hadTurns ? "New image. Conversation cleared." : "Ready. Choose a quick action or ask a question.")
+        : `Model pre-load failed; it will load on demand: ${state.modelWarmupError}`,
+      ready ? "" : "error");
+    });
     updateButtons();
     prompt.focus();
   };
@@ -313,7 +340,9 @@
     state.turns.push(userTurn, assistantTurn);
 
     const body = new FormData();
-    body.append("image", state.upload.blob, state.upload.resized ? "image.jpg" : (state.original.name || "image.png"));
+    const uploadType = state.upload.blob.type || "image/jpeg";
+    const uploadExtension = uploadType === "image/png" ? "png" : uploadType === "image/webp" ? "webp" : "jpg";
+    body.append("image", state.upload.blob, state.upload.resized ? `image.${uploadExtension}` : (state.original.name || "image.png"));
     body.append("prompt", question);
     body.append("thinking", thinkingEnabled ? "1" : "0");
     if (history.length) body.append("history", JSON.stringify(history));
@@ -343,14 +372,33 @@
     let answer = "";
     let completed = false;
     let pending = false;
+    let pendingText = "";
+    let streamText = null;
+    let paintFrame = 0;
+    const flushStreamText = () => {
+      if (!pendingText) return;
+      if (!streamText) {
+        bodyEl.replaceChildren();
+        streamText = document.createTextNode("");
+        bodyEl.appendChild(streamText);
+      }
+      streamText.appendData(pendingText);
+      pendingText = "";
+    };
     const paint = () => {
       pending = false;
-      renderMarkdown(bodyEl, answer);
+      paintFrame = 0;
+      flushStreamText();
       const nearBottom = thread.scrollHeight - thread.scrollTop - thread.clientHeight < 120;
       if (nearBottom) scrollThread();
     };
 
     try {
+      if (state.modelWarmup) {
+        const ready = await state.modelWarmup;
+        if (state.controller.signal.aborted) throw new DOMException("Stopped.", "AbortError");
+        if (!ready) setStatus(`Model pre-load failed; trying on demand: ${state.modelWarmupError}`, "error");
+      }
       const response = await fetch("/api/vision/ask", {
         method: "POST",
         body,
@@ -386,8 +434,13 @@
               msgEl.classList.remove("is-waiting");
               setStatus("Answering…", "");
             }
-            answer += event.data.token || "";
-            if (!pending) { pending = true; requestAnimationFrame(paint); }
+            const token = event.data.token || "";
+            answer += token;
+            pendingText += token;
+            if (!pending) {
+              pending = true;
+              paintFrame = requestAnimationFrame(paint);
+            }
           } else if (event && event.name === "error") {
             throw new Error(event.data.error || "The AI model could not answer.");
           } else if (event && event.name === "done") {
@@ -398,6 +451,9 @@
         }
       }
       if (!completed) throw new Error("The answer ended before it was complete.");
+      if (paintFrame) cancelAnimationFrame(paintFrame);
+      pending = false;
+      flushStreamText();
       assistantTurn.content = answer.trim();
       renderMarkdown(bodyEl, assistantTurn.content);
       const secs = ((performance.now() - started) / 1000).toFixed(1);

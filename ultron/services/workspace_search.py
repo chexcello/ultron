@@ -249,9 +249,13 @@ def workspace_listing_items(db, query, limit=8):
 
 def workspace_listing_reply(db, query, limit=8):
     """Build a factual response for explicit workspace listing/recent requests."""
-    lower_query = (query or "").casefold()
-    kinds = _explicit_workspace_types(lower_query)
     items = workspace_listing_items(db, query, limit)
+    return format_workspace_listing_reply(query, items)
+
+
+def format_workspace_listing_reply(query, items):
+    """Build a factual listing response from already-fetched workspace rows."""
+    kinds = _explicit_workspace_types((query or "").casefold())
     if items is None:
         return None
 

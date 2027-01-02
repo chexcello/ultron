@@ -269,7 +269,6 @@
     history.replaceState(null, "", "/research");
 
     try {
-      await refreshReports();
       const response = await fetch("/api/research", {
         method: "POST",
         signal: controller.signal,
@@ -310,7 +309,6 @@
           deleteButton.hidden = false;
           showSavedReportActions(data.report_id, Boolean(data.website_ready));
           history.replaceState(null, "", `/research?report=${data.report_id}`);
-          await refreshReports();
         }
         if (eventName === "report_saved") {
           currentReportId = data.report_id;
@@ -320,7 +318,9 @@
           newButton.hidden = false;
           showSavedReportActions(data.report_id, false);
           history.replaceState(null, "", `/research?report=${data.report_id}`);
-          await refreshReports();
+          refreshReports().catch((error) => {
+            status.textContent = `Report saved, but the report list could not be refreshed: ${error.message}`;
+          });
         }
       });
       if (!completed) throw new Error("Research stopped before the report was complete.");

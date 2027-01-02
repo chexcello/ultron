@@ -273,6 +273,15 @@ class SwitchingTests(AppCase):
         self.assertEqual(int(vision["num_ctx"]), int(ocr["num_ctx"]))
         self.assertEqual(int(chat["num_ctx"]), int(vision["num_ctx"]))
 
+    def test_ocr_warmup_uses_the_dedicated_model_and_context(self):
+        with mock.patch.object(ollama, "preload_model") as preload:
+            response = self.client.post("/api/documents/ocr/warm")
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.get_json()["model"], "openbmb/minicpm-ocr1.0")
+        preload.assert_called_once()
+        self.assertEqual(preload.call_args.args[1], "openbmb/minicpm-ocr1.0")
+        self.assertEqual(preload.call_args.kwargs["num_ctx"], "16384")
+
     def test_invalid_model_name_is_rejected(self):
         response = self.save(default_model="bad name; rm -rf")
         self.assertEqual(response.status_code, 400)
